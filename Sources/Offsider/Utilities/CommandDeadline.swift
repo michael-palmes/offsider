@@ -16,6 +16,8 @@ final class CommandDeadline: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private let task = Mutex<Task<Void, any Error>?>(nil)
     private let reported = Atomic<Bool>(false)
+    /// The command came to its own end after the stop, so its output stands and only the error line is added.
+    private let completed = Atomic<Bool>(false)
     /// True when a stop handler heard the stop.
     private let stop: @Sendable (CommandDeadline) -> Bool
     private let end: @Sendable (CommandDeadline) -> Void
@@ -70,7 +72,10 @@ final class CommandDeadline: @unchecked Sendable {
             if hasPassed { throw DeadlineExceeded(message: message) }
             throw error
         }
-        if hasPassed { throw DeadlineExceeded(message: message) }
+        if hasPassed {
+            completed.store(true, ordering: .releasing)
+            throw DeadlineExceeded(message: message)
+        }
     }
 
     /// A command that hears SIGTERM, such as `record-video`, gets it and stops as it would on Ctrl+C; any other is cancelled, so the command's scope still closes its sessions and locks.
@@ -111,7 +116,7 @@ final class CommandDeadline: @unchecked Sendable {
     func report() {
         guard !reported.exchange(true, ordering: .acquiringAndReleasing) else { return }
         let payload = ErrorPayload(reason: .deadlineExceeded, message: message, hint: nil)
-        ErrorReporter.writeEnvelopeIfWanted(payload)
+        if !completed.load(ordering: .acquiring) { ErrorReporter.writeEnvelopeIfWanted(payload) }
         ErrorReporter.writeErrorLine(payload.message)
     }
 

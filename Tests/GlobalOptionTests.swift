@@ -63,6 +63,22 @@ struct GlobalOptionTests {
         }
     }
 
+    @Test("the options lifted out of the line are exactly the ones offsider --help declares, valued ones as options")
+    func liftedMatchDeclared() async throws {
+        let dump = try await TestHelpers.runOffsiderCommandSeparated("--experimental-dump-help").stdout
+        let tool = try #require(try JSONSerialization.jsonObject(with: Data(dump.utf8)) as? [String: Any])
+        let command = try #require(tool["command"] as? [String: Any])
+        let arguments = try #require(command["arguments"] as? [[String: Any]])
+        var valued: Set<String> = [], flags: Set<String> = []
+        for argument in arguments {
+            let longs = ((argument["names"] as? [[String: Any]]) ?? []).filter { $0["kind"] as? String == "long" }.compactMap { $0["name"] as? String }.map { "--" + $0 }
+            let declared = Set(longs).subtracting(["--help", "--version"])
+            if argument["kind"] as? String == "option" { valued.formUnion(declared) } else { flags.formUnion(declared) }
+        }
+        #expect(valued == GlobalArguments.valued)
+        #expect(flags == GlobalArguments.flags)
+    }
+
     @Test("--timings prints the same phase lines as OFFSIDER_TIMINGS=1")
     func timingsMatchTheVariable() async throws {
         func phases(_ stderr: String) -> [String] {

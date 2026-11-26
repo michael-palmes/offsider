@@ -106,14 +106,14 @@ public enum DoctorRules {
     ) -> Verdict {
         switch result {
         case .failure(let problem):
-            let hint = XcodeSuggestion(bundles: installed(), rejecting: path).select
+            let hint = XcodeSuggestion(bundles: installed(), rejecting: path).select(for: source)
             return (.fail, "\(path) (\(source.rawValue)) \(problem.summary), so Offsider will not use it", hint)
         case .success(let trusted) where source == .environment:
             let hint = XcodeSuggestion(bundles: installed()).or(trusted.resolved).select
             return (.warn, "\(trusted.app) is signed by Apple, and was chosen through DEVELOPER_DIR, which any process can set", "Unset DEVELOPER_DIR and select Xcode with \(hint).")
         case .success(let trusted) where !trusted.inApplications:
             let moved = "/Applications/\((trusted.app as NSString).lastPathComponent)/Contents/Developer"
-            let hint = XcodeSuggestion(bundles: installed()).or(moved).select
+            let hint = source == .saved ? "offsider xcode use \(SavedXcode.app(of: moved))" : XcodeSuggestion(bundles: installed()).or(moved).select
             return (.warn, "\(trusted.app) is signed by Apple, outside /Applications", "Move Xcode into /Applications, then run \(hint).")
         case .success(let trusted):
             return (.pass, "\(trusted.app) is signed by Apple" + (source == .saved ? ", chosen with offsider xcode use" : ""), nil)
@@ -148,7 +148,7 @@ public enum DoctorRules {
     }
 
     /// `xcodePath` is the Xcode bundle hosting Simulator.app and `selectedDeveloperDirectory` the one Offsider uses, both with symlinks resolved.
-    public static func simulatorApp(_ state: SimulatorAppState, selectedDeveloperDirectory: String?, xcodeMajor: Int?) -> Verdict {
+    public static func simulatorApp(_ state: SimulatorAppState, selectedDeveloperDirectory: String?, xcodeMajor: Int?, source: DeveloperDirectorySource = .xcodeSelect) -> Verdict {
         guard isDeviceHubEra(xcodeMajor: xcodeMajor) else {
             return (.skip, "Only checked with Xcode 27 or later", nil)
         }
@@ -167,7 +167,7 @@ public enum DoctorRules {
         return (
             .fail,
             "Simulator.app from \(owner) is running.",
-            "If this project uses that Xcode, run `offsider xcode use \(owner)`. Otherwise quit Simulator.app; Xcode 27 runs simulators under Device Hub."
+            "If this project uses that Xcode, " + (source == .environment ? "unset DEVELOPER_DIR, then " : "") + "run `offsider xcode use \(owner)`. Otherwise quit Simulator.app; Xcode 27 runs simulators under Device Hub."
         )
     }
 

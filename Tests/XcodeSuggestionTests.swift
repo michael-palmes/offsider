@@ -28,6 +28,19 @@ struct XcodeSuggestionTests {
         }
     }
 
+    @Test("each fix is one that works where the Xcode came from, since DEVELOPER_DIR beats a saved choice, which beats xcode-select")
+    func fixFollowsTheWinningSource() {
+        let suggestion = XcodeSuggestion(developerDirectory: "/Applications/Xcode.app/Contents/Developer")
+        #expect(suggestion.select(for: .xcodeSelect) == "sudo xcode-select -s /Applications/Xcode.app/Contents/Developer")
+        #expect(suggestion.select(for: .saved) == "offsider xcode use /Applications/Xcode.app")
+        #expect(suggestion.select(for: .environment) == "unset DEVELOPER_DIR")
+        #expect(XcodeSuggestion(developerDirectory: nil).select(for: .saved) == "offsider xcode reset")
+        #expect(!suggestion.adding(to: "Bad.", source: .environment).contains("offsider xcode use /Applications"))
+        #expect(!suggestion.adding(to: "Bad.", source: .saved).contains("xcode-select -s"))
+        #expect(suggestion.adding(to: "Bad.", source: .saved).contains("`offsider xcode reset`"))
+        #expect(suggestion.adding(to: "Bad.", source: .xcodeSelect) == suggestion.adding(to: "Bad."))
+    }
+
     @Test("versions compare by number, Xcode.app wins a tie, and an unsigned bundle is never named")
     func ordering() {
         let ordered = XcodeSuggestion.ordered([

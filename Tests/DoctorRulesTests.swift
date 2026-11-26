@@ -172,6 +172,8 @@ struct DoctorRulesTests {
         #expect(other.detail == "Simulator.app from /Applications/Xcode 26.4.app is running.")
         #expect(other.hint?.contains("`offsider xcode use /Applications/Xcode 26.4.app`") == true)
         #expect(other.hint?.contains("quit Simulator.app") == true)
+        let variable = DoctorRules.simulatorApp(.running(xcodePath: "/Applications/Xcode 26.4.app"), selectedDeveloperDirectory: selected, xcodeMajor: 27, source: .environment)
+        #expect(variable.hint?.hasPrefix("If this project uses that Xcode, unset DEVELOPER_DIR, then run `offsider xcode use") == true)
     }
 
     @Test("Simulator.app from the selected or an unknown Xcode keeps the quit hint")

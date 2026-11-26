@@ -117,6 +117,18 @@ struct SavedXcodeTests {
         #expect(overridden.text.contains("Saved but not in use, as DEVELOPER_DIR wins: /Applications/Xcode-beta.app."))
     }
 
+    @Test("doctor's fix for a refused or misplaced saved Xcode is a new saved choice, never xcode-select, which it beats")
+    func doctorFixesASavedChoiceWithXcodeUse() {
+        let refused = DoctorRules.xcodeTrust(.failure(.modified), path: "/Applications/Xcode-beta.app/Contents/Developer", source: .saved, installed: [
+            XcodeBundle(path: "/Applications/Xcode.app", version: "27.1", appleSigned: true),
+        ])
+        #expect(refused.status == .fail)
+        #expect(refused.hint == "offsider xcode use /Applications/Xcode.app")
+        let elsewhere = TrustedDeveloperDirectory(resolved: "/Users/me/Xcode-beta.app/Contents/Developer", app: "/Users/me/Xcode-beta.app")
+        let moved = DoctorRules.xcodeTrust(.success(elsewhere), path: elsewhere.resolved, source: .saved, installed: [])
+        #expect(moved.hint == "Move Xcode into /Applications, then run offsider xcode use /Applications/Xcode-beta.app.")
+    }
+
     @Test("doctor passes a saved Apple-signed Xcode in /Applications and says it was chosen with offsider xcode use")
     func doctorPassesASavedChoice() {
         let trusted = TrustedDeveloperDirectory(resolved: "/Applications/Xcode-beta.app/Contents/Developer", app: "/Applications/Xcode-beta.app")

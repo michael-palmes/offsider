@@ -8,6 +8,8 @@ public enum DeveloperDirectorySource: String, Equatable, Sendable {
     case saved = "offsider xcode"
     case xcodeSelect = "xcode-select"
 
+    public static var current: DeveloperDirectorySource { of(environment: ProcessInfo.processInfo.environment) }
+
     public static func of(environment: [String: String], saved: String? = SavedXcode.applied) -> DeveloperDirectorySource {
         let value = environment["DEVELOPER_DIR"] ?? ""
         if value.isEmpty { return .xcodeSelect }
@@ -66,10 +68,11 @@ public struct UntrustedDeveloperDirectory: OffsiderFailure, LocalizedError, Equa
     public var reason: FailureReason { .xcodeUnusable }
     public var failureMessage: String {
         XcodeSuggestion.instead(of: path).adding(
-            to: "\(source.rawValue) points at \(path), which \(problem.summary), so Offsider will not load simulator frameworks or run Xcode tools from it."
+            to: "\(source.rawValue) points at \(path), which \(problem.summary), so Offsider will not load simulator frameworks or run Xcode tools from it.",
+            source: source
         )
     }
-    public var hint: String? { XcodeSuggestion.instead(of: path).select }
+    public var hint: String? { XcodeSuggestion.instead(of: path).select(for: source) }
     public var errorDescription: String? { failureMessage }
 }
 

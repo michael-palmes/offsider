@@ -54,9 +54,9 @@ func performGlobalSetup(logger: OffsiderLogger) async throws {
         logger.info().log("Successfully loaded Xcode frameworks.")
     } catch {
         let suggestion = XcodeSuggestion.instead(of: xcodePath)
-        let errorMessage = suggestion.adding(to: "Offsider could not load simulator support from the selected Xcode installation: \(error.localizedDescription).")
+        let errorMessage = suggestion.adding(to: "Offsider could not load simulator support from the selected Xcode installation: \(error.localizedDescription).", source: .current)
         logger.error().log(errorMessage)
-        throw CLIError(errorDescription: errorMessage, reason: .xcodeUnusable, hint: suggestion.select)
+        throw CLIError(errorDescription: errorMessage, reason: .xcodeUnusable, hint: suggestion.select(for: .current))
     }
     logger.info().log("Global setup complete.")
 } 
@@ -92,8 +92,8 @@ func setup(logger: OffsiderLogger) async throws {
         logger.error().log("Failed to load simulator support: \(error.localizedDescription)")
         let suggestion = XcodeSuggestion.instead(of: developerDirectory)
         throw CLIError(
-            errorDescription: suggestion.adding(to: "Offsider could not load simulator support from the selected Xcode. Xcode 26 or later is needed."),
-            reason: .xcodeUnusable, hint: suggestion.select
+            errorDescription: suggestion.adding(to: "Offsider could not load simulator support from the selected Xcode. Xcode 26 or later is needed.", source: .current),
+            reason: .xcodeUnusable, hint: suggestion.select(for: .current)
         )
     }
 }

@@ -32,7 +32,16 @@ struct XcodeShow: AsyncParsableCommand {
     var json = false
 
     func run() async throws {
-        let saved = try XcodeUse.store().load()
+        let store = try XcodeUse.store()
+        let saved: String?
+        do {
+            saved = try store.load()
+        } catch {
+            if case .unreadable(let reason) = error {
+                Console.current.notice(.warning("Ignoring the saved Xcode in ~/.config/offsider/xcode.json: \(reason).", try: "offsider xcode reset"))
+            }
+            saved = nil
+        }
         let choice = XcodeChoice.current(saved: saved)
         Console.current.data((json ? choice.json : choice.text) + "\n")
     }

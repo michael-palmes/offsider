@@ -61,6 +61,24 @@ public struct XcodeSuggestion: Equatable, Sendable {
         return "\(message) Without sudo, run `\(saved)` instead."
     }
 
+    /// `message` with the fix that works where the Xcode came from: `DEVELOPER_DIR` beats a saved choice, which beats xcode-select.
+    public func adding(to message: String, source: DeveloperDirectorySource) -> String {
+        switch source {
+        case .environment: return "\(message) DEVELOPER_DIR wins over `offsider xcode use` and xcode-select, so unset it first."
+        case .saved: return "\(message) The Xcode saved with `offsider xcode use` wins over xcode-select: " + (saved.map { "run `\($0)`, or " } ?? "") + "run `offsider xcode reset` to go back to xcode-select's."
+        case .xcodeSelect: return adding(to: message)
+        }
+    }
+
+    /// The one command that fixes it where the Xcode came from.
+    public func select(for source: DeveloperDirectorySource) -> String {
+        switch source {
+        case .environment: return "unset DEVELOPER_DIR"
+        case .saved: return saved ?? "offsider xcode reset"
+        case .xcodeSelect: return select
+        }
+    }
+
     /// One sentence naming both, for a doctor hint.
     public var advice: String {
         guard let saved else { return install }

@@ -355,7 +355,7 @@ struct StartPersonOutputTests {
         #expect(agent.out == "agent words\n" && agent.err.isEmpty)
         let person = StartFixtures.capture(page)
         #expect(person.out == "✅  Pixel_9 leased to PR 123  until 15:13\n")
-        #expect(person.err == "\nNext  offsider doctor --device Pixel_9 --lease 'PR 123'\n")
+        #expect(person.err == "\nNext  offsider lease check --device Pixel_9 --lease 'PR 123'\n")
         let owned = DeviceLease(label: "PR 123", created: StartFixtures.now, expires: StartFixtures.now, pid: 77, owner: ProcessIdentity(pid: 812, startTime: 1, name: "node"))
         let mine = StartFixtures.capture(StartPersonView.leased("Pixel_9", lease: owned, renewed: true, agentText: "x", clock: StartFixtures.clock))
         #expect(mine.out.contains("Lease on Pixel_9 renewed for PR 123") && mine.out.contains("for this session (node, pid 812)") && mine.err.isEmpty)
