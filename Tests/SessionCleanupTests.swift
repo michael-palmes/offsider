@@ -91,7 +91,20 @@ struct SessionCleanupTests {
         let rows = try #require(object["booted"] as? [[String: Any]])
         #expect(rows.map { $0["id"] as? String } == [Self.simulator])
         #expect((object["untrusted"] as? [String])?.contains("booted[].name") == true)
-        #expect(cleanup.lines(booted: booted).last == "Still booted: iPhone 17 (\(Self.simulator)).")
-        #expect(SessionCleanup(device: "x", shutdown: .done(name: "Offsider_E2E")).lines(booted: []) == ["Shut down Offsider_E2E.", "Nothing is booted."])
+        #expect(cleanup.lines(booted: booted).last == "Still booted: \(SessionCleanup.shown("iPhone 17")) (\(Self.simulator)).")
+        #expect(SessionCleanup(device: "x", shutdown: .done(name: "Offsider_E2E")).lines(booted: []) == ["Shut down \(SessionCleanup.shown("Offsider_E2E")).", "Nothing is booted."])
+    }
+
+    @Test("a device name that carries escapes or bidi controls reaches neither the text nor the JSON raw")
+    func hostileNames() {
+        let name = "Phone\u{1B}[2J\u{202E}evil"
+        let booted = [DeviceSummary(id: Self.simulator, platform: .ios, state: "Booted", name: name, osVersion: nil, deviceType: nil, kind: .simulator)]
+        let cleanup = SessionCleanup(device: "x", shutdown: .done(name: name))
+        for line in cleanup.lines(booted: booted) {
+            #expect(!line.contains("\u{1B}") && !line.contains("\u{202E}"), "\(line)")
+        }
+        let extra = cleanup.jsonFields(booted: booted)
+        let json = DeviceSessionRow.stoppedJSON([], extra: extra.fields, untrusted: extra.untrusted)
+        #expect(!json.contains("\u{1B}") && !json.contains("\u{202E}"), "\(json)")
     }
 }

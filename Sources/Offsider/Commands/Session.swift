@@ -288,7 +288,7 @@ extension SessionStop {
         case .simulator(let simulator): instance = BootRecords.instance(platform: .ios, id: simulator.udid)
         }
         let ownership = BootOwnership.of(boots.record(platform: step.platform, key: step.leaseKey), running: instance, ancestors: ancestors)
-        if let why = ownership.leftRunning(step.name) { return .left(name: step.name, why: why) }
+        if let why = ownership.leftRunning(SessionCleanup.shown(step.name)) { return .left(name: step.name, why: why) }
         let limit = Duration.seconds(Shutdown.defaultTimeout)
         do {
             _ = try await Shutdown.stop(
@@ -303,7 +303,7 @@ extension SessionStop {
                 }
             )
         } catch let error as CLIError where error.reason == .deviceLeased || error.reason == .deviceBusy {
-            return .left(name: step.name, why: "Left \(step.name) running: \(error.userFacingDescription)")
+            return .left(name: step.name, why: "Left \(SessionCleanup.shown(step.name)) running: \(error.userFacingDescription)")
         }
         boots.remove(platform: step.platform, key: step.leaseKey)
         return .done(name: step.name)
@@ -711,7 +711,7 @@ struct DeviceSessionRow: Equatable {
         object.merge(extra) { current, _ in current }
         if !untrusted.isEmpty { object[UntrustedPaths.key] = untrusted }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
-        return String(decoding: data, as: UTF8.self)
+        return TerminalText.escapingJSONHazards(String(decoding: data, as: UTF8.self))
     }
 }
 

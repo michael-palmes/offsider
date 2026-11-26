@@ -28,8 +28,8 @@ public struct SessionCleanup: Equatable, Sendable {
     public func lines(booted: [DeviceSummary]) -> [String] {
         var lines: [String] = []
         switch shutdown {
-        case .done(let name): lines.append("Shut down \(name).")
-        case .alreadyOff(let name): lines.append("\(name) is already off.")
+        case .done(let name): lines.append("Shut down \(Self.shown(name)).")
+        case .alreadyOff(let name): lines.append("\(Self.shown(name)) is already off.")
         case .left(_, let why): lines.append(why)
         case nil: break
         }
@@ -40,9 +40,14 @@ public struct SessionCleanup: Equatable, Sendable {
         case nil: break
         }
         if shutdown != nil {
-            lines.append(booted.isEmpty ? "Nothing is booted." : "Still booted: " + booted.map { "\($0.name) (\($0.id))" }.joined(separator: ", ") + ".")
+            lines.append(booted.isEmpty ? "Nothing is booted." : "Still booted: " + booted.map { "\(Self.shown($0.name)) (\($0.id))" }.joined(separator: ", ") + ".")
         }
         return lines
+    }
+
+    /// A device's own name, escaped and quoted for an agent as `devices` shows it.
+    public static func shown(_ name: String) -> String {
+        TerminalText.field(name, cap: DeviceListRenderer.maxNameCharacters)
     }
 
     /// `shutdown`, `lease` and `booted` for `session stop --json`; `booted` lists rows as `devices --booted --json` does, their names untrusted.
