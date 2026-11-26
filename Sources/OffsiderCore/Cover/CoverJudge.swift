@@ -342,7 +342,7 @@ public enum CoverJudge {
         }
 
         private func isOwn(_ node: UINode) -> Bool {
-            own.contains { $0.isLoosely(node) }
+            own.contains { $0.isLoosely(node) } || [target, matched].contains { OwnContent.isOwn(node, of: $0, in: ground.tree, stack: stack) }
         }
 
         private func isAncestor(_ node: UINode, of descendant: UINode) -> Bool {

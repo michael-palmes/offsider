@@ -52,6 +52,7 @@ extension UITree {
             return false
         }
         guard tree.mayHold(point, at: index) else { return false }
+        if clipsAway(point, at: node) { return false }
         let children = tree.children(of: index)
         for position in topFirstIndexes(node.children) {
             path.append(position)
@@ -185,6 +186,12 @@ extension UITree {
         return nil
     }
 
+    /// A scroll view shows what it holds only inside its frame, so a row scrolled past an edge takes no touch beyond it.
+    private static func clipsAway(_ point: UIPoint, at node: UINode) -> Bool {
+        guard [.scrollView, .list].contains(node.role), let frame = node.frame, frame.width > 0, frame.height > 0 else { return false }
+        return !frame.contains(point)
+    }
+
     /// A node Android hides from the user takes no touch, unless its parent or window is hidden too, as a whole app is behind a floating keyboard.
     private static func hitPath(from node: UINode, at point: UIPoint, parentHidden: Bool, skipping: Set<[Int]>, path: inout [Int]) -> Bool {
         if !skipping.isEmpty, skipping.contains(path) {
@@ -194,6 +201,7 @@ extension UITree {
         if hidden, !parentHidden {
             return false
         }
+        if clipsAway(point, at: node) { return false }
         for index in topFirstIndexes(node.children) {
             path.append(index)
             if hitPath(from: node.children[index], at: point, parentHidden: hidden, skipping: skipping, path: &path) {

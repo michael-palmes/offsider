@@ -50,6 +50,16 @@ struct TapCover {
         let keyboardTouchAreas: [UIFrame]?
         /// Empty hosts of other processes' prompts.
         let promptHosts: [(index: Int, window: UINode)]
+        /// On a simulator, the app's own screen-sized views with an id or something telling in them, such as a splash, which only a hit-test can place over or under an element; each with its window.
+        let veils: [(node: UINode, window: Int?, isWindow: Bool)]
+        /// A keyboard is up, whose own windows are screen-sized too.
+        let hasKeyboard: Bool
+
+        /// The application's child holding the node at `position`, which on a simulator is its window.
+        static func window(of position: Int, in index: TreeIndex) -> Int? {
+            let path = index.indexPath(to: position)
+            return path.count > 1 && index.roots[path[0]].role == .application ? path[1] : nil
+        }
 
         /// Nil for a tree without a viewport; `index` and `stack`, when given, are already read over `tree.roots`.
         init?(_ tree: UITree, index: TreeIndex? = nil, stack: ScreenStack? = nil) {
@@ -67,6 +77,14 @@ struct TapCover {
             logBoxInset = KnownOverlays.logBoxTopInset(in: tree)
             keyboardTouchAreas = AccessibilityTargetResolver.keyboardTouchAreas(in: tree)
             promptHosts = SystemPrompt.hosts(in: tree)
+            veils = tree.platform == .android ? [] : index.nodes.indices.compactMap { position in
+                let node = index.nodes[position]
+                guard ![.application, .window, .scrollView, .list, .keyboard].contains(node.role), !node.role.isActionable, let shown = node.frame?.intersection(viewport),
+                      shown.width * shown.height >= 0.8 * viewport.width * viewport.height, !SystemPrompt.isForeign(node, in: tree.roots),
+                      node.normalizedID != nil || node.children.contains(where: { $0.contains(where: \.isTelling) }) else { return nil }
+                return (node, Self.window(of: position, in: index), index.indexPath(to: position).count == 2)
+            }
+            hasKeyboard = index.nodes.contains { $0.role == .keyboard }
         }
     }
 
@@ -84,9 +102,11 @@ struct TapCover {
         let isContested: Bool
         /// On a simulator, the pages the tree cannot order against the target, which a hit-test inside one shows are drawn over it.
         let unorderedPages: [ScreenStack.Page]
-        /// Contested only by those pages.
-        var isContestedByOrderAlone: Bool { isContested && !isContestedByTree }
+        /// Contested only by those pages, so a few of them settle the rest; a full-screen view over the point is read at every point asked about.
+        var isContestedByOrderAlone: Bool { isContested && !isContestedByTree && !unorderedPages.isEmpty && !veiled }
         private let isContestedByTree: Bool
+        /// A full-screen view of the app's own may lie over the point.
+        private let veiled: Bool
 
         /// The keyboard over the point, which `check` refuses before anything else; nil when it is clear of keys.
         let keyboard: UINode?
@@ -151,9 +171,16 @@ struct TapCover {
             let takenByDevMenu = ground.devMenuButtons.contains { button in
                 KnownOverlays.devMenuButton(button, takes: point)
             }
+            let held = shared.index.firstIndex(of: matched)
+            let window = held.map { Shared.window(of: $0, in: shared.index) } ?? nil
+            let ownPage = held.flatMap(ground.stack.page(holding:))?.content ?? []
+            veiled = shared.veils.contains { veil in
+                (veil.window == window || (veil.isWindow && !shared.hasKeyboard)) && veil.node.frame?.contains(point) == true && !(shared.index.firstIndex(of: veil.node).map(ownPage.contains) ?? false)
+                    && !veil.node.contains { $0.isSameElement(as: target) || $0.isSameElement(as: matched) }
+            }
             isContestedByTree = android || systemBar != nil || !candidates.isEmpty || beneath || promptHost || takenByDevMenu
             unorderedPages = android ? [] : ground.stack.unorderedPages(over: matched, in: ground.tree)
-            isContested = isContestedByTree || !unorderedPages.isEmpty
+            isContested = isContestedByTree || !unorderedPages.isEmpty || veiled
             self.target = target
             self.matched = matched
             self.point = point
