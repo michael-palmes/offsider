@@ -6,7 +6,7 @@ import Testing
 
 @Suite("Device Option Tests")
 struct DeviceOptionTests {
-    private static let commandsWithoutDevice: Set<String> = ["boot", "devices", "guide", "init", "run", "shutdown"]
+    private static let commandsWithoutDevice: Set<String> = ["boot", "devices", "guide", "init", "run", "shutdown", "xcode"]
 
     @Test("every device command takes --device and none takes --udid")
     func deviceCommandsTakeDevice() async throws {

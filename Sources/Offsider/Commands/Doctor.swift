@@ -296,7 +296,7 @@ struct Doctor: AsyncParsableCommand {
     static func leaseCheck(
         platform: DevicePlatform, key: String, lockID: String,
         store: DeviceLeaseStore = DeviceLeaseStore(),
-        sessionLabel: String? = ProcessInfo.processInfo.environment[DeviceLeaseRules.sessionVariable],
+        sessionLabel: String? = DeviceLeaseRules.sessionLabel(environment: ProcessInfo.processInfo.environment),
         processes: ProcessTable = .live,
         selfPID: Int32 = getpid(),
         now: Date = Date(),

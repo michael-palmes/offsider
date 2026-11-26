@@ -149,6 +149,8 @@ public enum FailureReason: String, CaseIterable, Sendable {
     case secureFieldArgument = "secure_field_argument"
     case inputFileRefused = "input_file_refused"
 
+    case deadlineExceeded = "deadline_exceeded"
+
     public var exitCode: OffsiderExitCode {
         switch self {
         case .selectorNotFound, .selectorFilteredByType, .targetOffScreen, .focusMismatch, .userNotFound, .widgetNotShown, .alertNotShown:
@@ -168,6 +170,8 @@ public enum FailureReason: String, CaseIterable, Sendable {
         case .usage, .invalidDeviceID, .invalidSetting, .unsupportedButton, .unsupportedKey, .unknownDisplay, .legacyArgument,
              .secureFieldArgument, .inputFileRefused:
             return .usage
+        case .deadlineExceeded:
+            return .deadlineExceeded
         default:
             return .failure
         }

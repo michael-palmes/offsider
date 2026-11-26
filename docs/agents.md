@@ -92,6 +92,23 @@ If managed settings turn Claude Code's sandbox on, also add `"offsider *"` to `s
 
 These rules slow a misled agent; Offsider's own checks, and the [managed keys](mdm.md), are what hold.
 
+## Auto mode
+
+Claude Code's Auto mode lets a plain `offsider` call run without asking, but may block a line that only looks like one (`cd` first, an `export` or `NAME=value` prefix, a shell variable, a pipe into `jq` or `python3`, or a `timeout` or `perl` wrapper), and after 3 blocks in a row or 20 in all it goes back to asking, which stalls an unattended run. Everything those shapes did has a flag or a command, so each step is one call:
+
+| Instead of | Use |
+| --- | --- |
+| `OFFSIDER_DEVICE` | `--device <id>` |
+| `OFFSIDER_LEASE` | `--lease <label>` (every command) |
+| `OFFSIDER_WAIT_LOCK` | `--wait-lock <seconds>` |
+| `timeout` or a `perl` alarm | `--deadline <seconds>` (every command), exit 124 |
+| `OFFSIDER_TIMINGS=1` | `--timings` (every command) |
+| `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>`, once |
+| a pipe that picks or cuts output | `--json`, `describe-ui --summary` or `--diff` |
+| raw `adb`, `simctl` or `devicectl` | `offsider devices --booted --json`, `boot`, `app`, `screenshot` and the rest |
+
+The bundled skill tells agents the same (`offsider guide auto-mode`), and Offsider's own hints never suggest an export, a prefix or a chained command. `OFFSIDER_RUN=<dir>` has no flag yet; `offsider run start <dir>` starts a run instead.
+
 ## Device lock and leases
 
 ![A timeline for one device: the first command holds it, a second command that arrives meanwhile exits 8 at once, and the same command with --wait-lock waits until the first lets go, then runs.](assets/device-lock.png)
@@ -106,9 +123,9 @@ Locks are files in a private per-user directory, `offsider-<uid>/locks/` under t
 
 ### Leases
 
-`offsider lease set --device <id> --label <text>` marks a device as used by one session for `--ttl` minutes (1 to 1440, default 240), under a label of 1 to 200 characters that is never shortened (`OFFSIDER_LEASE` must match it exactly), `release` ends it and `show` lists leases (`--json`). A lease is kept under the device's AVD name, phone serial or UDID, so it follows an emulator across serials, and a shut-down AVD can be leased by name. Another label's live lease exits 8 (`device_leased`) unless `--force`; the same label renews it, for the session that sets it.
+`offsider lease set --device <id> --label <text>` marks a device as used by one session for `--ttl` minutes (1 to 1440, default 240), under a label of 1 to 200 characters that is never shortened (`--lease` or `OFFSIDER_LEASE` must match it exactly), `release` ends it and `show` lists leases (`--json`). A lease is kept under the device's AVD name, phone serial or UDID, so it follows an emulator across serials, and a shut-down AVD can be leased by name. Another label's live lease exits 8 (`device_leased`) unless `--force`; the same label renews it, for the session that sets it.
 
-`set` records the session it runs in (the agent or terminal above its shell), so `doctor --device` passes `device.lease` for any later command of that session, even from a new shell, and warns for another session, naming it, or for one that has ended. `OFFSIDER_LEASE`, when set, decides instead (a pass only when it matches the label), so two agents in one harness can tell their leases apart. When `set` finds no session to record, it says to run later commands as `OFFSIDER_LEASE='<label>' offsider …`. `--json` adds `owner` (`{pid, name, startedAt}`).
+`set` records the session it runs in (the agent or terminal above its shell), so `doctor --device` passes `device.lease` for any later command of that session, even from a new shell, and warns for another session, naming it, or for one that has ended. `--lease <label>`, which every command takes, or `OFFSIDER_LEASE` decides instead (a pass only when it matches the label; the flag wins), so two agents in one harness can tell their leases apart. When `set` finds no session to record, it says to add `--lease '<label>'` to later commands. `--json` adds `owner` (`{pid, name, startedAt}`).
 
 `lease check --device <id>` (`--label`, `--json`) is a read-only snapshot for scripts: 0 when the device is free or this session's, 8 (`device_leased`) while another session's lease is live, even when that session has ended (`ownerEnded` in `--json`); only `set` claims a device. Leases are advisory: input commands never read them, while `devices` shows them (`mine` in `--json` says whether a lease is this session's).
 

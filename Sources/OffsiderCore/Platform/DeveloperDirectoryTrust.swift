@@ -5,10 +5,13 @@ import Security
 /// Where the developer directory came from.
 public enum DeveloperDirectorySource: String, Equatable, Sendable {
     case environment = "DEVELOPER_DIR"
+    case saved = "offsider xcode"
     case xcodeSelect = "xcode-select"
 
-    public static func of(environment: [String: String]) -> DeveloperDirectorySource {
-        (environment["DEVELOPER_DIR"] ?? "").isEmpty ? .xcodeSelect : .environment
+    public static func of(environment: [String: String], saved: String? = SavedXcode.applied) -> DeveloperDirectorySource {
+        let value = environment["DEVELOPER_DIR"] ?? ""
+        if value.isEmpty { return .xcodeSelect }
+        return value == saved ? .saved : .environment
     }
 }
 

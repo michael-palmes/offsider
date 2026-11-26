@@ -174,7 +174,7 @@ public enum StartPersonView {
         if let owner = lease.owner {
             details.append("for this session (\(owner.name), pid \(owner.pid))")
         } else {
-            notices.append(.next("export \(DeviceLeaseRules.sessionVariable)=\(DeviceLeaseRules.shellQuoted(lease.label))"))
+            notices.append(.next("offsider doctor --device \(key) \(DeviceLeaseRules.option) \(DeviceLeaseRules.shellQuoted(lease.label))"))
         }
         let headline = renewed ? "Lease on \(key) renewed for \(label)" : "\(key) leased to \(label)"
         return Page([.person([.outcome(.done(headline, aside: "until \(clock(lease.expires))", details: details))]), .agent(agentText + "\n")], notices: notices)
