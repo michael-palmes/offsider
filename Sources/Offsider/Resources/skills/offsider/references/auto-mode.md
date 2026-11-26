@@ -22,6 +22,14 @@ offsider boot Offsider_E2E --deadline 400
 offsider devices --booted --json
 ```
 
+End a check the same way, with one call rather than `session stop`, `shutdown`, `lease release` and a device listing in a row:
+
+```bash
+offsider session stop --device Offsider_E2E --shutdown --release-lease --json
+```
+
+It stops the device's sessions, shuts it down only if this session booted it with `offsider boot` (one found running, or booted by another session, stays running, with a line saying so; a phone is never shut down), releases only this session's own lease, waits until the device has gone, and lists what is still booted, as `devices --booted --json` would.
+
 - One `offsider` call per Bash call, with `offsider` as the first word: no `cd` first, no `export` or `NAME=value` before it, no shell variables for the binary or its arguments, no `;`, `&&`, `||` or loops, no pipe into `jq`, `head`, `grep` or `python3`, and no `timeout`, `perl` or script around it.
 - Run device commands one at a time, never as parallel tool calls: a call sent beside a blocked one can share its denial, and input commands lock the device anyway.
 - Never pass a flag that weakens a guard (`--no-mask-secure`, `--no-redact`, `--raw-source`, `--unmasked`) or set `OFFSIDER_OUTPUT` or `OFFSIDER_RUN=off`: each needs a person at a terminal, and Auto blocks it too.
@@ -48,7 +56,7 @@ offsider devices --booted --json
 | To | Run |
 | --- | --- |
 | list booted devices and AVD names | `offsider devices --booted --json` (`avd` names each emulator) |
-| boot or stop a simulator or emulator | `offsider boot <name>`, `offsider shutdown <name>` |
+| boot or stop a simulator or emulator | `offsider boot <name>`; at the end of a check `offsider session stop --device <ID> --shutdown --release-lease` |
 | install, launch, stop or link to an app | `offsider app install <path>`, `offsider app launch --app <id>`, `offsider app stop --app <id>`, `offsider app open <link> --app <id>` |
 | tap, type, swipe or press | `offsider tap`, `offsider type`, `offsider swipe`, `offsider key`, `offsider button` |
 | capture the screen or read logs | `offsider screenshot`, `offsider logs --app <id>` |

@@ -106,6 +106,7 @@ Claude Code's Auto mode lets a plain `offsider` call run without asking, but may
 | `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>`, once |
 | a pipe that picks or cuts output | `--json`, `describe-ui --summary` or `--diff` |
 | raw `adb`, `simctl` or `devicectl` | `offsider devices --booted --json`, `boot`, `app`, `screenshot` and the rest |
+| `session stop`, `shutdown`, `lease release` and a listing in a row | `offsider session stop --device <id> --shutdown --release-lease --json` |
 
 The bundled skill tells agents the same (`offsider guide auto-mode`), and Offsider's own hints never suggest an export, a prefix or a chained command. `OFFSIDER_RUN=<dir>` has no flag yet; `offsider run start <dir>` starts a run instead.
 

@@ -24,8 +24,10 @@ struct Shutdown: AsyncParsableCommand, JSONReportingCommand {
     @Argument(help: ArgumentHelp("The simulator's name or UDID, the AVD name, or the emulator's serial, from `offsider devices`.", valueName: "name"))
     var name: String
 
+    static let defaultTimeout: Double = 120
+
     @Option(name: .customLong("timeout"), help: "Seconds to wait for the device to go (default: 120).")
-    var timeout: Double = 120
+    var timeout: Double = Shutdown.defaultTimeout
 
     @Option(name: .customLong("label"), help: ArgumentHelp("The lease label that counts as this session's, 1 to 200 characters (else --lease, then OFFSIDER_LEASE).", valueName: DeviceLease.labelValueName))
     var label: String?
@@ -85,7 +87,7 @@ struct Shutdown: AsyncParsableCommand, JSONReportingCommand {
         let report = try await console.progress("Finding \(name)") {
             let target = try await Self.resolve(name, stopper: stopper, booter: booter)
             console.relabel("Stopping \(target.shownName)")
-            return try await Self.stop(
+            let report = try await Self.stop(
                 target.step, label: label, timeout: limit, claims: .current, store: DeviceLeaseStore(), environment: ProcessInfo.processInfo.environment,
                 stopSessions: { device in await SessionStop.stopSessions(device: device) },
                 stopDevice: {
@@ -96,6 +98,8 @@ struct Shutdown: AsyncParsableCommand, JSONReportingCommand {
                     }
                 }
             )
+            BootRecordStore().remove(platform: target.step.platform, key: target.step.leaseKey)
+            return report
         }
         for sentence in report.notRemoved { console.notice(.warning(sentence)) }
         guard !json else { return console.data(report.jsonLine() + "\n") }

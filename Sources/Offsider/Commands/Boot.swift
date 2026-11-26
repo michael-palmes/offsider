@@ -144,6 +144,7 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
                 StartPersonView.bootProgress(line, console: console)
             }
         }
+        if !alreadyRunning { BootRecords.noteBooted(platform: .ios, key: simulator.udid.uppercased(), id: simulator.udid) }
         guard !json else {
             return console.data(SimulatorBootReport(udid: simulator.udid, name: simulator.name, alreadyRunning: alreadyRunning).jsonLine() + "\n")
         }
@@ -171,6 +172,7 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
             let reading = await booter.settledState(serial: result.serial)
             return (result, reading, await booter.bootPINPromptShowing(serial: result.serial))
         }
+        if !result.alreadyRunning { BootRecords.noteBooted(platform: .android, key: avd, id: result.serial) }
         let lock = Self.lockReport(reading, key: avd, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger())
         let bootedBy = booter.bootedBy(serial: result.serial)
         var report = BootReport(

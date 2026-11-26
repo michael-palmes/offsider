@@ -53,6 +53,7 @@ Most of it lives in a private folder, `offsider-<uid>/` in your per-user temp fo
 | Device locks | `locks/` | While a command runs | Nothing to do |
 | The checked copy of an iOS app `app install` is sending (a clone that takes no extra disk on the same APFS volume, else a full copy) | `installs/` | While the install runs; one a killed command left goes within the hour, at the next install | Nothing to do |
 | Leases | `leases/` | Until the lease expires | `offsider lease release --device <ID>` |
+| Which session booted a simulator or emulator with `offsider boot`, and which boot it was | `boots/` | Until the device is shut down with `offsider shutdown` or `session stop --shutdown` | `offsider shutdown <name>` |
 | Evidence run records | `runs/` | While the run lasts | `offsider run stop` |
 | Sign-in records, never a username or password | `signins/` | Until the next `login` | `offsider credential signed-out` |
 | An Android device's auto-rotate before Offsider turned it | `orientation/` | Until it is turned back | `offsider orientation portrait --device <ID>` |

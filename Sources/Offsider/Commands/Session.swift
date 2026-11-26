@@ -139,7 +139,14 @@ struct SessionStop: AsyncParsableCommand {
 
     static let configuration = CommandConfiguration(
         commandName: "stop",
-        abstract: "Stop the runner, session broker, warm helper or input session on one device, remove the adb reverses rn open set and turn off the airplane mode and screen reader Offsider turned on, or on every device when --device is left out. With --device it also stops and saves a recording on that device."
+        abstract: "Stop the runner, session broker, warm helper or input session on one device, remove the adb reverses rn open set and turn off the airplane mode and screen reader Offsider turned on, or on every device when --device is left out. With --device it also stops and saves a recording on that device.",
+        discussion: """
+        One call ends a check: `session stop --device <id> --shutdown --release-lease` also shuts down a simulator or \
+        emulator this session booted with `offsider boot` (one it found running, or another session booted, stays \
+        running, and a phone, iPhone or iPad is never shut down), releases this session's own lease on it (by session, \
+        or the label --lease names; another session's stays), waits until the device has gone, then lists what is \
+        still booted, as `devices --booted --json` would.
+        """
     )
 
     @Option(name: .customLong("device"), help: ArgumentHelp("The device whose sessions to stop.", valueName: "id"))
@@ -148,11 +155,18 @@ struct SessionStop: AsyncParsableCommand {
     @Flag(name: .customLong("clean"), help: "Also uninstall the runner from the device and delete its cached builds and logs; needs --device.")
     var clean = false
 
+    @Flag(name: .customLong("shutdown"), help: "Also shut down the simulator or emulator when this session booted it with `offsider boot`, and wait until it has gone; needs --device.")
+    var shutdown = false
+
+    @Flag(name: .customLong("release-lease"), help: "Also release this session's own lease on the device; another session's stays. Needs --device.")
+    var releaseLease = false
+
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout instead of text.")
     var json = false
 
     func validate() throws {
         if clean, device == nil { throw ValidationError(RunnerSessions.cleanNeedsDevice) }
+        if shutdown || releaseLease, device == nil { throw ValidationError("--shutdown and --release-lease need --device <id>.") }
     }
 
     /// Unnamed, only phones still allowed; a named one, or `devices remove`, undoes Offsider's own override regardless.
@@ -180,8 +194,17 @@ struct SessionStop: AsyncParsableCommand {
             return (stopped, left, cleaned, recordingKept != nil)
         }
         let failed = left.filter { $0.why == .failed }
+        var cleanup: SessionCleanup?
+        var booted: [DeviceSummary] = []
+        if let device, shutdown || releaseLease {
+            cleanup = try await console.progress("Ending the check on \(device)") {
+                try await Self.cleanUp(device, shutdown: shutdown, releaseLease: releaseLease)
+            }
+            if shutdown { booted = await Self.bootedDevices() }
+        }
         if json {
-            console.data(DeviceSessionRow.stoppedJSON(stopped, clean: cleaned.map(RunnerSessions.cleanFields), left: left, recordingRunning: recordingRunning) + "\n")
+            let extra = cleanup?.jsonFields(booted: booted)
+            console.data(DeviceSessionRow.stoppedJSON(stopped, clean: cleaned.map(RunnerSessions.cleanFields), left: left, recordingRunning: recordingRunning, extra: extra?.fields ?? [:], untrusted: extra?.untrusted ?? []) + "\n")
             if !failed.isEmpty { throw ExitCode(FailureReason.deviceControlFailed.exitCode.rawValue) }
             return
         }
@@ -194,10 +217,104 @@ struct SessionStop: AsyncParsableCommand {
             person += view.blocks
             notices = view.notices.map(\.forPersonOnly)
         }
+        if let lines = cleanup?.lines(booted: booted), !lines.isEmpty {
+            text += lines.joined(separator: "\n") + "\n"
+            person += lines.map { .prose($0) }
+        }
         console.show(Page([.person(person), .agent(text)], notices: notices))
         if let first = failed.first {
             throw CLIError(errorDescription: failed.map(\.sentence).joined(separator: " "), reason: .deviceControlFailed, hint: first.retry)
         }
+    }
+}
+
+extension SessionStop {
+    /// `--shutdown` and `--release-lease` on one device, after its sessions stopped: only what this session started or holds is undone.
+    @MainActor
+    static func cleanUp(
+        _ device: String, shutdown: Bool, releaseLease: Bool, leases: DeviceLeaseStore = DeviceLeaseStore(), boots: BootRecordStore = BootRecordStore(),
+        environment: [String: String] = ProcessInfo.processInfo.environment, processes: ProcessTable = .live
+    ) async throws -> SessionCleanup {
+        var cleanup = SessionCleanup(device: device)
+        let ancestors = ProcessAncestry.ancestors(of: getpid(), in: processes)
+        var leaseKey: (platform: DevicePlatform, key: String)?
+        if let phone = Self.phone(device) {
+            if shutdown { cleanup.shutdown = .left(name: device, why: "Left \(device) running: Offsider never shuts down a phone, iPhone or iPad.") }
+            leaseKey = phone
+        } else if shutdown {
+            let logger = OffsiderLogger()
+            let stopper = EmulatorStopper(host: .cli(), log: AndroidBackend.logBridge(logger: logger))
+            let booter = SimulatorBooter(logger: logger)
+            let target = try await Shutdown.resolve(device, stopper: stopper, booter: booter)
+            let step = target.step
+            leaseKey = (step.platform, step.leaseKey)
+            cleanup.shutdown = try await Self.shutDown(target, step: step, boots: boots, leases: leases, ancestors: ancestors, environment: environment, stopper: stopper, booter: booter)
+        } else {
+            leaseKey = try await LeaseCommand.resolve(device)
+        }
+        if releaseLease, let leaseKey {
+            let lease = leases.lease(platform: leaseKey.platform, key: leaseKey.key)
+            if let kept = SessionCleanup.leaseDecision(lease, sessionLabel: DeviceLeaseRules.sessionLabel(environment: environment), ancestors: ancestors, processes: processes) {
+                cleanup.lease = kept
+            } else if let lease {
+                leases.remove(platform: leaseKey.platform, key: leaseKey.key)
+                cleanup.lease = .released(label: lease.label)
+            }
+        }
+        return cleanup
+    }
+
+    /// A phone, iPhone or iPad by its id's shape, or an Android name no AVD has.
+    static func phone(_ device: String, isDefinedAVD: (String) -> Bool = { AndroidPhoneListing.isDefinedAVD(name: $0, host: .cli()) }) -> (platform: DevicePlatform, key: String)? {
+        switch DeviceIDClassifier.classify(device.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        case .iosDevice(let udid): return (.ios, udid.uppercased())
+        case .androidNetworkSerial(let serial): return (.android, serial)
+        case .androidName(let name) where !isDefinedAVD(name): return (.android, name)
+        default: return nil
+        }
+    }
+
+    @MainActor
+    private static func shutDown(
+        _ target: Shutdown.Target, step: Shutdown.Step, boots: BootRecordStore, leases: DeviceLeaseStore, ancestors: [ProcessIdentity],
+        environment: [String: String], stopper: EmulatorStopper, booter: SimulatorBooter
+    ) async throws -> SessionCleanup.Shutdown {
+        let instance: ProcessIdentity?
+        switch target {
+        case .off(let platform, let name, _):
+            boots.remove(platform: platform, key: step.leaseKey)
+            return .alreadyOff(name: name)
+        case .emulator(let emulator): instance = BootRecords.instance(platform: .android, id: emulator.serial)
+        case .simulator(let simulator): instance = BootRecords.instance(platform: .ios, id: simulator.udid)
+        }
+        let ownership = BootOwnership.of(boots.record(platform: step.platform, key: step.leaseKey), running: instance, ancestors: ancestors)
+        if let why = ownership.leftRunning(step.name) { return .left(name: step.name, why: why) }
+        let limit = Duration.seconds(Shutdown.defaultTimeout)
+        do {
+            _ = try await Shutdown.stop(
+                step, label: nil, timeout: limit, claims: .current, store: leases, environment: environment,
+                stopSessions: { _ in ([], [], nil) },
+                stopDevice: {
+                    switch target {
+                    case .emulator(let emulator): _ = try await stopper.stop(emulator, timeout: limit)
+                    case .simulator(let simulator): _ = try await booter.shutdown(simulator, timeout: limit)
+                    case .off: break
+                    }
+                }
+            )
+        } catch let error as CLIError where error.reason == .deviceLeased || error.reason == .deviceBusy {
+            return .left(name: step.name, why: "Left \(step.name) running: \(error.userFacingDescription)")
+        }
+        boots.remove(platform: step.platform, key: step.leaseKey)
+        return .done(name: step.name)
+    }
+
+    /// What is still booted, as `devices --booted --json` lists it.
+    @MainActor
+    static func bootedDevices() async -> [DeviceSummary] {
+        guard let listed = try? await ListDevices.listDevices(platform: nil, logger: OffsiderLogger()) else { return [] }
+        let shown = ListDevices.applyPolicy(listed.devices, physicalOnly: false, gate: DevicePolicyGate.current).shown
+        return ListDevices.withLeases(ListDevices.withHolders(DeviceListOrder.running(DeviceListOrder.sorted(shown))))
     }
 }
 
@@ -581,7 +698,7 @@ struct DeviceSessionRow: Equatable {
         return failing + staying(postures.notConnected, airplanes.notConnected, talkBacks.notConnected, .notConnected) + staying(postures.skipped, airplanes.skipped, talkBacks.skipped, .notAllowed)
     }
 
-    static func stoppedJSON(_ stopped: [Stopped], clean: [String: Any]? = nil, left: [Left] = [], recordingRunning: Bool = false) -> String {
+    static func stoppedJSON(_ stopped: [Stopped], clean: [String: Any]? = nil, left: [Left] = [], recordingRunning: Bool = false, extra: [String: Any] = [:], untrusted: [String] = []) -> String {
         let entries: [[String: Any]] = stopped.map {
             ["device": $0.device, "runner": $0.runner, "broker": $0.broker, "helper": $0.helper, "input": $0.input, "reverses": $0.reverses, "posture": $0.posture, "airplane": $0.airplane, "screenReader": $0.screenReader, "recording": $0.recording]
         }
@@ -591,6 +708,8 @@ struct DeviceSessionRow: Equatable {
         var object: [String: Any] = ["stopped": entries, "notRemoved": notRemoved]
         if let clean { object["clean"] = clean }
         if recordingRunning { object["recordingRunning"] = true }
+        object.merge(extra) { current, _ in current }
+        if !untrusted.isEmpty { object[UntrustedPaths.key] = untrusted }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
     }

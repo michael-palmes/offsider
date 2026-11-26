@@ -9,7 +9,7 @@ Offsider drives iOS Simulators, Android Emulators and USB phones and iPads: it r
 ## Every session
 
 1. `offsider devices` finds it: simulators, iPhones and iPads by UDID, emulators and Android phones by serial, shut-down AVDs by name; `--json` adds `kind` and `connection` (`guide android`). Add a `physical` one: `offsider devices add --plan --json` has the user's command. Drive an added test device freely (ask if several); any other only when they name it, in words (`guide ios-device`).
-2. Boot with `offsider boot <AVD, simulator name or UDID>` (`--headless` hides an emulator): it waits, then prints the ID. `offsider shutdown <name>` stops it. Never run `emulator -port` or `-grpc`.
+2. Boot with `offsider boot <AVD, simulator name or UDID>` (`--headless` hides an emulator): it waits, then prints the ID. Never run `emulator -port` or `-grpc`.
 3. Run `offsider doctor --device <DEVICE_ID> --json` at the start and when input is ignored. Exit 0 is clean, 3 means warnings and 4 means failures; follow each check's `status` and `hint` (`guide errors`).
 4. One plain `offsider` call per Bash call, with `--device <DEVICE_ID>`: no `cd`, exports, pipes or wrappers (`guide auto-mode`).
 5. If the repository has an `OFFSIDER.md`, read `offsider guide --project .` first.
@@ -44,7 +44,7 @@ offsider assert --id <id> --has-value <text> --device <DEVICE_ID>
 - `appearance`, `content-size`, `orientation`, `permission`, `status-bar`, `biometric`, `stay-awake`, `posture`, `airplane` and `screen-reader` stay changed: read first, set back after; permission prompt: `alert show|accept|deny --app <id>` (`guide device-state`).
 - A physical iPhone or iPad works over USB only, unlocked, with UI Automation on, inside one app: pass `--app` to every screen command (not on a test device). Input starts a session: `session stop --device <UDID>` after each check, `--clean` when done (`guide ios-device`).
 - React Native debug builds: `rn open` (Metro, `--restart`), `rn logbox status|open|dismiss` (`--index n`), `rn devmenu` (also a batch step), `logs --rn --app <id>` (`guide react-native`). `logs` reads the project's app, `--all` every app.
-- Screen off or locked: `wake --device <DEVICE_ID>`; exit 7 `device_locked` means a passcode: ask the user to unlock.
+- Screen off or locked: `wake --device <DEVICE_ID>`; exit 7 `device_locked` means a passcode: ask the user.
 
 ## Exit codes
 
@@ -83,4 +83,4 @@ Input commands take `--json` (`guide verify`); a failure prints `exitCode` and `
 
 - Every command and flag is real.
 - Outcomes that matter were checked: `assert`, `wait`, `--verify` or a region compare.
-- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID>` ran before Appium or Maestro.
+- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID> --shutdown --release-lease` ended the check, and ran before Appium or Maestro.
