@@ -18,8 +18,10 @@ struct LoginCommand: AsyncParsableCommand {
           offsider login --where role=admin --device DEVICE_ID
           offsider login --wait-turnstile 300 --device DEVICE_ID
           offsider login dev --fill password --app com.example.app --device DEVICE_ID
+          offsider login qa --identity 'ada+7@example.com' --device DEVICE_ID
         --fill password types the saved password into the password and confirm fields of a sign-up screen in front, \
-        and --fill identity the email or username into its one field; neither taps a button or presses Return.
+        and --fill identity the email or username into its one field; neither taps a button or presses Return. \
+        A login saved with --password-only has no email: --identity names the account for each sign-in.
         """
     )
 
@@ -43,6 +45,9 @@ struct LoginCommand: AsyncParsableCommand {
 
     @Option(name: .customLong("into-id"), help: ArgumentHelp("With --fill, the one field to type into, by id.", valueName: "id"))
     var intoID: String?
+
+    @Option(name: .customLong("identity"), help: ArgumentHelp("For a login saved with --password-only: the email or username of the account to sign in to, or with --fill identity to type.", valueName: "email"))
+    var identity: String?
 
     @Flag(name: .customLong("replace"), help: "With --fill password, type over a password field that already holds bullets.")
     var replace = false
@@ -72,6 +77,8 @@ struct LoginCommand: AsyncParsableCommand {
         if fill == nil, intoID != nil || replace { throw ValidationError("--into-id and --replace need --fill.") }
         if fill != nil, timeoutOption != nil { throw ValidationError("--timeout is the wait for the submit button, and --fill taps none. Leave it out.") }
         if let intoID, intoID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw ValidationError("--into-id must not be empty.") }
+        if identity != nil, fill == .password { throw ValidationError("--identity goes with a sign-in or --fill identity, not --fill password, which types no email.") }
+        if let identity, LoginCredential.identity(identity) == nil { throw ValidationError(Self.identityRule) }
         if let waitTurnstile, !(waitTurnstile.isFinite && (1...Double(Wait.maximumSeconds)).contains(waitTurnstile)) {
             throw ValidationError("--wait-turnstile must be from 1 to \(Wait.maximumSeconds) seconds.")
         }
@@ -128,11 +135,10 @@ struct LoginCommand: AsyncParsableCommand {
             DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: waiting)
             DispatchQueue.global().asyncAfter(deadline: .now() + Self.keychainWaitLimit, execute: limit)
         }
-        let wholeDevice = route.allowance.map { DevicePolicyGate.current.policy().drivesWhole($0) } ?? false
         if let fill {
             try await runFill(
-                LoginFillRequest(target: fill, intoID: intoID, replace: replace, app: appOption.bundleID), route: route, profile: profile, filter: filter,
-                logger: logger, watchdog: watchdog, wholeDevice: wholeDevice, step: showStep, ask: askPerson, willRead: willRead,
+                LoginFillRequest(target: fill, intoID: intoID, replace: replace, app: appOption.bundleID, identity: identity), route: route, profile: profile, filter: filter,
+                logger: logger, watchdog: watchdog, step: showStep, ask: askPerson, willRead: willRead,
                 didRead: { ready in
                     notice?.cancel()
                     giveUp?.cancel()
@@ -147,8 +153,8 @@ struct LoginCommand: AsyncParsableCommand {
             report = try await console.progress(label) {
                 try await watchdog.guarding(setupThen: Self.bound(timeout: timeout, waitTurnstile: waitTurnstile), of: route.device) { ready in
                     try await Self.perform(
-                        on: route, profile: profile, key: key, where: filter, timeout: timeout, waitTurnstile: waitTurnstile, logger: logger, tracker: .live(),
-                        wholeDevice: wholeDevice, step: showStep, ask: askPerson, onPrepared: ready, keychainWillRead: willRead,
+                        on: route, profile: profile, key: key, where: filter, identity: identity, timeout: timeout, waitTurnstile: waitTurnstile, logger: logger, tracker: .live(),
+                        step: showStep, ask: askPerson, onPrepared: ready, keychainWillRead: willRead,
                         keychainDidRead: {
                             notice?.cancel()
                             giveUp?.cancel()
@@ -175,7 +181,7 @@ struct LoginCommand: AsyncParsableCommand {
     @MainActor
     private func runFill(
         _ request: LoginFillRequest, route: DeviceRouter.Route, profile: LoginProfile?, filter: [LoginTag], logger: OffsiderLogger, watchdog: DeviceWatchdog,
-        wholeDevice: Bool, step: @escaping (String, Bool) -> Void, ask: @escaping (String) -> Void, willRead: @escaping (String) -> Void,
+        step: @escaping (String, Bool) -> Void, ask: @escaping (String) -> Void, willRead: @escaping (String) -> Void,
         didRead: @escaping (@Sendable () -> Void) -> Void
     ) async throws {
         let console = Console.current
@@ -186,7 +192,7 @@ struct LoginCommand: AsyncParsableCommand {
             report = try await console.progress(Self.fillingLabel) {
                 try await watchdog.guarding(setupThen: Self.fillBound(waitTurnstile: waitTurnstile), of: route.device) { ready in
                     try await Self.performFill(
-                        request, on: route, profile: profile, key: key, where: filter, waitTurnstile: waitTurnstile, logger: logger, wholeDevice: wholeDevice,
+                        request, on: route, profile: profile, key: key, where: filter, waitTurnstile: waitTurnstile, logger: logger,
                         step: step, ask: ask, onPrepared: ready, keychainWillRead: willRead, keychainDidRead: { didRead(ready) }
                     )
                 }
@@ -272,6 +278,8 @@ struct LoginCommand: AsyncParsableCommand {
         let canonical: String
         let entry: LoginEntry
         let saved: StoredLogin
+        /// The saved login with `--identity` as its email for a password-only login: what is typed.
+        let credential: LoginCredential
         let services: LoginFlow.Services
         let turnstileWait: LoginFlow.TurnstileWait?
     }
@@ -283,12 +291,12 @@ struct LoginCommand: AsyncParsableCommand {
         profile: LoginProfile?,
         key requestedKey: String?,
         where filter: [LoginTag] = [],
+        identity: String? = nil,
         timeout: TimeInterval,
         waitTurnstile: TimeInterval? = nil,
         logger: OffsiderLogger,
         store: any LoginCredentialStoring = KeychainLoginCredentialStore(),
         tracker: SignInTracker? = nil,
-        wholeDevice: Bool = false,
         step: @escaping (_ what: String, _ shown: Bool) -> Void = { _, _ in },
         ask: @escaping (String) -> Void = { _ in },
         onPrepared: @Sendable () -> Void = {},
@@ -297,7 +305,7 @@ struct LoginCommand: AsyncParsableCommand {
         recordingLive: @escaping (DeviceLockKey) -> Bool = { RecordingMarker.isLive($0) }
     ) async throws -> LoginReport {
         let gated = try await gate(
-            on: route, profile: profile, key: requestedKey, where: filter, waitTurnstile: waitTurnstile, logger: logger, store: store, wholeDevice: wholeDevice,
+            on: route, profile: profile, key: requestedKey, where: filter, identity: identity, needsIdentity: true, waitTurnstile: waitTurnstile, logger: logger, store: store,
             step: step, ask: ask, onPrepared: onPrepared, keychainWillRead: keychainWillRead, keychainDidRead: keychainDidRead, recordingLive: recordingLive
         )
         let deviceID = route.device.rawValue
@@ -306,7 +314,7 @@ struct LoginCommand: AsyncParsableCommand {
         do {
             report = try await InputSecrecy.$keysOnly.withValue(route.device.isPhysicalIOSDevice) {
                 try await LoginFlow.run(
-                    app: gated.app, key: gated.entry.key, credential: gated.saved.credential, profile: profile, webLogin: gated.saved.webLogin, timeout: timeout,
+                    app: gated.app, key: gated.entry.key, credential: gated.credential, profile: profile, webLogin: gated.saved.webLogin, timeout: timeout,
                     turnstileWait: gated.turnstileWait, services: gated.services,
                     lastSignIn: {
                         tracker?.last(app: canonical, deviceID: deviceID).map {
@@ -337,7 +345,6 @@ struct LoginCommand: AsyncParsableCommand {
         waitTurnstile: TimeInterval? = nil,
         logger: OffsiderLogger,
         store: any LoginCredentialStoring = KeychainLoginCredentialStore(),
-        wholeDevice: Bool = false,
         step: @escaping (_ what: String, _ shown: Bool) -> Void = { _, _ in },
         ask: @escaping (String) -> Void = { _ in },
         onPrepared: @Sendable () -> Void = {},
@@ -346,14 +353,14 @@ struct LoginCommand: AsyncParsableCommand {
         recordingLive: @escaping (DeviceLockKey) -> Bool = { RecordingMarker.isLive($0) }
     ) async throws -> LoginFillReport {
         let gated = try await gate(
-            on: route, profile: profile, key: requestedKey, where: filter, waitTurnstile: waitTurnstile, logger: logger, store: store, wholeDevice: wholeDevice,
-            requiredApp: fill.app, step: step, ask: ask, onPrepared: onPrepared, keychainWillRead: keychainWillRead, keychainDidRead: keychainDidRead, recordingLive: recordingLive,
+            on: route, profile: profile, key: requestedKey, where: filter, identity: fill.identity, needsIdentity: fill.target == .identity, filling: true, waitTurnstile: waitTurnstile,
+            logger: logger, store: store, requiredApp: fill.app, step: step, ask: ask, onPrepared: onPrepared, keychainWillRead: keychainWillRead, keychainDidRead: keychainDidRead, recordingLive: recordingLive,
             preflight: { tree, services in _ = try await LoginFlow.fillTargets(fill.target, intoID: fill.intoID, replace: fill.replace, in: tree, services: services) }
         )
         do {
             var report = try await InputSecrecy.$keysOnly.withValue(route.device.isPhysicalIOSDevice) {
                 try await LoginFlow.fill(
-                    fill.target, app: gated.app, key: gated.entry.key, credential: gated.saved.credential, profile: profile, webLogin: gated.saved.webLogin,
+                    fill.target, app: gated.app, key: gated.entry.key, credential: gated.credential, profile: profile, webLogin: gated.saved.webLogin,
                     intoID: fill.intoID, replace: fill.replace, services: gated.services
                 )
             }
@@ -367,17 +374,19 @@ struct LoginCommand: AsyncParsableCommand {
         }
     }
 
-    /// Every check `login` makes before it types, in order: no recording, the app in front and the deny list, `preflight` on the screen, the saved login, Turnstile, Touch ID, the confirmed join and the device scope. `requiredApp` must be the app in front.
+    /// Every check `login` makes before it types, in order: no recording, the app in front and the deny list, `preflight`, the saved login, Turnstile, Touch ID, the join, the device scope and `--identity`.
     @MainActor
     static func gate(
         on route: DeviceRouter.Route,
         profile: LoginProfile?,
         key requestedKey: String?,
         where filter: [LoginTag],
+        identity: String? = nil,
+        needsIdentity: Bool = true,
+        filling: Bool = false,
         waitTurnstile: TimeInterval?,
         logger: OffsiderLogger,
         store: any LoginCredentialStoring,
-        wholeDevice: Bool,
         requiredApp: String? = nil,
         step: @escaping (_ what: String, _ shown: Bool) -> Void,
         ask: @escaping (String) -> Void,
@@ -400,6 +409,7 @@ struct LoginCommand: AsyncParsableCommand {
             )
         }
         let device = route.device
+        let nothingPersonal = holdsNothingPersonal(route)
         let services = LoginFlow.Services(
             readTree: { try await route.backend.accessibilityTree(for: route.device) },
             typeText: { text, field in
@@ -425,7 +435,7 @@ struct LoginCommand: AsyncParsableCommand {
             device: route.device.rawValue,
             savePrompt: { tree in await Self.savePrompt(in: tree, app: app, on: route) },
             promptBehind: { error in await Self.promptBehind(error, app: app, on: route) },
-            declinesPrompts: !(route.device.isPhysicalAndroidDevice || route.device.isPhysicalIOSDevice) || wholeDevice,
+            declinesPrompts: nothingPersonal,
             step: step,
             ask: ask,
             refuseRecording: { try RecordingMarker.refuseTyping("a password", command: "login", on: device, recordingLive: recordingLive) },
@@ -441,6 +451,8 @@ struct LoginCommand: AsyncParsableCommand {
             canonical = try store.canonical(of: app)
             entry = try resolveLogin(requestedKey, where: filter, app: app, entries: try store.entries(app: canonical), device: route.device)
         }
+        // The attributes say a login is password-only, so a missing --identity costs no Touch ID; the encrypted data still decides below.
+        if needsIdentity, identity == nil, entry.context.passwordOnly { throw identityNeeded(key: entry.key, app: app, device: route.device, fill: filling) }
         let turnstileWait = waitTurnstile.map(LoginFlow.TurnstileWait.init(seconds:))
         step("reading Turnstile", false)
         try await LoginFlow.preflight(tree, wait: turnstileWait, services: services)
@@ -450,16 +462,56 @@ struct LoginCommand: AsyncParsableCommand {
             defer { keychainDidRead() }
             let reason = presenceReason(app: app, key: entry.key, device: route.device)
             var confirmed = false
-            if entry.context.asksFirst(wholeDevice: wholeDevice) {
+            if entry.context.asksFirst(nothingPersonal: nothingPersonal) {
                 try await PersonPresence.confirm(reason: reason)
                 confirmed = true
             }
             saved = try stored(app: canonical, key: entry.key, foreground: app, store: store)
-            if saved.asksFirst(wholeDevice: wholeDevice), !confirmed { try await PersonPresence.confirm(reason: reason) }
+            if saved.asksFirst(nothingPersonal: nothingPersonal), !confirmed { try await PersonPresence.confirm(reason: reason) }
         }
         try requireConfirmedLink(saved, app: app, canonical: canonical, device: route.device)
-        try requireDeviceScope(saved, key: entry.key, app: canonical, device: route.device, wholeDevice: wholeDevice)
-        return Gated(app: app, canonical: canonical, entry: entry, saved: saved, services: services, turnstileWait: turnstileWait)
+        try requireDeviceScope(saved, key: entry.key, app: canonical, device: route.device, wholeDevice: nothingPersonal)
+        let credential = try typedCredential(saved.credential, identity: identity, needsIdentity: needsIdentity, key: entry.key, app: app, device: route.device, fill: filling)
+        return Gated(app: app, canonical: canonical, entry: entry, saved: saved, credential: credential, services: services, turnstileWait: turnstileWait)
+    }
+
+    /// Simulators, emulators and test devices hold nothing personal, so a saved login types there without asking unless it is marked always; any other phone or tablet asks.
+    @MainActor
+    static func holdsNothingPersonal(_ route: DeviceRouter.Route, gate: DevicePolicyGate = .current) -> Bool {
+        guard let allowance = route.allowance else { return !(route.device.isPhysicalAndroidDevice || route.device.isPhysicalIOSDevice) }
+        return gate.policy().drivesWhole(allowance)
+    }
+
+    static let identityRule = "--identity must be the account's email or username: 1 to 254 characters the keyboard can type."
+
+    /// What is typed: the saved login, or a password-only login's password with `--identity`, which never replaces a saved email or username.
+    static func typedCredential(
+        _ saved: LoginCredential, identity: String?, needsIdentity: Bool, key: String, app: String, device: DeviceID, fill: Bool
+    ) throws -> LoginCredential {
+        guard saved.isPasswordOnly else {
+            guard identity == nil else {
+                throw CLIError(
+                    errorDescription: "The saved login \(LoginCredential.displayKey(key)) for \(app) has its own email or username, so --identity cannot replace it. Leave --identity out. Nothing was typed.",
+                    reason: .usage
+                )
+            }
+            return saved
+        }
+        guard needsIdentity else { return saved }
+        guard let identity else { throw identityNeeded(key: key, app: app, device: device, fill: fill) }
+        guard let credential = saved.signingIn(as: identity) else { throw CLIError(errorDescription: "\(identityRule) Nothing was typed.", reason: .usage) }
+        return credential
+    }
+
+    /// A password-only login saved no email or username, so the agent names the account; the hint never holds a real one.
+    static func identityNeeded(key: String, app: String, device: DeviceID, fill: Bool) -> CLIError {
+        let name = key == LoginCredential.defaultAccountKey ? "" : " \(key)"
+        let step = fill ? " --fill identity" : ""
+        return CLIError(
+            errorDescription: "The saved login \(LoginCredential.displayKey(key)) for \(app) is password-only, so it has no email or username to type. Pass --identity with the account's email. Nothing was typed.",
+            reason: .usage,
+            hint: "offsider login\(name)\(step) --identity '<email>' --device \(device.rawValue)"
+        )
     }
 
     /// The keyboard's own way out. iOS: its hide key, or Done in the bar on top of the keys. Android: Back, only over docked keys, as over a toolbar Back goes to the app.
@@ -639,12 +691,13 @@ struct LoginCommand: AsyncParsableCommand {
     }
 }
 
-/// What `--fill` asks for: which secret, the one field when named, whether to type over text, and the app that must be in front.
+/// What `--fill` asks for: which secret, the one field when named, whether to type over text, the app that must be in front, and a password-only login's email.
 struct LoginFillRequest {
     var target: LoginFillTarget
     var intoID: String?
     var replace = false
     var app: String?
+    var identity: String?
 }
 
 extension LoginFillTarget: ExpressibleByArgument {}

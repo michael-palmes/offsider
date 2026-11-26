@@ -42,9 +42,9 @@ Record only what you saw. Context is not secret: it sits in unencrypted Keychain
 
 The password is the user's to type, so never save a user yourself and never ask for a password. When `login` exits 1 with no saved user, ask the user to run the one command its message names, such as `offsider credential add --app com.example.app`, in their own terminal. Plain `offsider credential add` lets them tick the apps instead: `offsider.login.json`'s `bundleId` and `package`, and the app in front on each running simulator and emulator, so an iOS bundle id and an Android package that differ get the same user in one step. Repeat `--app` to name both: `offsider credential add --app com.example.app --app com.example.android`.
 
-On a terminal `add` asks for the username, the password twice (a dot per character), then, for a new user, an optional "What's it for" (Return skips it) and its tags only after an answer. When an Android phone is allowed, it also asks whether the user may sign in there (Touch ID now and at each phone sign-in). `--stdin` reads the username and password as two lines, for a password manager. Both must be characters the keyboard can type: a username of 1 to 254, a password of 1 to 128. The password is never printed, logged or put in an argument. `set` is the same action, and `add` takes the `describe` flags too. A browser or system app is refused before any password is read.
+On a terminal `add` asks for the username, the password twice (a dot per character), then, for a new user, an optional "What's it for" (Return skips it) and its tags only after an answer. When an Android phone is allowed, it also asks whether the user may sign in there (Touch ID now and at each phone sign-in). `--stdin` reads the username and password as two lines, for a password manager, or with `--password-only` the password alone on one line. Both must be characters the keyboard can type: a username of 1 to 254, a password of 1 to 128. The password is never printed, logged or put in an argument. `set` is the same action, and `add` takes the `describe` flags too. A browser or system app is refused before any password is read.
 
-`add` and `describe` also take these settings. `--devices virtual|any`: `virtual` (the default) is simulators and emulators only, and test devices take it too; `any` also allows every other phone or tablet the user added. `--confirm`: `login` asks for Touch ID or the login password before it reads the password (on by default with `--devices any`; a test device skips the ask). `--confirm-always`: it asks before every sign-in, test devices too, so the user must be at the Mac; it turns `--confirm` on, and you may set it for a sensitive user. `--web-login`: `login` may type into a web view, together with `"webLogin": true` in `offsider.login.json`. Loosening (`--devices any`, `--no-confirm`, `--no-confirm-always`, `--web-login`) needs a person at a terminal and Touch ID or their password, so ask the user to run it; tightening needs neither. `--no-confirm-always` goes back to plain `--confirm`; `--no-confirm` clears both. `--devices any` turns `--confirm` on unless `--no-confirm` comes with it. `describe` with these flags rewrites the saved item, which may show a Keychain prompt.
+`add` and `describe` also take these settings. `--devices virtual|any`: `virtual` (the default) is simulators and emulators only, and test devices take it too; `any` also allows every other phone or tablet the user added. `--confirm`: `login` asks for Touch ID or the login password before it reads the password on a phone or tablet that is not a test device (on by default with `--devices any`). `--confirm-always`: it asks before every sign-in, on simulators, emulators and test devices too, so the user must be at the Mac; it turns `--confirm` on, and you may set it for a sensitive user. `--web-login`: `login` may type into a web view, together with `"webLogin": true` in `offsider.login.json`. Loosening (`--devices any`, `--no-confirm`, `--no-confirm-always`, `--web-login`) needs a person at a terminal and Touch ID or their password, so ask the user to run it; tightening needs neither. `--no-confirm-always` goes back to plain `--confirm`; `--no-confirm` clears both. `--devices any` turns `--confirm` on unless `--no-confirm` comes with it. `describe` with these flags rewrites the saved item, which may show a Keychain prompt.
 
 The first user for an app is the default; a name saves another (`credential add qa-member`). `add default` saves the user without a name only while the app has no users, or replaces it with `--update`; beside named users it is refused before any password is read. With users saved, a terminal shows a menu to update one or add another, and asks before replacing a name. Without a terminal, pass `--update` to replace the default, a name to add one, or both to replace that one. Save test development credentials only: anything that can run commands as you can then type them into this app.
 
@@ -93,9 +93,37 @@ offsider login dev --fill password --app com.example.app --device <DEVICE_ID>   
 offsider tap --id signup-create --device <DEVICE_ID>
 ```
 
-- Every gate of a sign-in applies, the user's saved device scope and confirm setting included, and `--app` must be the app in front. It types only into a password field that shows bullets, at most two on the screen (password and confirm); a third, or one field of several, needs `--into-id <id>`. It never taps a button or presses Return, and declines a save-password prompt as above.
+- Every gate of a sign-in applies, the user's saved device scope and confirm setting included, and `--app` must be the app in front. A password-only user needs `--identity` for `--fill identity` (below), and `--fill password` takes none. It types only into a password field that shows bullets, at most two on the screen (password and confirm); a third, or one field of several, needs `--into-id <id>`. It never taps a button or presses Return, and declines a save-password prompt as above.
 - It refuses, typing nothing: a plain text field (`secret_would_show`), a show-password switch that is on or a field that shows its text (`secret_would_show`: turn it off first), a field whose kind the screen does not say, a web view without both opt-ins (`app_not_allowed`), and, on Android or an iPhone, a password field that already holds bullets (`field_not_empty`; `--replace` types over it, as after a half-done fill; an iOS simulator cannot tell bullets from a placeholder, so it always types over). `--fill identity` replaces what its field holds. It reads the screen again before the second field and stops if anything there shows a password, the field just filled included; it checks the app in front and any recording again before each field, and after typing that the field shows one bullet per character; it never reads the password back.
 - `--json` prints `fill`, `fields` (each `field` and `filled` or `not_filled`), `submitted: false`, `savePrompt`, `exitCode` and `error`; a stop after the first field says which were filled. An evidence run records each use with the login's name and each field's outcome, never the secret or its length.
+
+## One password-only login for many test accounts
+
+When a project's local test accounts each sign up with a new email (an incrementing plus address) and share one test password, the user saves the password once in their own terminal. Never run this yourself:
+
+```bash
+offsider credential add qa --password-only --app com.example.app
+```
+
+Then, per account, name the email with `--identity`. A sign-in:
+
+```bash
+offsider login qa --identity 'ada+7@example.com' --app com.example.app --device <DEVICE_ID>
+```
+
+A sign-up form, email first, then the password and confirm fields, then submit:
+
+```bash
+offsider type 'ada+8@example.com' --into-id signup-email --device <DEVICE_ID>
+offsider login qa --fill password --app com.example.app --device <DEVICE_ID>
+offsider tap --id signup-create --device <DEVICE_ID>
+```
+
+- `offsider login qa --fill identity --identity 'ada+8@example.com' --app com.example.app --device <DEVICE_ID>` types the email instead of `type`, with the login's gates.
+- `--identity` takes every gate a saved email takes: the field is found, typed into and read back before the password, then Turnstile, the app in front, the save-password prompt and `--json` (`identity: filled`, never the value) work as for any user.
+- A password-only user without `--identity` exits 64 naming it, before the password is read; `--identity` on a user with its own saved email exits 64 and never replaces it; `--identity` with `--fill password` exits 64.
+- `credential status --json` shows such a user as `passwordOnly: true` with `username` null. An evidence run records `--identity <redacted>`; the email goes through the output masks like any other.
+- No person is asked on simulators, emulators and test devices unless the login is marked always.
 
 ## An app can pin its fields
 
@@ -128,7 +156,7 @@ On an iOS simulator, iOS can offer to save the password a second or more after a
 
 ## Where it refuses
 
-A test device takes any saved user with no Touch ID, except one saved with `--confirm-always`. Any other added phone or tablet needs the user saved with `--devices any`, and Touch ID at each sign-in, so the user must be at the Mac. On an iPhone or iPad it types through the session broker only (`guide ios-device`). For other secrets, such as a one-time code, use `type --stdin`: argument text into a password field exits 64 (`secure_field_argument`). With `--fill`, `--app` must be the app in front. `credential` is refused on a physical iPhone or iPad when it would read the device: pass `--app` to save or describe a user without reading one.
+No person is asked on simulators, emulators and test devices unless the login is marked always: a test device takes any saved user with no Touch ID, except one saved with `--confirm-always`. Any other added phone or tablet needs the user saved with `--devices any`, and Touch ID at each sign-in, so the user must be at the Mac. On an iPhone or iPad it types through the session broker only (`guide ios-device`). For other secrets, such as a one-time code, use `type --stdin`: argument text into a password field exits 64 (`secure_field_argument`). With `--fill`, `--app` must be the app in front. `credential` is refused on a physical iPhone or iPad when it would read the device: pass `--app` to save or describe a user without reading one.
 
 ```bash
 offsider credential status --app com.example.app --json

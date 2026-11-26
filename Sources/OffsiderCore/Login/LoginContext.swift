@@ -119,10 +119,12 @@ public struct LoginContext: Equatable, Sendable {
     public var confirm: Bool
     public var confirmAlways: Bool
     public var devices: LoginDeviceScope
+    /// The login saved no email or username, so `login` needs `--identity`.
+    public var passwordOnly: Bool
 
     public init(
         about: String? = nil, avoid: String? = nil, state: String? = nil, tags: [LoginTag] = [], updated: Date? = nil,
-        confirm: Bool = false, confirmAlways: Bool = false, devices: LoginDeviceScope = .virtual
+        confirm: Bool = false, confirmAlways: Bool = false, devices: LoginDeviceScope = .virtual, passwordOnly: Bool = false
     ) {
         self.about = about
         self.avoid = avoid
@@ -132,6 +134,7 @@ public struct LoginContext: Equatable, Sendable {
         self.confirm = confirm || confirmAlways
         self.confirmAlways = confirmAlways
         self.devices = devices
+        self.passwordOnly = passwordOnly
     }
 
     /// This context with the mirrored settings of `stored`.
@@ -140,12 +143,13 @@ public struct LoginContext: Equatable, Sendable {
         next.confirm = stored.confirm
         next.confirmAlways = stored.confirmAlways
         next.devices = stored.devices
+        next.passwordOnly = stored.credential.isPasswordOnly
         return next
     }
 
     /// Whether to ask before the password is read; when this says no, the encrypted data still decides.
-    public func asksFirst(wholeDevice: Bool) -> Bool {
-        confirmAlways || (confirm && !wholeDevice)
+    public func asksFirst(nothingPersonal: Bool) -> Bool {
+        confirmAlways || (confirm && !nothingPersonal)
     }
 
     public var isEmpty: Bool { about == nil && avoid == nil && state == nil && tags.isEmpty }
@@ -198,6 +202,7 @@ public struct LoginContext: Equatable, Sendable {
         if confirm { fields.append(("confirm", .bool(true))) }
         if confirmAlways { fields.append(("confirmAlways", .bool(true))) }
         if devices != .virtual { fields.append(("devices", .string(devices.rawValue))) }
+        if passwordOnly { fields.append(("passwordOnly", .bool(true))) }
         return Data(OrderedJSON.object(fields).rendered(compact: true).utf8)
     }
 
@@ -237,6 +242,10 @@ public struct LoginContext: Equatable, Sendable {
         if let value = object["devices"] {
             guard let text = value as? String, let scope = LoginDeviceScope(rawValue: text) else { return .damaged }
             context.devices = scope
+        }
+        if let value = object["passwordOnly"] {
+            guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return .damaged }
+            context.passwordOnly = flag.boolValue
         }
         return .saved(context)
     }
@@ -298,7 +307,7 @@ public struct LoginContextEdit: Equatable, Sendable {
         tags += tag
         var next = LoginContext(
             about: context.about, avoid: context.avoid, state: context.state, tags: tags, updated: context.updated, confirm: context.confirm,
-            confirmAlways: context.confirmAlways, devices: context.devices
+            confirmAlways: context.confirmAlways, devices: context.devices, passwordOnly: context.passwordOnly
         )
         guard next.tags.count <= LoginContext.maxTags else {
             throw LoginContextProblem("A saved login holds at most \(LoginContext.maxTags) tags, and this would give it \(next.tags.count). Remove some with --untag or --clear-tags. Nothing was saved.")
