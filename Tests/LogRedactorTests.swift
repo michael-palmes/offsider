@@ -207,3 +207,74 @@ struct LogRedactorStructuredTests {
         #expect(LogRedactor.redactValue(input) == (input, 0))
     }
 }
+
+@Suite("Log redactor: tokens in URLs")
+struct LogRedactorURLTokenTests {
+    static let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGF5Z3JvdW5kIn0.ZmFrZS1zaWduYXR1cmU"
+
+    @Test("a JWT is masked wherever it starts: after a plain, percent-encoded or JSON-escaped equals sign, mid-word or after Bearer", arguments: [
+        ("GET https://sdk.example.com/feed?auth=\(jwt)&lang=en", "GET https://sdk.example.com/feed?auth=[redacted jwt]&lang=en"),
+        ("next=https%3A%2F%2Fexample.com%2Fcb%3Fauth%3D\(jwt)%26lang%3Den", "next=https%3A%2F%2Fexample.com%2Fcb%3Fauth%3D[redacted jwt]%26lang%3Den"),
+        (#"{"url":"https:\/\/example.com\/cb?auth\u003d"# + jwt + #"\u0026lang\u003den"}"#, #"{"url":"https:\/\/example.com\/cb?auth\u003d[redacted jwt]\u0026lang\u003den"}"#),
+        ("header Authorization%3ABearer%20\(jwt) sent", "header Authorization%3ABearer%20[redacted jwt] sent"),
+        ("cached x\(jwt) for later", "cached x[redacted jwt] for later"),
+        ("jwe eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..ZmFrZS1pdi0xMjM0.ZmFrZS1jaXBoZXJ0ZXh0.ZmFrZS10YWctMTIzNA done", "jwe [redacted jwt] done"),
+    ])
+    func jwtAnywhere(input: String, expected: String) {
+        let result = LogRedactor.redact(input)
+        #expect(result.text == expected)
+        #expect(result.count == 1)
+        #expect(LogRedactor.redact(result.text) == (result.text, 0))
+    }
+
+    @Test("a secret URL parameter's value is masked in a query or fragment, plain, percent-encoded or JSON-escaped", arguments: [
+        ("GET /maps?key=AIzaFakeKey000000000000&alt=json", "GET /maps?key=[redacted]&alt=json"),
+        ("blob?sv=2026-01-01&sig=ZmFrZS1zaWc%2Bc2ln%3D&se=2026-12-01", "blob?sv=2026-01-01&sig=[redacted]&se=2026-12-01"),
+        ("s3?X-Amz-Credential=FAKEKEY%2F20261126&X-Amz-Signature=0f1e2d3c4b5a&X-Amz-Expires=60", "s3?X-Amz-Credential=[redacted]&X-Amz-Signature=[redacted]&X-Amz-Expires=60"),
+        ("callback?code=fake-auth-code-123&state=s1", "callback?code=[redacted]&state=s1"),
+        ("cb#access_token=fake-access-123&token_type=bearer&expires_in=3600", "cb#access_token=[redacted]&token_type=bearer&expires_in=3600"),
+        ("cb#id_token=fake-id-1&refresh_token=fake-refresh-2", "cb#id_token=[redacted]&refresh_token=[redacted]"),
+        ("open%3Faccess_token%3Dfake-access-123%26next%3D1", "open%3Faccess_token%3D[redacted]%26next%3D1"),
+        ("twice%253Fauth%253Dfake-auth-9%2526next%253D1", "twice%253Fauth%253D[redacted]%2526next%253D1"),
+        (#"{"u":"x?a=1\u0026key\u003dfake-key-7\u0026b=2"}"#, #"{"u":"x?a=1\u0026key\u003d[redacted]\u0026b=2"}"#),
+        (#"{"u":"x?sig=ab\/cd+ef&b=2"}"#, #"{"u":"x?sig=[redacted]&b=2"}"#),
+        ("page;jsessionid=FAKE0SESSION1?x=1&session_id=fake-s-2", "page;jsessionid=[redacted]?x=1&session_id=[redacted]"),
+        ("link?a=1&amp;auth=fake-auth-3", "link?a=1&amp;auth=[redacted]"),
+    ])
+    func secretParameters(input: String, expected: String) {
+        let result = LogRedactor.redact(input)
+        #expect(result.text == expected)
+        #expect(result.count == expected.components(separatedBy: LogRedactor.marker).count - 1)
+        #expect(LogRedactor.redact(result.text) == (result.text, 0))
+    }
+
+    @Test("ordinary URL parameters and fragments are left alone", arguments: [
+        "GET /feed?lang=en&page=2#top",
+        "authorize?response_type=code&client_id=playground&code_challenge=abc123",
+        "search?q=key&sort=asc",
+        "cb#token_type=bearer&expires_in=3600",
+        "colour #fff; width=10",
+        "?auth=true&key=null",
+    ])
+    func ordinaryParameters(input: String) {
+        #expect(LogRedactor.redact(input) == (input, 0))
+    }
+
+    @Test("screen text masks a JWT and a secret URL parameter without a key naming them", arguments: [
+        ("Reset link https://example.com/reset?token=fake-reset-55&lang=en", "Reset link https://example.com/reset?token=[redacted]&lang=en"),
+        ("Session \(jwt)", "Session [redacted jwt]"),
+    ])
+    func screenText(input: String, expected: String) {
+        #expect(LogRedactor.redactValue(input) == (expected, 1))
+    }
+
+    @Test("URL parameter names: secret ones by key or by URL use, never ids, types or challenges")
+    func parameterNames() {
+        for name in ["auth", "key", "sig", "Signature", "X-Amz-Credential", "sessionId", "session_id", "sid", "code", "access_token", "api_key", "hmac"] {
+            #expect(LogRedactor.isSecretParameter(name), "\(name)")
+        }
+        for name in ["client_id", "token_type", "code_challenge", "country_code", "response_type", "keyword", "lang", "Key-Pair-Id"] {
+            #expect(!LogRedactor.isSecretParameter(name), "\(name)")
+        }
+    }
+}
