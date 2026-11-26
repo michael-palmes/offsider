@@ -16,12 +16,22 @@ private func resolveBatchTapPoint(
     elementType: String?,
     allowOffscreen: Bool,
     settle: SettlePolicy,
+    baseline: BatchContext.HoldBaseline?,
+    reads: BatchReadLog,
     pick: MatchPicker?,
     coverCheck: AccessibilityPoller.CoverCheck?,
     coverSettle: TimeInterval,
     logger: OffsiderLogger
 ) async throws -> Polled<TapResolution> {
-    let fetchTree = context.pollingTreeSource()
+    let source = context.timedTreeSource()
+    let fetchTree = {
+        let read = try await source()
+        reads.add(read)
+        return read.tree
+    }
+    let hold: TargetHold? = baseline.map { baseline in
+        { node, now in TransitionGuard.held(node, baseline: baseline.roots, shownAt: reads.shownSince(node), now: now) }
+    }
     return try await AccessibilityPoller.pollForResolution(
         query: query,
         waitTimeout: waitTimeout,
@@ -33,6 +43,7 @@ private func resolveBatchTapPoint(
         coverCheck: coverCheck,
         coverSettle: coverSettle,
         pixels: (context.backend as? any TargetPixelReading).map { reader in { await reader.targetPixels(for: context.device) } },
+        hold: hold,
         logger: logger
     ) {
         await AccessibilityPoller.judgingMatches(try await fetchTree(), query: query, elementType: elementType, pick: pick, backend: context.backend, device: context.device)
@@ -70,6 +81,7 @@ extension Tap: BatchConvertible {
     func toBatchPrimitives(context: BatchContext, logger: OffsiderLogger) async throws -> [BatchPrimitive] {
         let resolution: TapResolution
         let resolvedTree: UITree?
+        var check: TapCheck?
 
         guard !dryRun else {
             throw ValidationError(BatchStepParser.dryRunStepMessage)
@@ -89,6 +101,7 @@ extension Tap: BatchConvertible {
             if waitTimeout > 0, pollInterval <= 0 {
                 throw ValidationError("--poll-interval must be greater than 0 when --wait-timeout is active.")
             }
+            let reads = BatchReadLog()
             let resolved = try await resolveBatchTapPoint(
                 query: query,
                 context: context,
@@ -97,6 +110,8 @@ extension Tap: BatchConvertible {
                 elementType: elementType,
                 allowOffscreen: allowOffscreen,
                 settle: context.settlePolicy(stepOptedOut: noSettle),
+                baseline: context.holdBaseline(stepOptedOut: noSettle),
+                reads: reads,
                 pick: matchPicker(query: query, backend: context.backend, device: context.device),
                 coverCheck: coverCheck(query: query, backend: context.backend, device: context.device),
                 coverSettle: context.coverSettle(stepOptedOut: noSettle),
@@ -105,6 +120,9 @@ extension Tap: BatchConvertible {
             resolution = resolved.value
             resolvedTree = resolved.tree
             Self.warnIfOffScreen(subject: query.selectorDescription, at: resolution.point, in: resolved.tree)
+            if !context.noSettle, !noSettle, let target = resolution.target ?? resolution.matched {
+                check = TapCheck(target: target, before: resolved.tree, earlier: reads.reads.count > 1 ? reads.first : nil)
+            }
         }
 
         let physicalPoint = try await DeviceWatchdog.make().inputPoints(
@@ -115,15 +133,19 @@ extension Tap: BatchConvertible {
             return [.hidBarrier(Self.heldTap(at: physicalPoint, seconds: heldFor, pre: preDelay, post: postDelay))]
         }
         let style = resolvedTapStyle(for: resolution, context: context)
+        let tap: BatchPrimitive
         switch style {
         case .physical:
-            return [.physicalTap(point: physicalPoint, preDelay: preDelay, postDelay: postDelay)]
+            tap = .physicalTap(point: physicalPoint, preDelay: preDelay, postDelay: postDelay)
         case .simulator:
             let tapEvent = InputEvent.tapAt(x: physicalPoint.x, y: physicalPoint.y)
-            return [.hidMergeable(InputEvent.delayed(tapEvent, pre: preDelay, post: postDelay))]
+            tap = .hidMergeable(InputEvent.delayed(tapEvent, pre: preDelay, post: postDelay))
         case .automatic:
             throw CLIError(errorDescription: "Unexpected tap style resolution.", reason: .internalError)
         }
+        guard let check else { return [tap] }
+        let optedOut = noSettle
+        return [tap, .run { _ in try await context.checkTap(check, stepOptedOut: optedOut) }]
     }
 }
 

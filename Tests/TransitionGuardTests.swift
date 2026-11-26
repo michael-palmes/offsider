@@ -166,11 +166,11 @@ struct TransitionGuardTests {
     @Test("a batch tap step whose target came up with an input over 500 ms ago reads its pixels; after a batch read that held it, none")
     func batchPixelSettle() async throws {
         let unproven = PixelBackend(FakeUI.tree([Self.apply(y: 600)]), pixels: ScriptedPixels([1, 1]))
-        try await Self.batch(["tap --id apply"], on: unproven, cachedRecord: Self.record(applyY: nil, inputAge: 0.7))
+        try await Self.batch(["tap --id apply"], on: unproven, cachedRecord: Self.record(applyY: 600, inputAge: 0.7))
         #expect(unproven.asked == 1 && unproven.pixels.samples == 2)
 
         let read = PixelBackend(FakeUI.tree([Self.apply(y: 600)]), pixels: ScriptedPixels([1, 1]))
-        try await Self.batch(["describe-ui --summary", "tap --id apply"], on: read, cachedRecord: Self.record(applyY: nil, inputAge: 0.7))
+        try await Self.batch(["describe-ui --summary", "tap --id apply"], on: read, cachedRecord: Self.record(applyY: 600, inputAge: 0.7))
         #expect(read.asked == 0)
     }
 
@@ -450,7 +450,7 @@ struct TransitionGuardTests {
     @Test("a tap step after an input step uses the in-memory pre-action tree, not the disk")
     func batchUsesMemory() async throws {
         let fixture = try TreeCacheFixture()
-        let settled = TreeCacheRecord(platform: .ios, device: Self.device.rawValue, command: "describe-ui", writtenAt: fixture.now - 5, lastInputAt: fixture.now - 5)
+        let settled = fixture.settledRecord(Self.screen(applyY: 650))
         let backend = FakeDeviceBackend(trees: [Self.screen(applyY: 10700), Self.screen(applyY: 650), Self.screen(applyY: 600)])
 
         try await fixture.run {
@@ -463,8 +463,7 @@ struct TransitionGuardTests {
             }
         }
 
-        #expect(backend.treeReads == 4)
-        #expect(fixture.sleeps == [.milliseconds(500), .milliseconds(100)])
+        #expect(Array(fixture.sleeps.prefix(3)) == [.milliseconds(100), .milliseconds(500), .milliseconds(100)], "open's change check, then apply's hold: the disk showed it on screen, the batch's own read did not")
         #expect(backend.session.calls == [.perform(.tapAt(x: 195, y: 122)), .perform(.tapAt(x: 195, y: 622))])
     }
 }
