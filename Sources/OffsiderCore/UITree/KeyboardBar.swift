@@ -8,10 +8,8 @@ public enum KeyboardBar {
     static let containerID = "inputView"
     /// The keyboard's area reaches about 17 pt above the keys with no bar, and 44 pt or more with one.
     static let shortestBar: Double = 30
-    /// How far from the keys, or from the screen's bottom edge, a bar that is not listed can reach.
+    /// How far above the keys a bar that is not listed can reach.
     static let band: Double = 64
-    /// A hardware keyboard's bar floats this far clear of the bottom edge at most.
-    static let bottomMargin: Double = 32
 
     public static func isBar(_ node: UINode) -> Bool {
         guard case .ios = node.native else { return false }
@@ -100,7 +98,7 @@ public enum KeyboardBar {
         public var isEmpty: Bool { frames.isEmpty }
     }
 
-    /// The listed bars' frames; with none listed, a band where a keyboard that is up, or a text field in focus with no keys, could draw one.
+    /// The listed bars' frames; with none listed, a band where a keyboard whose keys are on screen could draw one.
     public static func placement(in tree: UITree) -> Placement {
         guard tree.platform == .ios else { return Placement() }
         let viewport = tree.viewport
@@ -125,16 +123,7 @@ public enum KeyboardBar {
             let from = max(viewport?.y ?? 0, top - band)
             return Placement(frames: [UIFrame(x: span.x, y: from, width: span.width, height: top - from)], unplaced: true)
         }
-
-        let focused = nodes.contains { node in
-            guard node.state.focused == true, node.role.isTextInput else { return false }
-            return node.frame.map(shown) != false
-        }
-        guard focused || unframed else { return Placement() }
-        guard let viewport else { return Placement(frames: [nil], unplaced: true) }
-        let height = min(viewport.height, band + bottomMargin)
-        return Placement(
-            frames: [UIFrame(x: viewport.x, y: viewport.y + viewport.height - height, width: viewport.width, height: height)], unplaced: true
-        )
+        // No keys on screen: a field still in focus after the keyboard went, or a bar listed with no frame, shows nothing to paint.
+        return Placement()
     }
 }
