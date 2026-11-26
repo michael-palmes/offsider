@@ -25,7 +25,9 @@ public enum LogRedactor {
         "withdraw address", "destination address",
     ]
     /// A URL parameter's last name segment that holds a secret there, though too broad for any key: `?auth=`, `?key=`, `X-Amz-Signature=`.
-    static let parameterSegments: Set<String> = ["auth", "key", "sig", "signature", "credential", "session", "sessionid", "sid", "jsessionid", "phpsessid", "hmac"]
+    static let parameterSegments: Set<String> = ["auth", "sig", "signature", "credential", "session", "sessionid", "sid", "jsessionid", "phpsessid", "hmac"]
+    /// A `key` parameter is a secret alone or after one of these: `?key=`, `access_key=`, `subscription-key=`; `sort_key=` is not.
+    static let keyQualifiers: Set<String> = ["access", "auth", "client", "private", "sas", "secret", "signing", "subscription"]
     static let exemptLastSegments: Set<String> = [
         "id", "ids", "type", "count", "length", "expiry", "expires", "ttl", "verified", "enabled", "required", "valid", "status", "at",
     ]
@@ -292,6 +294,7 @@ public enum LogRedactor {
         guard let last = segments.last else { return false }
         if segments == ["code"] { return true }
         if last == "id", segments.count > 1 { return ["session", "sid"].contains(segments[segments.count - 2]) }
+        if last == "key" { return segments.count == 1 || keyQualifiers.contains(segments[segments.count - 2]) }
         return parameterSegments.contains(last)
     }
 

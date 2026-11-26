@@ -270,10 +270,10 @@ struct LogRedactorURLTokenTests {
 
     @Test("URL parameter names: secret ones by key or by URL use, never ids, types or challenges")
     func parameterNames() {
-        for name in ["auth", "key", "sig", "Signature", "X-Amz-Credential", "sessionId", "session_id", "sid", "code", "access_token", "api_key", "hmac"] {
+        for name in ["auth", "key", "sig", "Signature", "X-Amz-Credential", "sessionId", "session_id", "sid", "code", "access_token", "api_key", "hmac", "access_key", "Subscription-Key"] {
             #expect(LogRedactor.isSecretParameter(name), "\(name)")
         }
-        for name in ["client_id", "token_type", "code_challenge", "country_code", "response_type", "keyword", "lang", "Key-Pair-Id"] {
+        for name in ["client_id", "token_type", "code_challenge", "country_code", "response_type", "keyword", "lang", "Key-Pair-Id", "sort_key", "cache_key"] {
             #expect(!LogRedactor.isSecretParameter(name), "\(name)")
         }
     }
