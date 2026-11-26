@@ -11,19 +11,22 @@ public struct LogReport: Equatable, Sendable {
     public let redacted: Int
     /// Entries `--exclude` dropped.
     public let excluded: Int
+    /// The evidence run's copy of this output, when a run is recording.
+    public let runFile: String?
 
-    public init(platform: DevicePlatform, device: String, entries: [LogEntry], truncated: Int, redacted: Int = 0, excluded: Int = 0) {
+    public init(platform: DevicePlatform, device: String, entries: [LogEntry], truncated: Int, redacted: Int = 0, excluded: Int = 0, runFile: String? = nil) {
         self.platform = platform
         self.device = device
         self.entries = entries
         self.truncated = truncated
         self.redacted = redacted
         self.excluded = excluded
+        self.runFile = runFile
     }
 
-    /// `{"version":1,"platform":"ios","device":"…","entries":[…],"truncated":0,"redacted":0,"excluded":0}`.
+    /// `{"version":1,"platform":"ios","device":"…","entries":[…],"truncated":0,"redacted":0,"excluded":0}`, then `"runFile":"…"` inside a run.
     public func jsonLine() -> String {
-        UntrustedPaths.marked(.object([
+        var members: [(String, OrderedJSON)] = [
             ("version", .integer(1)),
             ("platform", .string(platform.rawValue)),
             ("device", .string(device)),
@@ -31,7 +34,9 @@ public struct LogReport: Equatable, Sendable {
             ("truncated", .integer(truncated)),
             ("redacted", .integer(redacted)),
             ("excluded", .integer(excluded)),
-        ]), UntrustedPaths.under("entries[]", Self.untrustedFields)).rendered(compact: true)
+        ]
+        if let runFile { members.append(("runFile", .string(runFile))) }
+        return UntrustedPaths.marked(.object(members), UntrustedPaths.under("entries[]", Self.untrustedFields)).rendered(compact: true)
     }
 
     /// An entry's keys that the device or app wrote.

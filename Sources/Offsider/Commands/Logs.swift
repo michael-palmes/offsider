@@ -181,6 +181,9 @@ struct Logs: AsyncParsableCommand {
     /// A person's few words for the notes most reads print; the rest read as they are.
     static func personNotice(_ line: String) -> Notice {
         if line == wholeLogNote { return .note("Reading every app's log; --app, --rn or --process reads one", mark: .logs) }
+        for prefix in [savedPrefix, savingPrefix] where line.hasPrefix(prefix) {
+            return .note(prefix + TerminalText.homePath(String(line.dropFirst(prefix.count))), mark: .logs)
+        }
         let following = "Following logs on "
         let stop = "; press Ctrl+C to stop."
         if line.hasPrefix(following), line.hasSuffix(stop) {
@@ -211,8 +214,8 @@ struct Logs: AsyncParsableCommand {
         let sink = LogSink(try Self.options { try self.collector() })
         let recorder = EvidenceRecorder.current
         let token = try recorder.begin(device: booted.id, kind: "logs")
-        let runFile = token.flatMap { Self.openRunFile($0, recorder: recorder, extension: json ? (follow ? "ndjson" : "json") : "log") }
-        let teeing = RunLogTee(stdout: write, runFile: runFile) { error in
+        let runCopy = token.flatMap { Self.openRunFile($0, recorder: recorder, extension: json ? (follow ? "ndjson" : "json") : "log") }
+        let teeing = RunLogTee(stdout: write, runFile: runCopy?.handle) { error in
             recorder.update(token) { $0.file = nil }
             Self.warnRunWriteFailed(error)
         }
@@ -241,6 +244,7 @@ struct Logs: AsyncParsableCommand {
         defer { signalObserver.invalidate() }
         if follow {
             note("Following logs on \(booted.id.rawValue); press Ctrl+C to stop.")
+            if let runCopy { note(Self.savingNote(runCopy.path)) }
         }
         let started = Date()
         if follow {
@@ -249,7 +253,11 @@ struct Logs: AsyncParsableCommand {
             try await Console.current.progress(duration.map { "Collecting logs for \(WaitLoop.seconds($0))" } ?? "Reading logs") { try await reading.value }
         }
         if !follow {
-            Self.emit(sink.collector, platform: booted.id.platform, device: booted.id.rawValue, json: json, timeZone: zone, keepsColour: raw, write: tee, note: note)
+            Self.emit(
+                sink.collector, platform: booted.id.platform, device: booted.id.rawValue, json: json, timeZone: zone, keepsColour: raw,
+                runFile: runCopy?.path, write: tee, note: note
+            )
+            if let runCopy, teeing.isOpen { note(Self.savedNote(runCopy.path)) }
         }
         if booted.id.platform == .ios, let cutoff = query.window.cutoff(now: started), let warning = sink.retention.warning(cutoff: cutoff, timeZone: zone) {
             note(warning)
@@ -270,18 +278,24 @@ struct Logs: AsyncParsableCommand {
         }
     }
 
-    /// The run's copy of stdout; stdout is always the other copy, so a file that cannot be made is a warning.
+    /// The run's copy of stdout and where it is; stdout is always the other copy, so a file that cannot be made is a warning.
     @MainActor
-    private static func openRunFile(_ token: EvidenceRecorder.Token, recorder: EvidenceRecorder, extension pathExtension: String) -> FileHandle? {
+    private static func openRunFile(_ token: EvidenceRecorder.Token, recorder: EvidenceRecorder, extension pathExtension: String) -> (handle: FileHandle, path: String)? {
         do {
             let path = try recorder.reserveFile(token, extension: pathExtension)
-            return FileHandle(fileDescriptor: try RunFolder.createNew(path), closeOnDealloc: true)
+            return (FileHandle(fileDescriptor: try RunFolder.createNew(path), closeOnDealloc: true), path)
         } catch {
             recorder.update(token) { $0.file = nil }
             warnRunWriteFailed(error)
             return nil
         }
     }
+
+    static let savedPrefix = "Logs saved to "
+    static let savingPrefix = "Saving the logs to "
+
+    static func savedNote(_ path: String) -> String { savedPrefix + path }
+    static func savingNote(_ path: String) -> String { savingPrefix + path }
 
     static func warnRunWriteFailed(_ error: any Error) {
         printNote("Warning: could not write the logs into the run: \(TerminalText.line(OffsiderCommand.message(for: error), cap: TerminalText.maxErrorCharacters)).")
@@ -376,11 +390,14 @@ struct Logs: AsyncParsableCommand {
     @MainActor
     static func emit(
         _ collector: LogCollector, platform: DevicePlatform, device: String, json: Bool, timeZone: TimeZone = .current, keepsColour: Bool = false,
-        write: (String) -> Void, note: (String) -> Void = Logs.printNote
+        runFile: String? = nil, write: (String) -> Void, note: (String) -> Void = Logs.printNote
     ) {
         let entries = collector.entries
         if json {
-            write(LogReport(platform: platform, device: device, entries: entries, truncated: collector.truncated, redacted: collector.redacted, excluded: collector.excluded).jsonLine())
+            write(LogReport(
+                platform: platform, device: device, entries: entries, truncated: collector.truncated, redacted: collector.redacted,
+                excluded: collector.excluded, runFile: runFile
+            ).jsonLine())
         } else if !entries.isEmpty {
             write(entries.map { LogText.format($0, timeZone: timeZone, keepsColour: keepsColour) }.joined(separator: "\n"))
         }
@@ -484,6 +501,9 @@ final class RunLogTee {
             failed(error)
         }
     }
+
+    /// False once a write to the run's copy failed, or after `close`.
+    var isOpen: Bool { runFile != nil }
 
     func close() {
         try? runFile?.close()
