@@ -115,6 +115,7 @@ struct DoctorReportTests {
             "android-device.webview",
             "android-device.adb-expiry",
             "android-device.system-updates",
+            "android-device.battery",
             "ios-device.xcode",
             "ios-device.coredevice",
             "ios-device.listed",
@@ -146,10 +147,20 @@ struct DoctorReportTests {
             "install.deny-rules",
             "managed.policy",
             "harness.managed",
+            "unattended.session",
+            "unattended.sleep",
+            "unattended.keychain",
+            "unattended.logins",
+            "unattended.device",
+            "unattended.wait-lock",
+            "unattended.variable",
+            "unattended.guard",
+            "unattended.prompts",
+            "unattended.auto-mode",
         ])
         #expect(DoctorCheckID.allCases.filter(\.isPerSimulator).count == 8)
         #expect(DoctorCheckID.allCases.filter(\.isAndroidHost).count == 7)
-        #expect(DoctorCheckID.allCases.filter(\.isPerAndroidDevice).count == 13)
+        #expect(DoctorCheckID.allCases.filter(\.isPerAndroidDevice).count == 14)
     }
 
     @Test("an iOS report encodes device and android as null")

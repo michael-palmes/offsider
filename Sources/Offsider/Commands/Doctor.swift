@@ -18,7 +18,27 @@ struct Doctor: AsyncParsableCommand {
     @Flag(name: .customLong("fix"), help: "Apply safe, repeatable fixes, then check again.")
     var fix = false
 
+    @Flag(name: .customLong("unattended"), help: "Check that this Mac and every allowed device can run with nobody at the Mac, then print what a person runs before leaving. Reads only.")
+    var unattended = false
+
+    @Option(name: .customLong("for"), help: ArgumentHelp("With --unattended, how long the run lasts: 30m, 8h or 2d (default 8h, at most 7d).", valueName: "duration"))
+    var window: String?
+
+    func validate() throws {
+        if window != nil, !unattended { throw ValidationError("--for needs --unattended.") }
+        if unattended, deviceOption.id != nil { throw ValidationError("--unattended checks every allowed device; leave out --device.") }
+        if unattended, fix { throw ValidationError("--unattended only reads; leave out --fix.") }
+        if let window, UnattendedWindow.parse(window) == nil { throw ValidationError("--for takes 10m to 7d, such as 30m, 8h or 2d.") }
+    }
+
     func run() async throws {
+        if unattended {
+            let seconds = window.flatMap(UnattendedWindow.parse) ?? UnattendedWindow.defaultSeconds
+            let (report, _) = await Console.current.progress("Checking for an unattended run") { await unattendedReport(host: .cli(), window: seconds) }
+            try Self.write(report, json: json)
+            if report.exitCode != .success { throw ExitCode(report.exitCode.rawValue) }
+            return
+        }
         let label = deviceOption.id.map { "Checking \($0)" } ?? "Checking this Mac"
         let report = await Console.current.progress(label) { await makeReport(host: .cli()) }
         try Self.write(report, json: json)
@@ -388,13 +408,13 @@ struct Doctor: AsyncParsableCommand {
 
     /// An agent's text, also stderr's under --json; a person's checklist and next step otherwise.
     static func write(_ report: DoctorReport, json: Bool, console: Console = .current) throws {
-        let agent = DoctorRenderer.render(report) + (report.nextStep.map { "\($0)\n" } ?? "")
+        let agent = DoctorRenderer.render(report) + (report.nextStep.map { "\($0)\n" } ?? "") + (report.beforeYouLeave.map(unattendedSteps) ?? "")
         if json {
             console.data(agent, to: .err)
             console.data(try Self.jsonText(report) + "\n")
         } else if console.out.profile == .person {
             let next = console.err.profile == .person ? report.nextCommand : nil
-            console.data(DoctorRenderer.person(report, canvas: console.out.canvas) + (next == nil ? "" : "\n"))
+            console.data(DoctorRenderer.person(report, canvas: console.out.canvas) + (next == nil ? "" : "\n") + (report.beforeYouLeave.map(unattendedSteps) ?? ""))
             if let next { console.notice(.next(next)) }
         } else {
             console.data(agent)

@@ -40,6 +40,15 @@ public struct IOSDeviceDoctorProbe {
     var allowanceTeam: String? { allowance?.team }
 
     /// The cached build for this device's team and prefix and its last recorded start failure; nothing is built, installed or started.
+    func profileExpiry(udid: String, xcode: XcodeLocation) -> Date? {
+        host.runnerSource.flatMap { source in
+            XcodeRunnerBuilder(
+                source: source, cacheRoot: XcodeRunnerBuilder.defaultCacheRoot(home: host.homeDirectory), xcode: xcode, environment: host.environment,
+                signedInTeams: xcodeTeams, notice: { _ in }, prefixSeal: KeychainRunnerPrefixSeal(), allowance: allowance, expectedSource: host.runnerSourceDigests
+            ).profileExpiry(udid: udid)
+        }
+    }
+
     func runnerFacts(udid: String, xcode: XcodeLocation) -> (build: IOSDeviceDoctorFacts.RunnerBuildFact?, trust: IOSDeviceDoctorFacts.RunnerTrustFact?) {
         let builder = host.runnerSource.map { source in
             XcodeRunnerBuilder(
@@ -108,6 +117,7 @@ public struct IOSDeviceDoctorProbe {
         }
         facts.xcode = .found(developerDir: xcode.developerDirectory, version: xcode.version, build: xcode.build)
         (facts.runnerBuild, facts.runnerTrust) = runnerFacts(udid: udid, xcode: xcode)
+        facts.runnerProfileExpiry = profileExpiry(udid: udid, xcode: xcode)
 
         let directory = IOSDeviceDirectory(host: host)
         let listed: DevicectlDevice?

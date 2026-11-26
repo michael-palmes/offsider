@@ -491,6 +491,15 @@ public struct XcodeRunnerBuilder: RunnerBuilding {
     }
 
     /// The earliest expiry among the installed apps' embedded profiles, when it falls within `ProvisioningProfile.renewalMargin`; nil for a simulator build or a profile this cannot read.
+    /// The earliest provisioning profile in the device's cached runner build, at any distance; nil with no build or no team.
+    public func profileExpiry(udid: String) -> Date? {
+        let destination = RunnerDestination.device(udid: udid)
+        guard let signing = try? self.signing(for: destination), signing.team != nil, let key = try? cacheKey(for: destination, signing: signing) else { return nil }
+        let directory = cacheRoot.appendingPathComponent(key, isDirectory: true)
+        guard Self.xctestrun(in: directory) != nil else { return nil }
+        return RunnerProducts.signedBundles(in: directory).paths.filter { $0.hasSuffix(".app") }.compactMap(ProvisioningProfile.expiry(inBundle:)).min()
+    }
+
     func expiringProfile(_ build: RunnerBuild, signing: Signing) -> Date? {
         guard signing.team != nil else { return nil }
         let apps = RunnerProducts.signedBundles(in: build.directory).paths.filter { $0.hasSuffix(".app") }
