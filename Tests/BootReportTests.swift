@@ -103,6 +103,20 @@ struct BootReportTests {
         #expect(try #require(BootReport.firstUnlockFailure(avd: "Pixel_PIN", serial: "emulator-5560", alreadyRunning: false, reading: Self.pinLocked, lock: saved)).ask == nil)
     }
 
+    @Test("a boot waiting for its first unlock asks a person only when no saved code will be typed")
+    func firstUnlockAsk() throws {
+        let unsaved = try #require(BootReport.firstUnlockFailure(
+            avd: "Pixel_PIN", serial: "emulator-5560", alreadyRunning: false, reading: Self.pinLocked, lock: LockReport(Self.pinLocked, savedCode: false, lastAttempt: nil)
+        ))
+        let saved = try #require(BootReport.firstUnlockFailure(
+            avd: "Pixel_PIN", serial: "emulator-5560", alreadyRunning: false, reading: Self.pinLocked, lock: LockReport(Self.pinLocked, savedCode: true, lastAttempt: nil)
+        ))
+
+        #expect(unsaved.ask == FailureReason.deviceLocked.personAsk)
+        #expect(CLIError(errorDescription: saved.message, reason: .deviceLocked, hint: saved.hint, ask: saved.ask, asksPerson: saved.ask != nil).ask == nil)
+        #expect(saved.hint == "Run `offsider wake --unlock --device emulator-5560` once to type the saved code; on a phone that is not a test device it asks for Touch ID first.")
+    }
+
     @Test("a device with no credential never reads the Keychain")
     func noCredentialSkipsKeychain() throws {
         let store = MemoryUnlockCodeStore()
