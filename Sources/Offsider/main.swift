@@ -54,7 +54,7 @@ struct OffsiderCommand: AsyncParsableCommand {
             Console.current.show(StartScreen.page(version: VERSION))
             Darwin.exit(0)
         }
-        if let hint = ArgumentHints.hint(for: arguments) {
+        if let hint = CommandHints.hint(for: arguments) {
             let reason: FailureReason = hint.isLegacy ? .legacyArgument : .usage
             ErrorReporter.prepare(command: nil, arguments: arguments)
             ErrorReporter.writeEnvelopeIfWanted(ErrorPayload(reason: reason, message: hint.message))
