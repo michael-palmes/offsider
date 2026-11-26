@@ -66,6 +66,7 @@ export function SignUpScreen() {
           <TextInput
             testID="signup-confirm"
             accessibilityLabel="Confirm password"
+            returnKeyType="done"
             secureTextEntry={!showPassword}
             autoComplete="new-password"
             value={confirm}

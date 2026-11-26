@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { colours, Readout, Screen } from '../fixtures';
 
@@ -28,7 +28,7 @@ export function SearchableTestScreen() {
           style={styles.field}
         />
       </View>
-      <View style={styles.list}>
+      <ScrollView testID="searchable-test-list" keyboardDismissMode="on-drag" contentContainerStyle={styles.list}>
         <Readout id="searchable-test-query" label={`Search Query: ${queryText}`} value={queryText} style={styles.row} />
         {visible.map((row) => (
           <Readout
@@ -38,7 +38,7 @@ export function SearchableTestScreen() {
             style={styles.row}
           />
         ))}
-      </View>
+      </ScrollView>
     </Screen>
   );
 }
