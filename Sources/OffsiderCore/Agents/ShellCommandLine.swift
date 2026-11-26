@@ -1,7 +1,6 @@
 import Foundation
 
-/// A Bash command line split the way the agent hook needs it: simple commands joined by `&&`, `||`, `;`, `|`, `|&`, `&` or newlines.
-/// Anything it cannot read with confidence (substitutions, subshells, groups, here-documents, control flow, unbalanced quotes) makes the whole line unreadable.
+/// A Bash line split into simple commands; anything it cannot follow with confidence, such as a substitution or a loop, makes it nil.
 public struct ShellCommandLine: Equatable, Sendable {
     public struct Word: Equatable, Sendable {
         /// The word with quotes and escapes removed.

@@ -259,6 +259,8 @@ public enum AgentPermissionRules {
         public let removed: Int
         /// Only Offsider's header and rules were in the file, so it goes.
         public var deletesFile = false
+        /// Claude Code's agent hook came out too.
+        public var hook = false
     }
 
     /// `init --uninstall`: takes out every rule init adds or once added where init puts it; a moved rule and the rest stay.
@@ -281,12 +283,10 @@ public enum AgentPermissionRules {
         }
         guard case .object(var root) = parsed else { throw MergeError.malformed("is not a JSON object") }
         var removed = 0
-        if let unhooked = try ClaudeHookSettings.apply(root, command: nil) {
-            root = unhooked
-            removed += 1
-        }
+        let unhooked = try ClaudeHookSettings.apply(root, command: nil)
+        if let unhooked { root = unhooked }
         guard let permissionsIndex = root.firstIndex(where: { $0.0 == "permissions" }) else {
-            return removed == 0 ? Removal(content: nil, removed: 0) : Removal(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), removed: removed)
+            return unhooked == nil ? Removal(content: nil, removed: 0) : Removal(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), removed: 0, hook: true)
         }
         guard case .object(var permissions) = root[permissionsIndex].1 else { throw MergeError.malformed("has a permissions value that is not an object") }
         for decision in Decision.allCases {
@@ -301,13 +301,13 @@ public enum AgentPermissionRules {
                 permissions[index].1 = .array(kept)
             }
         }
-        guard removed > 0 else { return Removal(content: nil, removed: 0) }
+        guard removed > 0 || unhooked != nil else { return Removal(content: nil, removed: 0) }
         if permissions.isEmpty {
             root.remove(at: permissionsIndex)
         } else {
             root[permissionsIndex].1 = .object(permissions)
         }
-        return Removal(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), removed: removed)
+        return Removal(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), removed: removed, hook: unhooked != nil)
     }
 
     static func removeFromCodexRules(_ existing: Data) throws -> Removal {

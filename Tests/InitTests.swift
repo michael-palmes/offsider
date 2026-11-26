@@ -196,7 +196,7 @@ struct InitTests {
         #expect(FileManager.default.fileExists(atPath: codex.path))
 
         let claude = try await TestHelpers.runOffsiderCommand("init --client claude --uninstall", environment: ["HOME": home.path])
-        #expect(claude.output.contains("Removed \(AgentPermissionRules.rules.count + 1) Offsider rules from ~/.claude/settings.json"), "the rules and the agent hook")
+        #expect(claude.output.contains("Removed \(AgentPermissionRules.rules.count) Offsider rules and the agent hook from ~/.claude/settings.json"))
         #expect(FileManager.default.fileExists(atPath: codex.path), "only the chosen client's rules go")
         let agents = try await TestHelpers.runOffsiderCommand("init --client agents --uninstall", environment: ["HOME": home.path])
         #expect(agents.output.contains("Removed \(AgentPermissionRules.codexRules.count) Offsider rules from ~/.codex/rules/offsider.rules"))

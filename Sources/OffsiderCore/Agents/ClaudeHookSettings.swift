@@ -1,7 +1,6 @@
 import Foundation
 
-/// The PreToolUse hook `offsider init` keeps in Claude Code's `~/.claude/settings.json`: one `Bash` group whose entries all run `offsider agent-hook claude`,
-/// each behind an `if` filter so Claude Code starts it only for a command that names Offsider, adb or devicectl.
+/// The `Bash` PreToolUse group `offsider init` keeps in Claude Code's settings, one `if` filter per entry so other commands start no process.
 public enum ClaudeHookSettings {
     public static let subcommand = "agent-hook claude"
     /// Seconds; past it Claude Code goes on as if there were no hook, and Offsider's own gates still hold.
@@ -53,8 +52,7 @@ public enum ClaudeHookSettings {
         return groups
     }
 
-    /// Takes every entry init wrote out of `PreToolUse` and, with `command`, puts one current group where the first one was (else at the end).
-    /// Returns nil when the settings already hold exactly that. Another tool's hooks, and the person's own, stay as they are.
+    /// Swaps init's entries for one current group where the first was (none without `command`); nil when nothing changes, and other hooks stay.
     static func apply(_ root: [(String, OrderedJSON)], command: String?) throws -> [(String, OrderedJSON)]? {
         var root = root
         var hooks: [(String, OrderedJSON)] = []

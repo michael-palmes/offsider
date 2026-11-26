@@ -184,17 +184,16 @@ struct Init: AsyncParsableCommand {
         return (steps.map(\.line), failures)
     }
 
-    /// The `offsider` Claude Code's hook runs: this one by the path it was started from, unless that is a build folder an agent may have edited,
-    /// in which case the first other `offsider` on `PATH`, else the bare name for Claude Code's own `PATH` to find.
+    /// The `offsider` the hook runs: this one, unless it sits in a build folder or one Homebrew version's Cellar, then the first fit on `PATH`.
     static func hookExecutable(
         argument: String = CommandLine.arguments.first ?? "offsider", path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
         isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     ) -> String {
-        let fromBuild = { (candidate: String) in candidate.contains("/.build/") || candidate.hasPrefix(".build/") }
-        if argument.hasPrefix("/"), !fromBuild(argument) { return (argument as NSString).standardizingPath }
+        let unfit = { (candidate: String) in candidate.contains("/.build/") || candidate.hasPrefix(".build/") || candidate.contains("/Cellar/") }
+        if argument.hasPrefix("/"), !unfit(argument) { return (argument as NSString).standardizingPath }
         for folder in path.split(separator: ":").map(String.init) where folder.hasPrefix("/") {
             let candidate = (folder as NSString).appendingPathComponent("offsider")
-            if !fromBuild(candidate), isExecutable(candidate) { return candidate }
+            if !unfit(candidate), isExecutable(candidate) { return candidate }
         }
         return "offsider"
     }
@@ -435,7 +434,7 @@ struct Init: AsyncParsableCommand {
                 } else {
                     try writeAtomically(removal.content ?? Data(AgentPermissionRules.codexHeader.utf8), to: file)
                 }
-                steps.append(InitScreen.Step(.rulesRemoved(removal.removed), who: agent.name, path: shown, line: "Removed \(removal.removed) Offsider rules from \(shown)"))
+                steps.append(InitScreen.Step(.rulesRemoved(removal.removed), who: agent.name, path: shown, line: "Removed \(removal.removed) Offsider rules\(removal.hook ? " and the agent hook" : "") from \(shown)"))
             } catch let error as AgentPermissionRules.MergeError {
                 failures.append(AgentPermissionRules.failureLine(path: shown, error: error, fix: "offsider init --uninstall"))
             } catch {

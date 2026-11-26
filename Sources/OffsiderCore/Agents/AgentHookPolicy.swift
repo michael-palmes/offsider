@@ -1,8 +1,6 @@
 import Foundation
 
-/// What `offsider agent-hook claude` answers for one Bash call: Offsider commands run without a prompt on simulators, emulators and test devices,
-/// person-only shapes are refused with the command a person runs, and a prompt is left only for raw adb or devicectl and for the few
-/// state changes aimed at a phone that is not a test device. Offsider's own gates still decide inside every command; the hook never loosens one.
+/// What `offsider agent-hook claude` answers for one Bash call; Offsider's own gates still decide inside every command it lets through.
 public enum AgentHookPolicy {
     public enum Decision: String, Equatable, Sendable {
         case allow
@@ -128,8 +126,9 @@ public enum AgentHookPolicy {
         let args = Array(command.words.dropFirst())
         let words = args.map(\.text)
         let path = commandPath(words, known: context.knownPaths)
-        let flags = Set(words.filter { $0.hasPrefix("-") }.map { $0.split(separator: "=", maxSplits: 1).first.map(String.init) ?? $0 })
-        let device = deviceValue(args, assignments: command.assignments)
+        let options = words.prefix { $0 != "--" }
+        let flags = Set(options.filter { $0.hasPrefix("-") }.map { $0.split(separator: "=", maxSplits: 1).first.map(String.init) ?? $0 })
+        let device = deviceValue(Array(args.prefix { $0.text != "--" }), assignments: command.assignments)
         let target: Target = switch device {
         case .none: .noDevice
         case .some(.none): .unplaced

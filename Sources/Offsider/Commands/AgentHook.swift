@@ -72,26 +72,13 @@ struct AgentHookClaude: ParsableCommand {
 
     /// Each decision about a phone goes into the audit trail; each refusal into the caller's evidence run, as a line with no argument in it.
     static func record(_ verdict: AgentHookPolicy.Verdict) {
-        for judged in verdict.judged {
-            let device: (DevicePlatform, String, Bool)? = switch judged.target {
-            case .testDevice(let platform, let key): (platform, key, true)
-            case .phone(let platform, let key): (platform, key, false)
-            default: nil
-            }
-            guard let device, let outcome = AgentHookInput.auditOutcome(judged.decision) else { continue }
+        for (command, event) in AgentHookInput.auditEvents(verdict) {
             var trail = AuditTrail.live
-            let command = judged.path
             trail.stamp = { AuditTrail.liveStamp(command: command) }
-            trail.record([AuditEvent(outcome, platform: device.0, key: device.1, refusal: judged.code, testDevice: device.2)])
+            trail.record([event])
         }
-        guard verdict.decision == .deny, let reason = verdict.reason else { return }
-        let code = verdict.judged.first { $0.decision == .deny }?.code ?? "raw_tool"
-        let command = verdict.judged.first { $0.decision == .deny }?.path ?? ""
-        guard let run = try? RunRegistry.active(in: .live()) else { return }
-        try? run.folder.append(RunManifestLine(
-            command: "agent-hook", line: command.isEmpty ? nil : command, time: Date(), ms: 0, exit: Int(FailureReason.personRequired.exitCode.rawValue),
-            reason: code, output: AgentHookInput.firstSentence(reason)
-        ))
+        guard let line = AgentHookInput.runLine(verdict, now: Date()), let run = try? RunRegistry.active(in: .live()) else { return }
+        try? run.folder.append(line)
     }
 }
 
@@ -134,6 +121,30 @@ enum AgentHookInput {
             folder = home + "/.android/avd"
         }
         return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).contains(name + ".ini")
+    }
+
+    /// One event per phone the line names, carrying the line's own decision: what Claude Code was told, not what one part alone would get.
+    static func auditEvents(_ verdict: AgentHookPolicy.Verdict) -> [(command: String, event: AuditEvent)] {
+        guard let outcome = auditOutcome(verdict.decision) else { return [] }
+        let deciding = verdict.judged.first { $0.decision == verdict.decision || verdict.decision == .deny && $0.decision == .ask }?.code
+        return verdict.judged.compactMap { judged in
+            switch judged.target {
+            case .testDevice(let platform, let key): (judged.path, AuditEvent(outcome, platform: platform, key: key, refusal: deciding, testDevice: true))
+            case .phone(let platform, let key): (judged.path, AuditEvent(outcome, platform: platform, key: key, refusal: deciding))
+            default: nil
+            }
+        }
+    }
+
+    /// The run line for a refusal: the part that decided it (an ask nobody could answer counts), its code and the reason's first sentence.
+    static func runLine(_ verdict: AgentHookPolicy.Verdict, now: Date) -> RunManifestLine? {
+        guard verdict.decision == .deny, let reason = verdict.reason else { return nil }
+        let deciding = verdict.judged.first { $0.decision == .deny } ?? verdict.judged.first { $0.decision == .ask }
+        let command = deciding?.path ?? ""
+        return RunManifestLine(
+            command: "agent-hook", line: command.isEmpty ? nil : command, time: now, ms: 0, exit: Int(FailureReason.personRequired.exitCode.rawValue),
+            reason: deciding?.code ?? "raw_tool", output: firstSentence(reason)
+        )
     }
 
     static func auditOutcome(_ decision: AgentHookPolicy.Decision) -> AuditRecord.Outcome? {

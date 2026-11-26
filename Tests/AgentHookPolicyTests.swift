@@ -193,6 +193,54 @@ struct AgentHookPolicyTests {
         #expect(verdict.judged.first?.code == "person_only")
     }
 
+    /// Each command file that refuses without a person at a terminal, with a line the hook must refuse for it; nil when only the run can tell.
+    static let personGates: [String: String?] = [
+        "Credential.swift": "offsider credential join",
+        "DeviceAccess.swift": "offsider devices add --device \(testPhone)",
+        "Guard.swift": "offsider guard approve",
+        "Runner.swift": "offsider runner build --register-device --device \(testPhone)",
+        "UnlockCode.swift": "offsider unlock-code set --device ZZ0000000001",
+        "Screenshot.swift": "offsider screenshot --no-mask-secure --device \(simulator)",
+        "Type.swift": "offsider type --file .env --allow-path --device \(simulator)",
+        "AppBundleInstall.swift": nil,
+    ]
+
+    @Test("every command file that needs a person at a terminal has a shape the hook refuses at once")
+    func personGatesCovered() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/Offsider/Commands")
+        let gated = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { file in
+            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            return ["PersonPresence.requireTerminal", "PersonPresence.requireControllingTerminal", "PersonPresence.terminal()"].contains { text.contains($0) }
+        }.map(\.lastPathComponent)
+        #expect(Set(gated) == Set(Self.personGates.keys), "a new person gate needs a refused shape here")
+        for case let (file, line?) in Self.personGates {
+            #expect(Self.decide(line) == .deny, "\(file): \(line)")
+        }
+    }
+
+    @Test("words after -- are not options, so a trailing --help never turns an ask into an allow")
+    func endOfOptions() {
+        #expect(Self.decide("offsider type --file note.txt --device \(Self.personalPhone) -- --help") == .ask)
+        #expect(Self.decide("offsider type --device \(Self.simulator) -- --no-redact") == .allow)
+    }
+
+    @Test("the audit trail gets the line's own decision for every phone in it, and a refusal's run line names the part that decided it")
+    func recordsTheLineDecision() throws {
+        let mixed = AgentHookPolicy.evaluate("offsider tap --device \(Self.personalPhone) && rm -rf build", context: Self.context())
+        #expect(mixed.decision == .none)
+        #expect(AgentHookInput.auditEvents(mixed).isEmpty, "Claude Code decided, so the hook allowed nothing")
+
+        let refused = AgentHookPolicy.evaluate("offsider tap --device \(Self.testPhone) && offsider permission grant camera --device \(Self.personalPhone)", context: Self.context(unattended: true))
+        #expect(refused.decision == .deny)
+        let events = AgentHookInput.auditEvents(refused)
+        #expect(events.map(\.event.outcome) == [.hookDenied, .hookDenied])
+        #expect(events.map(\.command) == ["tap", "permission"])
+        #expect(events.allSatisfy { $0.event.refusal == "personal_phone" })
+        let line = try #require(AgentHookInput.runLine(refused, now: Date(timeIntervalSince1970: 0)))
+        #expect(line.reason == "personal_phone" && line.line == "permission" && line.args == nil)
+        #expect(AgentHookInput.runLine(AgentHookPolicy.evaluate("offsider tap --device \(Self.simulator)", context: Self.context()), now: Date()) == nil)
+    }
+
     @Test("lines with no watched tool, or only a mention of one, get no answer", arguments: [
         "git status", "grep -rn offsider Sources", "echo adb", "cat docs/devicectl.md", "ls ~/.android/avd",
     ])
