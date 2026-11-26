@@ -35,7 +35,7 @@ offsider assert --id <id> --has-value <text> --device <DEVICE_ID>
 ## Rules
 
 - Wait on a condition: `wait --id`, `--gone` (`--stable-for`), `--has-value`, `--settled` (`--ignore-values` for ticking text, `--ignore-id` or `--ignore-region` for a live chart). Never tap to pass time.
-- `type` adds to the focused field. Tap the field (or pass `--into-id <id>`, `--nth` for twins), then `type --replace 'text'` sets it exactly (`''` clears it); a trailing newline presses Return; single quotes inline, `--stdin` or `--file` for shell-sensitive text; `keyboard hide` if it covers a target (`guide selectors`).
+- `type` adds to the focused field. Tap the field (or pass `--into-id <id>`, `--nth` for twins), then `type --replace 'text'` sets it exactly (`''` clears it); a trailing newline presses Return; single quotes inline, `--stdin` or `--file` for shell-sensitive text; `keyboard hide` if it covers one (`guide selectors`).
 - Secure fields read as bullets, one per character: find them by `--id` or `--label`, not `--value`. Secrets use `login` (sign-up: `--fill password`) or `type --stdin`, never arguments; screenshots mask password fields, keyboard text and what `offsider.mask.json` names (`guide screenshots`).
 - `run start <dir>` numbers screenshots and logs in one folder, masking password fields and emails (`guide evidence`).
 - `tap --verify` on a button, link or menu item sends once: a late effect plus a retry acts twice.
@@ -44,7 +44,7 @@ offsider assert --id <id> --has-value <text> --device <DEVICE_ID>
 - `appearance`, `content-size`, `orientation`, `permission`, `status-bar`, `biometric`, `stay-awake`, `posture`, `airplane` and `screen-reader` stay changed: read first, set back after; permission prompt: `alert show|accept|deny --app <id>` (`guide device-state`).
 - A physical iPhone or iPad works over USB only, unlocked, with UI Automation on, inside one app: pass `--app` to every screen command (not on a test device). Input starts a session: `session stop --device <UDID>` after each check, `--clean` when done (`guide ios-device`).
 - React Native debug builds: `rn open` (Metro, `--restart`), `rn logbox status|open|dismiss` (`--index n`), `rn devmenu` (also a batch step), `logs --rn --app <id>` (`guide react-native`). `logs` reads the project's app, `--all` every app.
-- Screen off or locked: `wake --device <DEVICE_ID>`; exit 7 `device_locked` means a passcode: ask the user.
+- Screen off or locked: `wake --device <DEVICE_ID>`; exit 7 `device_locked` means a passcode: ask the user to unlock.
 
 ## Exit codes
 
@@ -83,4 +83,4 @@ Input commands take `--json` (`guide verify`); a failure prints `exitCode` and `
 
 - Every command and flag is real.
 - Outcomes that matter were checked: `assert`, `wait`, `--verify` or a region compare.
-- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID> --shutdown --release-lease` ended the check, and ran before Appium or Maestro.
+- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID> --shutdown --release-lease` ended the check, before Appium or Maestro too.

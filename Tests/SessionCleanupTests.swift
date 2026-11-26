@@ -95,6 +95,17 @@ struct SessionCleanupTests {
         #expect(SessionCleanup(device: "x", shutdown: .done(name: "Offsider_E2E")).lines(booted: []) == ["Shut down \(SessionCleanup.shown("Offsider_E2E")).", "Nothing is booted."])
     }
 
+    @Test("an unreadable listing is never reported as nothing booted, and an unresolved device says no lease was released")
+    func unreadState() throws {
+        let cleanup = SessionCleanup(device: "emulator-5554", shutdown: .done(name: "Offsider_E2E"), lease: .unread(why: "Offsider could not tell which device emulator-5554 is, so no lease was released"))
+        let lines = cleanup.lines(booted: nil)
+        #expect(!lines.contains("Nothing is booted."))
+        #expect(lines.last == "Offsider could not tell which device emulator-5554 is, so no lease was released.")
+        let fields = cleanup.jsonFields(booted: nil).fields
+        #expect(fields["booted"] == nil)
+        #expect((fields["lease"] as? [String: Any])?["state"] as? String == "unread")
+    }
+
     @Test("a device name that carries escapes or bidi controls reaches neither the text nor the JSON raw")
     func hostileNames() {
         let name = "Phone\u{1B}[2J\u{202E}evil"

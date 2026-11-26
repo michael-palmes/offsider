@@ -18,10 +18,16 @@ enum BootRecords {
     }
 
     /// After `boot` started the device itself; a device it found running gets no record, so no session can shut it down at the end of a check.
+    /// False when the boot could not be tied to this session, so `session stop --shutdown` will leave the device running.
     @MainActor
-    static func noteBooted(platform: DevicePlatform, key: String, id: String, store: BootRecordStore = BootRecordStore(), now: Date = Date()) {
-        guard let instance = instance(platform: platform, id: id) else { return }
+    @discardableResult
+    static func noteBooted(platform: DevicePlatform, key: String, id: String, store: BootRecordStore = BootRecordStore(), now: Date = Date()) -> Bool {
+        guard let instance = instance(platform: platform, id: id) else { return false }
         let owner = ProcessAncestry.owner(from: getppid(), in: .live)
-        try? store.save(BootRecord(platform: platform, key: key, instance: instance, owner: owner, booted: now))
+        return (try? store.save(BootRecord(platform: platform, key: key, instance: instance, owner: owner, booted: now))) != nil
+    }
+
+    static func untiedNotice(_ name: String) -> Notice {
+        .warning("Offsider could not tie this boot of \(name) to this session, so `session stop --shutdown` will leave it running.", try: "offsider shutdown \(name)")
     }
 }

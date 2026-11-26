@@ -12,6 +12,8 @@ public struct SessionCleanup: Equatable, Sendable {
         case released(label: String)
         case notLeased
         case left(label: String, why: String)
+        /// The device could not be resolved, so its lease could not be found.
+        case unread(why: String)
     }
 
     public var device: String
@@ -25,7 +27,7 @@ public struct SessionCleanup: Equatable, Sendable {
     }
 
     /// One line each for what was done or left, then what is still booted.
-    public func lines(booted: [DeviceSummary]) -> [String] {
+    public func lines(booted: [DeviceSummary]?) -> [String] {
         var lines: [String] = []
         switch shutdown {
         case .done(let name): lines.append("Shut down \(Self.shown(name)).")
@@ -37,9 +39,10 @@ public struct SessionCleanup: Equatable, Sendable {
         case .released(let label): lines.append("Released the lease '\(label)' on \(device).")
         case .notLeased: lines.append("\(device) was not leased.")
         case .left(let label, let why): lines.append("Kept the lease '\(label)' on \(device): \(why).")
+        case .unread(let why): lines.append(why + ".")
         case nil: break
         }
-        if shutdown != nil {
+        if shutdown != nil, let booted {
             lines.append(booted.isEmpty ? "Nothing is booted." : "Still booted: " + booted.map { "\(Self.shown($0.name)) (\($0.id))" }.joined(separator: ", ") + ".")
         }
         return lines
@@ -51,7 +54,7 @@ public struct SessionCleanup: Equatable, Sendable {
     }
 
     /// `shutdown`, `lease` and `booted` for `session stop --json`; `booted` lists rows as `devices --booted --json` does, their names untrusted.
-    public func jsonFields(booted: [DeviceSummary]) -> (fields: [String: Any], untrusted: [String]) {
+    public func jsonFields(booted: [DeviceSummary]?) -> (fields: [String: Any], untrusted: [String]) {
         var fields: [String: Any] = [:]
         var untrusted: [String] = []
         switch shutdown {
@@ -64,9 +67,10 @@ public struct SessionCleanup: Equatable, Sendable {
         case .released(let label): fields["lease"] = ["state": "released", "label": label]
         case .notLeased: fields["lease"] = ["state": "notLeased"]
         case .left(let label, let why): fields["lease"] = ["state": "kept", "label": label, "why": why]
+        case .unread(let why): fields["lease"] = ["state": "unread", "why": why]
         case nil: break
         }
-        if shutdown != nil {
+        if shutdown != nil, let booted {
             let listing = DeviceListRenderer.json(booted)
             let object = (try? JSONSerialization.jsonObject(with: Data(listing.utf8))) as? [String: Any]
             fields["booted"] = object?["devices"] ?? []

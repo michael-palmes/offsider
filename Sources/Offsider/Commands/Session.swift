@@ -195,12 +195,13 @@ struct SessionStop: AsyncParsableCommand {
         }
         let failed = left.filter { $0.why == .failed }
         var cleanup: SessionCleanup?
-        var booted: [DeviceSummary] = []
+        var booted: [DeviceSummary]?
         if let device, shutdown || releaseLease {
             cleanup = try await console.progress("Ending the check on \(device)") {
                 try await Self.cleanUp(device, shutdown: shutdown, releaseLease: releaseLease)
             }
             if shutdown { booted = await Self.bootedDevices() }
+            if shutdown, booted == nil { console.notice(.warning("Could not list the devices that are still booted.", try: "offsider devices --booted --json")) }
         }
         if json {
             let extra = cleanup?.jsonFields(booted: booted)
@@ -245,12 +246,19 @@ extension SessionStop {
             let logger = OffsiderLogger()
             let stopper = EmulatorStopper(host: .cli(), log: AndroidBackend.logBridge(logger: logger))
             let booter = SimulatorBooter(logger: logger)
-            let target = try await Shutdown.resolve(device, stopper: stopper, booter: booter)
-            let step = target.step
-            leaseKey = (step.platform, step.leaseKey)
-            cleanup.shutdown = try await Self.shutDown(target, step: step, boots: boots, leases: leases, ancestors: ancestors, environment: environment, stopper: stopper, booter: booter)
+            do {
+                let target = try await Shutdown.resolve(device, stopper: stopper, booter: booter)
+                let step = target.step
+                leaseKey = (step.platform, step.leaseKey)
+                cleanup.shutdown = try await Self.shutDown(target, step: step, boots: boots, leases: leases, ancestors: ancestors, environment: environment, stopper: stopper, booter: booter)
+            } catch {
+                cleanup.shutdown = .left(name: device, why: "Left \(device) as it was: \(OffsiderCommand.message(for: error))")
+            }
         } else {
-            leaseKey = try await LeaseCommand.resolve(device)
+            leaseKey = try? await LeaseCommand.resolve(device)
+        }
+        if releaseLease, leaseKey == nil {
+            cleanup.lease = .unread(why: "Offsider could not tell which device \(device) is, so no lease was released")
         }
         if releaseLease, let leaseKey {
             let lease = leases.lease(platform: leaseKey.platform, key: leaseKey.key)
@@ -311,8 +319,8 @@ extension SessionStop {
 
     /// What is still booted, as `devices --booted --json` lists it.
     @MainActor
-    static func bootedDevices() async -> [DeviceSummary] {
-        guard let listed = try? await ListDevices.listDevices(platform: nil, logger: OffsiderLogger()) else { return [] }
+    static func bootedDevices() async -> [DeviceSummary]? {
+        guard let listed = try? await ListDevices.listDevices(platform: nil, logger: OffsiderLogger()) else { return nil }
         let shown = ListDevices.applyPolicy(listed.devices, physicalOnly: false, gate: DevicePolicyGate.current).shown
         return ListDevices.withLeases(ListDevices.withHolders(DeviceListOrder.running(DeviceListOrder.sorted(shown))))
     }
