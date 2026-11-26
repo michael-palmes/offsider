@@ -587,6 +587,7 @@ struct Wait: AsyncParsableCommand {
         shown.movingPart = outcome.movingPart.flatMap { LogRedactor.redactValue($0.flag).text == $0.flag ? $0 : nil }
         shown.movingUnseen = outcome.movingUnseen
         shown.movedPastFlags = outcome.movedPastFlags
+        shown.maskUnprovable = outcome.maskUnprovable
         shown.nearMiss = outcome.nearMiss.map { WaitNearMiss(summary: mask.redactedText($0.summary), candidates: $0.candidates) }
         return shown
     }
@@ -647,6 +648,9 @@ struct Wait: AsyncParsableCommand {
         }
         if outcome.sparse {
             console.notice(sparseNotice)
+        }
+        if outcome.maskUnprovable {
+            throw MaskUnprovable()
         }
         if !outcome.met {
             throw ExitCode(OffsiderExitCode.unverified.rawValue)

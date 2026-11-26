@@ -98,6 +98,7 @@ A `--verify --json` report also carries `ignored` (`{node, reason}` entries left
 | `input_file_refused` | 64 | `type --file` or `batch --file` named a file Offsider will not read: not a regular file, over 64 KiB, or under a credentials folder such as `~/.ssh` | Pass a regular text file; `--allow-path` reads a refused location once a person confirms it |
 | `deadline_exceeded` | 124 | The command ran past its `--deadline` and was stopped; a recording was saved, sessions and locks released | Check the screen before retrying, as input may have landed; give a slow step a longer deadline |
 | `not_verified` | 5 | `--verify` saw no change after the input (reports only), or a `batch` tap step changed nothing while a later tap on the same screen did | Check the screen before sending again |
+| `mask_unprovable` | 64 | A `wait --gone`, `assert --gone` or batch step selected by `--label`, `--label-contains` or `--value` while a mask hides that field on an element of the front page that could match, so nothing proves it gone | Select it by `--id`, which no mask hides, or by `--label` text an email address could not hold ([masks and `--gone`](input.md#waits-assertions-and-batches)) |
 | `condition_not_met` | 5 | A `wait`, `assert`, `login`, `notifications --wait`, `turnstile --wait` or `screenshot --compare` condition was not met | Read the message. For `login`, the submit button stayed disabled |
 | `command_failed` | 1 | Any failure without a more specific reason | Read `message` |
 | `internal_error` | 1 | Offsider reached a state it should not | Report it |

@@ -163,7 +163,9 @@ struct ElementSelectorOptions: ParsableArguments {
                 if let block = LogBoxBlock.hiding(tree, inspector: inspector(), subject: query.selectorDescription) {
                     return .blocked(block)
                 }
-                return absent(found.maskHidesField ? "not found; \(ElementProbe.maskedFieldNote(kind: query.kind))" : "not found")
+                guard found.maskReach.reaches(allowingOffscreen: allowOffscreen || found.viewport == nil) else { return absent(ElementProbe.notFound) }
+                let note = ElementProbe.maskedFieldNote(kind: query.kind)
+                return inspector() == nil ? .masked(note: note) : .masked(note: note + "; LogBox inspector open")
             }
             var pool = allowOffscreen || found.viewport == nil ? found.matches : found.onScreen
             guard !pool.isEmpty else {

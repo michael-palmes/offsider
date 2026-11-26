@@ -189,6 +189,12 @@ export const routeInfo = {
     menuTitle: 'Mask Sheet Test',
     subtitle: 'A short sheet over values that stay drawn',
   },
+  'gone-mask-test': {
+    section: 'Real-world RN',
+    title: 'Gone Mask',
+    menuTitle: 'Gone Mask Test',
+    subtitle: 'Banners that go away beside masked text and under a page',
+  },
   'mask-rule-test': {
     section: 'Real-world RN',
     title: 'Mask Rule',

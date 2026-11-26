@@ -16,6 +16,11 @@ struct ReportedFailure: UserFacingError {
     var userFacingDescription: String { OffsiderCommand.message(for: underlying) }
 }
 
+/// A `--gone` check a mask left unproved, its outcome already printed: exits 64 with `mask_unprovable`, as it can only pass by `--id`.
+struct MaskUnprovable: Error {
+    static let reason = FailureReason.maskUnprovable
+}
+
 /// Turns every failure into its exit code, the `Error:` line on stderr and, under `--json`, one envelope on stdout.
 enum ErrorReporter {
     struct Context: Sendable {
@@ -69,6 +74,9 @@ enum ErrorReporter {
         if let reported = error as? ReportedFailure {
             return (reported.exitCode.rawValue, payload(for: reported.underlying).reason.rawValue)
         }
+        if error is MaskUnprovable {
+            return (MaskUnprovable.reason.exitCode.rawValue, MaskUnprovable.reason.rawValue)
+        }
         if let code = error as? ExitCode {
             return (code.rawValue, code.rawValue == OffsiderExitCode.unverified.rawValue ? FailureReason.conditionNotMet.rawValue : nil)
         }
@@ -84,6 +92,9 @@ enum ErrorReporter {
             let payload = payload(for: reported.underlying)
             writeErrorLine(OffsiderCommand.message(for: reported.underlying), hint: payload.hint, ask: payload.ask)
             Darwin.exit(reported.exitCode.rawValue)
+        }
+        if error is MaskUnprovable {
+            Darwin.exit(MaskUnprovable.reason.exitCode.rawValue)
         }
         if error is ExitCode || OffsiderCommand.exitCode(for: error) == .success {
             OffsiderCommand.exit(withError: error)

@@ -37,6 +37,8 @@ public struct WaitSources {
 public enum ElementProbe: Equatable, Sendable {
     case present(UINode?)
     case absent(reason: String)
+    /// Nothing that shows matched, but a mask hides text on the front page that could, so the miss proves nothing gone; `note` says to select by `--id`.
+    case masked(note: String)
     /// Nothing matched while the LogBox inspector hides the app, so nothing can until it closes.
     case blocked(LogBoxBlock)
     /// The check would compare text Offsider never compares, such as a password field's, so it is refused whatever the text.
@@ -85,15 +87,15 @@ extension ElementProbe {
 
     private static let hiddenTextClause = "selectors never match hidden text"
 
-    /// Said whenever a mask hides the field a selector reads on any element, matched or not, so it tells nothing of the hidden text.
+    /// Said when a mask hides the field a selector reads on an element of the front page that could match by the hidden text's shape, so it tells nothing of the text.
     public static func maskedFieldNote(kind: String) -> String {
         let field = kind == "--value" ? "values" : "labels"
-        return "A mask hides some \(field) here, and \(hiddenTextClause): select those by --id"
+        return "A mask hides \(field) here that could match, and \(hiddenTextClause): select those by --id"
     }
 
-    /// A miss that may be a masked element still on screen, so it proves nothing gone.
-    static func missedHiddenField(_ reason: String) -> Bool {
-        reason.contains(hiddenTextClause)
+    /// The reason for a `--gone` read a mask left unanswered.
+    public static func notProvedGone(_ note: String) -> String {
+        "not proved gone; \(note)"
     }
 
     /// How a probe ends the reason for a match a touch would not reach.
@@ -184,6 +186,8 @@ public struct WaitOutcome: Equatable, Sendable {
     public var goneBecause: String?
     /// For `--settled`: it passed on a tree of fewer than `WaitLoop.sparseNodes` elements, as a splash screen holds.
     public var sparse = false
+    /// For `--gone`: the last read could not prove it gone, as a mask hides text on the front page an element could match it by.
+    public var maskUnprovable = false
 
     public init(met: Bool, elapsed: TimeInterval, reason: String, match: UINode? = nil, matched: WaitMatch? = nil) {
         self.met = met
@@ -322,6 +326,7 @@ public enum WaitLoop {
         var otherApp: Error?
         var succeededOnce = false
         var lastBlock: LogBoxBlock?
+        var lastMasked = false
         let gone = if case .element(_, let isGone, _, _) = condition { isGone } else { false }
 
         while true {
@@ -337,6 +342,7 @@ public enum WaitLoop {
                     return outcome
                 }
                 lastReason = step.reason
+                lastMasked = step.masked
                 lastBlock = try holdBlock(step.block, gone: gone, state: &state, sources: sources)
             } catch where error.isOtherAppInFront {
                 if otherApp == nil, timeout > 0, !state.notedOtherApp {
@@ -346,6 +352,7 @@ public enum WaitLoop {
                 otherApp = error
                 state.forgetReads(keepingBaseline: condition.keepsBaseline, now: sources.now())
                 lastBlock = nil
+                lastMasked = false
                 lastReason = error.localizedDescription
             } catch where error.isTransientFailure {
                 state.metSince = nil
@@ -355,6 +362,7 @@ public enum WaitLoop {
                 lastBlock = nil
                 state.missed = false
                 otherApp = nil
+                lastMasked = false
                 lastTransient = error
                 lastReason = error.localizedDescription
             }
@@ -396,6 +404,7 @@ public enum WaitLoop {
         outcome.movingPart = moving?.part
         outcome.movingUnseen = moving?.unseen == true
         outcome.movedPastFlags = moving != nil && moving?.part == nil
+        outcome.maskUnprovable = gone && lastMasked
         if state.missed, let tree = state.lastTree {
             outcome.nearMiss = condition.explain?(tree)
         }
@@ -420,6 +429,8 @@ public enum WaitLoop {
         var match: UINode? = nil
         var matched: WaitMatch? = nil
         var block: LogBoxBlock? = nil
+        /// A mask left this read unanswered.
+        var masked = false
     }
 
     /// The previous read and when the current quiet window began.
@@ -522,9 +533,13 @@ public enum WaitLoop {
                 step = Step(met: false, reason: ElementProbe.readCut)
                 state.goneBecause = nil
             case .absent(let reason):
-                step = Step(met: gone && !ElementProbe.missedHiddenField(reason), reason: reason)
+                step = Step(met: gone, reason: reason)
                 state.missed = ElementProbe.foundNothing(reason)
                 state.goneBecause = gone && reason.hasSuffix(ElementProbe.notReached) ? String(reason.dropLast(ElementProbe.notReached.count)) : nil
+            case .masked(let note):
+                step = Step(met: false, reason: gone ? ElementProbe.notProvedGone(note) : "\(ElementProbe.notFound); \(note)", masked: true)
+                state.missed = true
+                state.goneBecause = nil
             case .blocked(let block):
                 step = Step(met: false, reason: LogBoxBlock.reason, block: block)
             case .refused(let refusal):
@@ -547,6 +562,10 @@ public enum WaitLoop {
                 case .absent(let reason):
                     reasons.append("--\(selector.selector.by) '\(selector.selector.text)' \(reason)")
                     state.missed = state.missed || ElementProbe.foundNothing(reason)
+                    continue
+                case .masked(let note):
+                    reasons.append("--\(selector.selector.by) '\(selector.selector.text)' \(ElementProbe.notFound); \(note)")
+                    state.missed = true
                     continue
                 case .blocked(let block):
                     blocks.append(block)

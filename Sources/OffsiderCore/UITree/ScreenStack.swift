@@ -123,7 +123,7 @@ public struct ScreenStack: Equatable, Sendable {
         build(tree.flat, viewport: viewport)
     }
 
-    private static func build(_ flat: FlatTree, viewport: UIFrame?) -> ScreenStack {
+    static func build(_ flat: FlatTree, viewport: UIFrame?) -> ScreenStack {
         guard let viewport, viewport.width > 0, viewport.height > 0 else { return .empty }
         var pages: [Int: Page] = [:]
         var lowestSealer: [Int: Int] = [:]
@@ -184,6 +184,23 @@ public struct ScreenStack: Equatable, Sendable {
 
     static func share(of frame: UIFrame, in viewport: UIFrame) -> Double {
         (frame.width * frame.height) / (viewport.width * viewport.height)
+    }
+}
+
+/// Which elements a person could see as the screen stands: beneath no page and, on Android, not hidden from the user, apart from a window hidden whole, which the flag cannot tell from one drawn.
+public struct FrontPage {
+    private let flat: FlatTree
+    private let stack: ScreenStack
+
+    public init(roots: [UINode], viewport: UIFrame?) {
+        flat = FlatTree(roots: roots)
+        stack = ScreenStack.build(flat, viewport: viewport)
+    }
+
+    /// Whether the element at this pre-order index, as `flattened()` lists the roots, is on the front page.
+    public func shows(_ index: Int) -> Bool {
+        guard index < flat.entries.count, !stack.isBeneath(index: index) else { return false }
+        return flat.entries[index].node.visibleToUser != false || flat.isHiddenWithItsWindow(index)
     }
 }
 

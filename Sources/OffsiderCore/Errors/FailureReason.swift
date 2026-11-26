@@ -101,6 +101,7 @@ public enum FailureReason: String, CaseIterable, Sendable {
 
     case notVerified = "not_verified"
     case conditionNotMet = "condition_not_met"
+    case maskUnprovable = "mask_unprovable"
 
     case widgetNotShown = "widget_not_shown"
     case alertNotShown = "alert_not_shown"
@@ -169,7 +170,7 @@ public enum FailureReason: String, CaseIterable, Sendable {
              .emulatorMissing, .emulatorGrpcRequired, .helperUnavailable, .xcodeTooOld, .teamMissing, .usbmuxUnavailable, .metroNotRunning:
             return .toolMissing
         case .usage, .invalidDeviceID, .invalidSetting, .unsupportedButton, .unsupportedKey, .unknownDisplay, .legacyArgument,
-             .secureFieldArgument, .inputFileRefused:
+             .secureFieldArgument, .inputFileRefused, .maskUnprovable:
             return .usage
         case .deadlineExceeded:
             return .deadlineExceeded
