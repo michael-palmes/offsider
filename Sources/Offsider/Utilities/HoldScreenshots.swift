@@ -17,7 +17,7 @@ struct HoldScreenshotOptions: ParsableArguments {
     @Option(help: ArgumentHelp("With --screenshot-at, 'points' for one pixel per point, or a factor from 0.1 to 1, as for screenshot.", valueName: "points|factor"))
     var scale: String?
 
-    @OptionGroup
+    @OptionGroup(title: "Masks, with --screenshot-at")
     var maskOptions: ScreenshotMaskOptions
 
     var isRequested: Bool { !offsets.isEmpty }
