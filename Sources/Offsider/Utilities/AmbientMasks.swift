@@ -59,14 +59,21 @@ enum AmbientMasks {
     static func runPlan(recorder: EvidenceRecorder? = nil) throws -> MaskPlan? {
         let recorder = recorder ?? .current
         if recorder.environment != nil { return try recorder.defaultMasks() }
-        guard let masks = EvidenceRecorder.ambientMasks(), !masks.isEmpty else { return nil }
+        guard let masks = try EvidenceRecorder.ambientMasks(), !masks.isEmpty else { return nil }
         return masks.plan
     }
 
     /// The config's and the caller's run masks for the elements a message names; none when the file cannot be used.
     nonisolated static func outputMask() -> TreeValueMask {
         var plan = (try? MaskConfigs.current())?.config.plan ?? .none
-        if let run = EvidenceRecorder.ambientMasks(), !run.isEmpty { plan = plan.union(run.plan) }
+        // A run.json that cannot be read gives the default masks here, as a message cannot fail; captures and trees refuse it.
+        let run: RunMasks?
+        do {
+            run = try EvidenceRecorder.ambientMasks()
+        } catch {
+            run = .defaults
+        }
+        if let run, !run.isEmpty { plan = plan.union(run.plan) }
         return (try? TreeValueMask(plan: plan)) ?? .none
     }
 

@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import OffsiderAndroid
 import OffsiderCore
 
 struct RunCommand: AsyncParsableCommand {
@@ -17,10 +18,46 @@ struct RunCommand: AsyncParsableCommand {
         its folder is never deleted. A folder `run start` creates gets a .gitignore of `*` and a .metadata_never_index, so Spotlight \
         leaves its captures out of its index. The one exception: `screenshot --mask-skip-beneath` leaves the run's email and id matches unpainted on a \
         screen beneath a page; password fields always stay masked. OFFSIDER_RUN=off records nothing, and says so once beside a run; OFFSIDER_RUN=<dir> \
-        records into <dir> whatever the session, with the default masks unless `run start` set others there.
+        records into <dir> whatever the session, with the default masks unless `run start` set others there, so \
+        `OFFSIDER_RUN=<dir> offsider run start <dir> --mask-id <id>` prepares a folder alone. `run start <dir> --device <id>` \
+        (repeatable) binds the run to those devices: their captures go to it, and other devices' to the session's run with no \
+        --device, if one is live. A device is in at most one live run of the session.
         """,
         subcommands: [RunStart.self, RunStop.self, RunStatus.self]
     )
+}
+
+/// `--device` as a run binds it: the id commands route to, with an AVD name resolved to its emulator's serial.
+enum RunDeviceArgument {
+    @MainActor
+    static func resolve(_ raw: String, name resolveName: (String) async throws -> String = liveName) async throws -> RunDevice {
+        let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch DeviceIDClassifier.classify(id) {
+        case .iosSimulator(let udid), .iosDevice(let udid):
+            return RunDevice(platform: .ios, id: udid)
+        case .androidSerial(let port):
+            return RunDevice(platform: .android, id: "emulator-\(port)")
+        case .androidName(let name):
+            return RunDevice(platform: .android, id: try await resolveName(name))
+        case .androidNetworkSerial(let serial):
+            throw AndroidError.networkDevice(serial)
+        case .empty, .unrecognised:
+            throw CLIError(errorDescription: "Device \(id) is not a device ID Offsider recognises. Run `offsider devices` to find device IDs.", reason: .invalidDeviceID, hint: "offsider devices")
+        }
+    }
+
+    /// adb's host-side device list, as routing reads it; nothing reaches a device.
+    @MainActor
+    static func liveName(_ name: String) async throws -> String {
+        try await CommandScope.current.adopt(AndroidBackend.make(logger: OffsiderLogger())).resolveAndroidName(name)
+    }
+
+    @MainActor
+    static func resolve(_ raw: [String]) async throws -> [RunDevice] {
+        var devices: [RunDevice] = []
+        for id in raw { devices.append(try await resolve(id)) }
+        return devices
+    }
 }
 
 /// The environment `main.swift` bound for this command; a run command without one cannot work.
@@ -56,6 +93,9 @@ struct RunStart: AsyncParsableCommand {
     @Option(help: ArgumentHelp("How long the run records before it ends on its own: <n>d, 1 to 30 days (default 7d). Its folder is kept.", valueName: "days"))
     var expires: String?
 
+    @Option(name: .customLong("device"), help: ArgumentHelp("Record only this device's captures into the run. Repeatable; a device is in one live run of the session at most.", valueName: "id"))
+    var devices: [String] = []
+
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout; human text goes to stderr.")
     var json = false
 
@@ -69,7 +109,8 @@ struct RunStart: AsyncParsableCommand {
         let lasting = expires.flatMap(RunExpiry.seconds) ?? TimeInterval(RunExpiry.defaultDays) * 86_400
         let masks = RunMasks(secure: maskSecure ?? true, emails: maskEmails ?? true, ids: maskIDs)
         let explicit = RunMasks(secure: maskSecure == true, emails: maskEmails == true, ids: maskIDs)
-        let started = try RunRegistry.start(dir, label: label, masks: masks, explicit: explicit, lasting: lasting, in: environment)
+        let bound = try await RunDeviceArgument.resolve(devices)
+        let started = try RunRegistry.start(dir, label: label, masks: masks, explicit: explicit, lasting: lasting, devices: bound, in: environment)
         let path = started.folder.path
         let console = Console.current
         if !started.state.masks.secure {
@@ -90,14 +131,15 @@ struct RunStart: AsyncParsableCommand {
             )
         }
         if started.unchanged {
-            start = .active(added: started.addedMasks)
-            console.hold(Self.activeRunLine(path: path, masks: started.state.masks, added: started.addedMasks), person: nil)
+            start = .active(added: started.addedMasks || !started.addedDevices.isEmpty)
+            console.hold(Self.activeRunLine(path: path, masks: started.state.masks, added: started.addedMasks, devices: started.addedDevices), person: nil)
         } else if started.continued {
             start = .continued(next: started.state.next)
             console.hold("Continuing the run in \(path) from \(String(format: "%03d", started.state.next)).", person: nil)
         } else {
             start = .started
-            console.hold("Started a run in \(path); screenshots and logs from this session are numbered into it. Run `offsider run stop --summary` when done.", person: nil)
+            let from = bound.isEmpty ? "this session" : RunDevice.names(bound)
+            console.hold("Started a run in \(path); screenshots and logs from \(from) are numbered into it. Run `offsider run stop --summary` when done.", person: nil)
         }
         if json {
             return console.data(started.state.startJSONLine(dir: path, continued: started.continued, timeZone: environment.timeZone) + "\n")
@@ -106,10 +148,11 @@ struct RunStart: AsyncParsableCommand {
     }
 
     /// What `run start` says when this session's run already writes to the folder.
-    static func activeRunLine(path: String, masks: RunMasks, added: Bool) -> String {
-        let line = added
+    static func activeRunLine(path: String, masks: RunMasks, added: Bool, devices: [RunDevice] = []) -> String {
+        let joined = devices.isEmpty ? "" : "Added \(RunDevice.names(devices)) to the active run in \(path). "
+        let line = joined + (added
             ? "Added masks to the active run in \(path); masks now in force: \(masks.summary)."
-            : "A run is already active in \(path) for this session; masks in force: \(masks.summary)."
+            : "A run is already active in \(path) for this session; masks in force: \(masks.summary).")
         return masks.isEmpty ? line : line + " To remove one, run `offsider run stop`, then start the run again."
     }
 }
@@ -117,26 +160,39 @@ struct RunStart: AsyncParsableCommand {
 struct RunStop: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "stop",
-        abstract: "End this session's run; --summary prints its timeline"
+        abstract: "End this session's runs, or only the one in <dir> or the one recording --device; --summary prints each timeline"
     )
+
+    @Argument(help: ArgumentHelp("Stop only the run in this folder.", valueName: "dir"))
+    var dir: String?
+
+    @Option(help: ArgumentHelp("Stop only the run this device records into, with every device it names.", valueName: "id"))
+    var device: String?
 
     @Flag(help: "Print the run's timeline: one line per capture, then counts of files, failures and unrecorded files.")
     var summary = false
 
-    @Flag(name: .customLong("json"), help: "Print the timeline as one JSON object to stdout; human text goes to stderr.")
+    @Flag(name: .customLong("json"), help: "Print each stopped run's timeline as one JSON line to stdout; human text goes to stderr.")
     var json = false
 
     @MainActor
     func run() async throws {
         let environment = try runEnvironment()
         let console = Console.current
-        guard let timeline = try RunRegistry.stop(in: environment) else {
+        let bound = try await RunDeviceArgument.resolve(device.map { [$0] } ?? []).first
+        let timelines = try RunRegistry.stop(dir: dir, device: bound, in: environment)
+        guard !timelines.isEmpty else {
             return json ? console.data(RunState.noneJSONLine + "\n") : console.show(StartPersonView.noRun)
         }
-        if json {
-            console.data(timeline.jsonLine(timeZone: environment.timeZone) + "\n")
-        } else {
-            console.show(StartPersonView.runStopped(timeline, summary: summary, now: environment.now(), timeZone: environment.timeZone))
+        if timelines.count > 1, dir == nil, bound == nil {
+            console.notice(.note("Stopped all \(timelines.count) runs of this session", agent: "Stopped all \(timelines.count) runs of this session; `offsider run stop <dir>` stops one."))
+        }
+        for timeline in timelines {
+            if json {
+                console.data(timeline.jsonLine(timeZone: environment.timeZone) + "\n")
+            } else {
+                console.show(StartPersonView.runStopped(timeline, summary: summary, now: environment.now(), timeZone: environment.timeZone))
+            }
         }
     }
 }
@@ -144,11 +200,14 @@ struct RunStop: AsyncParsableCommand {
 struct RunStatus: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "status",
-        abstract: "Show this session's run, or with --all every live run of this user; runs whose session has exited are ended"
+        abstract: "Show this session's runs and their devices, the one --device records into, or with --all every live run of this user; runs whose session has exited are ended"
     )
 
     @Flag(help: "List every live run of this user, not only this session's.")
     var all = false
+
+    @Option(help: ArgumentHelp("Show only the run this device's captures record into.", valueName: "id"))
+    var device: String?
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout; human text goes to stderr.")
     var json = false
@@ -156,7 +215,8 @@ struct RunStatus: AsyncParsableCommand {
     @MainActor
     func run() async throws {
         let environment = try runEnvironment()
-        let status = try RunRegistry.status(all: all, in: environment)
+        let bound = try await RunDeviceArgument.resolve(device.map { [$0] } ?? []).first
+        let status = try RunRegistry.status(all: all, device: bound, in: environment)
         let console = Console.current
         if json {
             return console.data(RunStatusEntry.jsonLine(runs: status.runs, ended: status.ended, timeZone: environment.timeZone) + "\n")

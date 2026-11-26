@@ -18,6 +18,7 @@ final class EvidenceRecorder {
         var reservedAt: Date?
         let device: String?
         let platform: String?
+        let deviceID: DeviceID?
         let kind: String
         var number: Int?
         var file: String?
@@ -43,7 +44,7 @@ final class EvidenceRecorder {
     /// The arguments after the command path, before redaction.
     let arguments: [String]
 
-    private var lookup: Result<ActiveRun?, any Error>?
+    private var lookups: [RunDevice?: Result<ActiveRun?, any Error>] = [:]
     private var notedEndedRun = false
     private var pending: [Int: Entry] = [:]
     private var nextID = 0
@@ -61,13 +62,20 @@ final class EvidenceRecorder {
         recordingCommands.contains(command) || command.hasPrefix("run ")
     }
 
-    /// The caller's run, found once; a run that cannot be read is an error, never no run, so no capture drops its masks.
-    func run() throws -> ActiveRun? {
+    /// The run `device`'s captures record into, found once per device; a run that cannot be read is an error, never no run, so no capture drops its masks.
+    func run(for device: DeviceID?) throws -> ActiveRun? {
         guard let environment else { return nil }
-        if lookup == nil, case .off = environment.override { noteRunOff(in: environment) }
-        let result = lookup ?? Result { try RunRegistry.active(in: environment) }
-        lookup = result
+        if lookups.isEmpty, case .off = environment.override { noteRunOff(in: environment) }
+        let key = device.map(RunDevice.init)
+        let result = lookups[key] ?? Result { try RunRegistry.active(in: environment, device: key) }
+        lookups[key] = result
         return try result.get()
+    }
+
+    /// Every live run's masks for a command that has not chosen its device yet, such as a video before routing; throws when a run cannot be read.
+    func sessionMasks() throws -> RunMasks? {
+        guard let environment else { return nil }
+        return try RunRegistry.sessionMasks(in: environment)
     }
 
     /// Once per process, so `OFFSIDER_RUN=off` never drops a capture from a run without a word; reads the records only when there are any.
@@ -77,7 +85,7 @@ final class EvidenceRecorder {
         guard !Self.notedRunOff, !["record-video", "stream-video"].contains(command) else { return }
         Self.notedRunOff = true
         guard let directory = try? environment.runsDirectory(), let names = try? FileManager.default.contentsOfDirectory(atPath: directory), !names.isEmpty,
-              let record = try? RunRegistry.record(of: environment) else { return }
+              let record = (try? RunRegistry.sessionRecords(of: environment))?.first else { return }
         Console.current.notice(Self.runOffNotice(dir: record.dir))
     }
 
@@ -88,49 +96,82 @@ final class EvidenceRecorder {
         )
     }
 
-    /// The run's masks, added to every capture's own; throws when the run cannot be read.
-    func defaultMasks() throws -> MaskPlan? {
-        guard let masks = try run()?.masks, !masks.isEmpty else { return nil }
+    /// The run masks `device`'s capture adds to its own (nil: every live run's), throwing when a run cannot be read.
+    func defaultMasks(device: DeviceID? = nil) throws -> MaskPlan? {
+        let masks = try device.map { try run(for: $0)?.masks } ?? sessionMasks()
+        guard let masks, !masks.isEmpty else { return nil }
         return masks.plan
     }
 
-    /// The caller's run masks for a command that records nothing, such as `describe-ui` or `tap`, so its tree output and the
-    /// tree cache honour them too; nil without a run. Costs one directory listing when no run is recorded.
-    nonisolated static func ambientMasks(environment: EvidenceRunEnvironment = .live()) -> RunMasks? {
+    /// Every run's masks a non-recording command's trees and the tree cache honour; one directory listing when no run is recorded.
+    nonisolated static func ambientMasks(environment: EvidenceRunEnvironment = .live()) throws -> RunMasks? {
         switch environment.override {
         case .off:
             return nil
         case .folder(let path):
-            return (try? RunFolder(path: path).readState())?.masks ?? .defaults
+            guard let state = try RunRegistry.folderState(RunFolder(path: path)) else { return .defaults }
+            return state.stoppedAt == nil ? state.masks : nil
         case .none:
-            guard let directory = try? environment.runsDirectory(),
-                  let names = try? FileManager.default.contentsOfDirectory(atPath: directory), !names.isEmpty else { return nil }
-            return (try? RunRegistry.record(of: environment))?.masks
+            let records: [RunRecord]
+            do {
+                records = try RunRegistry.ancestorRecords(of: environment)
+            } catch {
+                throw RunRegistry.unavailable("Could not check for this session's evidence run: \(OffsiderCommand.message(for: error)).")
+            }
+            return records.isEmpty ? nil : records.reduce(RunMasks()) { $0.union($1.masks) }
         }
     }
 
     /// Starts an entry; nil when there is no run, after noting once a run whose session has exited.
     func begin(device: DeviceID?, kind: String) throws -> Token? {
         guard let environment else { return nil }
-        guard try run() != nil else {
-            noteEndedRun(in: environment)
+        guard try run(for: device) != nil else {
+            noteEndedRun(in: environment, device: device)
             return nil
         }
         nextID += 1
-        pending[nextID] = Entry(start: environment.now(), device: device?.rawValue, platform: device?.platform.rawValue, kind: kind)
+        pending[nextID] = Entry(start: environment.now(), device: device?.rawValue, platform: device?.platform.rawValue, deviceID: device, kind: kind)
         return Token(id: nextID)
     }
 
-    /// A new session's capture would otherwise land outside the run its last session started, with no word of it.
-    private func noteEndedRun(in environment: EvidenceRunEnvironment) {
+    /// A capture would otherwise land outside the run its session meant it for (stopped, ended with an earlier session, or bound to other devices), with no word of it.
+    private func noteEndedRun(in environment: EvidenceRunEnvironment, device: DeviceID?) {
         guard !notedEndedRun else { return }
         notedEndedRun = true
+        if case .folder(let path) = environment.override {
+            Console.current.notice(Self.stoppedRunNotice(dir: path))
+            return
+        }
+        if let device, let others = try? RunRegistry.sessionRecords(of: environment), let run = others.first {
+            Console.current.notice(Self.otherDevicesNotice(dir: run.dir, devices: others.flatMap(\.deviceList), device: RunDevice(device)))
+            return
+        }
         guard let ended = RunRegistry.endedRun(in: environment) else { return }
-        Console.current.notice(Self.endedRunNotice(dir: ended.dir, expired: ended.expired))
+        Console.current.notice(Self.endedRunNotice(dir: ended.dir, expired: ended.expired, devices: ended.devices))
     }
 
-    nonisolated static func endedRunNotice(dir: String, expired: Bool = false) -> Notice {
+    /// Under `OFFSIDER_RUN`, a folder whose run was stopped records nothing until `run start` there again.
+    nonisolated static func stoppedRunNotice(dir: String) -> Notice {
         let start = RunRegistry.startCommand(dir)
+        return .note(
+            "Not recorded: the run in \(TerminalText.homePath(dir)) is stopped",
+            agent: "The run in \(dir) is stopped, so this capture is not in it; `\(start)` carries on its numbering.",
+            see: start, label: "Try"
+        )
+    }
+
+    /// The session's runs name other devices, so this one's capture records nowhere.
+    nonisolated static func otherDevicesNotice(dir: String, devices: [RunDevice], device: RunDevice) -> Notice {
+        let add = RunRegistry.startCommand(dir, devices: [device])
+        return .note(
+            "Not recorded: this session's runs are for \(RunDevice.names(devices))",
+            agent: "This session's runs record \(RunDevice.names(devices)), not \(device.id), so this capture is not in one; `\(add)` adds it to the run in \(dir).",
+            see: add, label: "Try"
+        )
+    }
+
+    nonisolated static func endedRunNotice(dir: String, expired: Bool = false, devices: [RunDevice] = []) -> Notice {
+        let start = RunRegistry.startCommand(dir, devices: devices)
         let how = expired ? "expired" : "ended with its session"
         return .note(
             "Not recorded: the run in \(TerminalText.homePath(dir)) \(how)",
@@ -141,7 +182,7 @@ final class EvidenceRecorder {
 
     /// Takes the entry's number and returns the path of its file in the run folder, such as `/run/004-screenshot-14.03.22.png`.
     func reserveFile(_ token: Token, extension pathExtension: String) throws -> String {
-        guard let environment, let run = try run(), var entry = pending[token.id] else {
+        guard let environment, var entry = pending[token.id], let run = try run(for: entry.deviceID) else {
             throw RunRegistry.unavailable("No run is active for this capture.")
         }
         let now = environment.now()
@@ -156,7 +197,7 @@ final class EvidenceRecorder {
 
     /// The diff beside the entry's file: `004-screenshot-14.03.22-diff.png`.
     func diffPath(_ token: Token) throws -> String? {
-        guard let run = try run(), var entry = pending[token.id], let file = entry.file else { return nil }
+        guard var entry = pending[token.id], let file = entry.file, let run = try run(for: entry.deviceID) else { return nil }
         let name = (file as NSString).deletingPathExtension + "-diff.png"
         entry.diff = name
         pending[token.id] = entry
@@ -172,7 +213,7 @@ final class EvidenceRecorder {
     /// Writes the entry's manifest line; a manifest that cannot be written is a warning, since the capture itself succeeded or failed already.
     @discardableResult
     func finish(_ token: Token, exit: Int32, reason: String?, step: Int? = nil, line: String? = nil, ask: String? = nil) -> Bool {
-        guard let environment, let entry = pending.removeValue(forKey: token.id), let run = try? run() else { return false }
+        guard let environment, let entry = pending.removeValue(forKey: token.id), let run = try? run(for: entry.deviceID) else { return false }
         let now = environment.now()
         let manifestLine = RunManifestLine(
             n: entry.number, file: entry.file, command: command, step: step, line: line, device: entry.device, platform: entry.platform,

@@ -21,7 +21,7 @@ public struct RunTimeline: Equatable, Sendable {
     public func text(now: Date, timeZone: TimeZone = .current) -> String {
         let end = state.stoppedAt ?? now
         let name = state.label.map { "Run \"\($0)\"" } ?? "Run"
-        var lines = ["\(name) in \(dir), \(RunClock.clock(state.startedAt, separator: ":", timeZone: timeZone)) to \(RunClock.clock(end, separator: ":", timeZone: timeZone)) (\(RunClock.duration(from: state.startedAt, to: end)))"]
+        var lines = ["\(name) in \(dir)\(RunDevice.phrase(state.devices)), \(RunClock.clock(state.startedAt, separator: ":", timeZone: timeZone)) to \(RunClock.clock(end, separator: ":", timeZone: timeZone)) (\(RunClock.duration(from: state.startedAt, to: end)))"]
         lines += entries.map { line(for: $0, timeZone: timeZone) }
         lines += unrecorded.map { "\($0.prefix(3)) unrecorded \($0)" }
         lines.append("\(Self.count(files, "file")), \(Self.count(failures, "failure")), \(unrecorded.count) unrecorded")
@@ -72,6 +72,7 @@ public struct RunTimeline: Equatable, Sendable {
             ("version", .integer(1)),
             ("dir", .string(dir)),
             ("label", .optional(state.label, OrderedJSON.string)),
+            ("devices", RunDevice.json(state.devices)),
             ("startedAt", .string(RunClock.iso(state.startedAt, timeZone: timeZone))),
             ("stoppedAt", .optional(state.stoppedAt) { .string(RunClock.iso($0, timeZone: timeZone)) }),
             ("entries", .array(entries.map { $0.json(timeZone: timeZone) })),
@@ -98,8 +99,13 @@ public struct RunStatusEntry: Equatable, Sendable {
     public let expires: Date?
     /// Manifest lines that wait on a person, each with its `ask`.
     public let personSteps: Int
+    /// Empty for a run that records every device no other run names.
+    public let devices: [RunDevice]
 
-    public init(dir: String, label: String?, startedAt: Date, owner: ProcessIdentity?, files: Int, endedBy: String? = nil, expires: Date? = nil, personSteps: Int = 0) {
+    public init(
+        dir: String, label: String?, startedAt: Date, owner: ProcessIdentity?, files: Int, endedBy: String? = nil, expires: Date? = nil, personSteps: Int = 0,
+        devices: [RunDevice] = []
+    ) {
         self.dir = dir
         self.label = label
         self.startedAt = startedAt
@@ -108,12 +114,14 @@ public struct RunStatusEntry: Equatable, Sendable {
         self.endedBy = endedBy
         self.expires = expires
         self.personSteps = personSteps
+        self.devices = devices
     }
 
     func json(timeZone: TimeZone) -> OrderedJSON {
         .object([
             ("dir", .string(dir)),
             ("label", .optional(label, OrderedJSON.string)),
+            ("devices", RunDevice.json(devices)),
             ("startedAt", .string(RunClock.iso(startedAt, timeZone: timeZone))),
             ("owner", .optional(owner) { .object([("pid", .integer(Int($0.pid))), ("name", .string($0.name))]) }),
             ("files", .integer(files)),
@@ -137,11 +145,11 @@ public struct RunStatusEntry: Equatable, Sendable {
         let name = label.map { "Run \"\($0)\"" } ?? "Run"
         let queued = personSteps == 0 ? "" : ", \(RunTimeline.count(personSteps, "step")) waiting for a person"
         if let endedBy {
-            return "\(name) in \(dir) ended: \(Self.reason(endedBy))\(queued)."
+            return "\(name) in \(dir)\(RunDevice.phrase(devices)) ended: \(Self.reason(endedBy))\(queued)."
         }
         let owner = self.owner.map { " (\($0.name) \($0.pid))" } ?? ""
         let until = expires.map { ", expires \(RunClock.iso($0, timeZone: timeZone))" } ?? ""
-        return "\(name) in \(dir) since \(RunClock.clock(startedAt, separator: ":", timeZone: timeZone)): \(RunTimeline.count(files, "file"))\(queued)\(owner)\(until)"
+        return "\(name) in \(dir)\(RunDevice.phrase(devices)) since \(RunClock.clock(startedAt, separator: ":", timeZone: timeZone)): \(RunTimeline.count(files, "file"))\(queued)\(owner)\(until)"
     }
 
     static func reason(_ endedBy: String) -> String {
@@ -160,6 +168,7 @@ extension RunState {
             ("version", .integer(1)),
             ("dir", .string(dir)),
             ("label", .optional(label, OrderedJSON.string)),
+            ("devices", RunDevice.json(devices)),
             ("startedAt", .string(RunClock.iso(startedAt, timeZone: timeZone))),
             ("next", .integer(next)),
             ("continued", .bool(continued)),
@@ -174,4 +183,17 @@ extension RunState {
 
     /// `{"version":1,"active":false}`, for `run stop --json` when no run is active.
     public static let noneJSONLine = #"{"version":1,"active":false}"#
+}
+
+extension RunDevice {
+    /// ` for emulator-5554 and …`, or nothing for a run that records every device.
+    public static func phrase(_ devices: [RunDevice]?) -> String {
+        guard let devices, !devices.isEmpty else { return "" }
+        return " for \(names(devices))"
+    }
+
+    /// `[{"id":…,"platform":…}]`, empty for a run that records every device.
+    static func json(_ devices: [RunDevice]?) -> OrderedJSON {
+        .array((devices ?? []).map { .object([("id", .string($0.id)), ("platform", .string($0.platform.rawValue))]) })
+    }
 }

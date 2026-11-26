@@ -61,7 +61,7 @@ struct VideoMaskOptions: ParsableArguments {
     @MainActor
     @discardableResult
     func requireMaskable(command: String, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Bool {
-        let run = try EvidenceRecorder.current.run()?.masks
+        let run = try EvidenceRecorder.current.sessionMasks()
         switch VideoMaskPolicy.decide(
             command: command, treeFlags: treeFlags, run: run,
             secureByDefault: Screenshot.masksSecure(flag: nil, environment: environment), unmasked: unmasked

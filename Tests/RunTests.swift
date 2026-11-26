@@ -208,7 +208,7 @@ struct RunTests {
 
         let error = #expect(throws: CLIError.self) { try fixture.start(masks: RunMasks(ids: ["card"])) }
         #expect(error?.reason == .runUnavailable)
-        #expect(try RunRegistry.stop(in: fixture.environment()) != nil)
+        #expect(try !RunRegistry.stop(in: fixture.environment()).isEmpty)
         #expect(try Data(contentsOf: URL(fileURLWithPath: RunFolder(path: moved).file(RunFolder.stateName))) == before)
         #expect(!(try fixture.start(fixture.folder("fresh")).unchanged))
     }
@@ -338,7 +338,7 @@ struct RunTests {
         EvidenceRecorder.notedRunOff = false
         let video = ConsoleCapture()
         try await Console.$current.withValue(video.console(out: .agent, err: .agent)) {
-            try await fixture.command(fixture.recorder("record-video", variables: off)) { _ = try EvidenceRecorder.current.run() }
+            try await fixture.command(fixture.recorder("record-video", variables: off)) { _ = try EvidenceRecorder.current.run(for: nil) }
         }
         #expect(!video.err.contains("OFFSIDER_RUN=off"))
     }
@@ -554,7 +554,7 @@ struct RunTests {
     @Test("stopping with no run active says so")
     func stopWithNone() throws {
         let fixture = try RunFixture()
-        #expect(try RunRegistry.stop(in: fixture.environment()) == nil)
+        #expect(try RunRegistry.stop(in: fixture.environment()).isEmpty)
     }
 
     @Test("a stopped run's folder continues its numbering")
@@ -1174,7 +1174,7 @@ struct RunTests {
         3 files, 1 failure, 1 unrecorded
         """)
         let json = timeline.jsonLine(timeZone: RunFixture.timeZone)
-        #expect(json.hasPrefix(#"{"version":1,"dir":"/tmp/run","label":"PR 123","startedAt":"2026-10-05T15:11:07.000+09:30","stoppedAt":"2026-10-05T15:42:50.000+09:30","entries":[{"n":1,"#))
+        #expect(json.hasPrefix(#"{"version":1,"dir":"/tmp/run","label":"PR 123","devices":[],"startedAt":"2026-10-05T15:11:07.000+09:30","stoppedAt":"2026-10-05T15:42:50.000+09:30","entries":[{"n":1,"#))
         #expect(json.hasSuffix(#""files":3,"failures":1,"unrecorded":["004-screenshot-15.20.00.png"]}"#))
         _ = fixture
     }

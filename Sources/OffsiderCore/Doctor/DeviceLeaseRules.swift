@@ -84,4 +84,9 @@ public enum DeviceLeaseRules {
     public static func shellQuoted(_ text: String) -> String {
         "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
+
+    /// `text` as it is when a shell would keep it one word, else single-quoted.
+    public static func shellWord(_ text: String) -> String {
+        text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-:/".contains($0)) } ? text : shellQuoted(text)
+    }
 }

@@ -146,7 +146,7 @@ struct Screenshot: AsyncParsableCommand {
         let route = try await DeviceRouter.routeForInput(deviceOption.id, logger: logger, watchdog: watchdog, locking: false)
         await appOption.apply(to: route)
         let console = Console.current
-        let masks = try await masksWithRunDefaults(maskPlan())
+        let masks = try await masksWithRunDefaults(maskPlan(), device: route.device)
         let shot = try await pickingWidget(on: route, watchdog: watchdog)
         let report = try await console.progress("Capturing the screen") {
             try await watchdog.guardingSetup(device: deviceOption.id) { try await route.backend.prepare() }
@@ -498,8 +498,8 @@ struct Screenshot: AsyncParsableCommand {
 
     /// The capture's own masks with the run's added, so a capture never drops a run mask; only --mask-skip-beneath leaves one unpainted beneath a page.
     @MainActor
-    func masksWithRunDefaults(_ own: MaskPlan) throws -> MaskPlan {
-        guard let defaults = try EvidenceRecorder.current.defaultMasks() else { return own }
+    func masksWithRunDefaults(_ own: MaskPlan, device: DeviceID? = nil) throws -> MaskPlan {
+        guard let defaults = try EvidenceRecorder.current.defaultMasks(device: device) else { return own }
         return own.union(defaults)
     }
 
