@@ -239,7 +239,7 @@ struct KeyboardBarTests {
         #expect(KeyboardBar.placement(in: atTop) == KeyboardBar.Placement(frames: [Self.frame(117, 0, 678, 40)], unplaced: true))
     }
 
-    @Test("a text field still in focus with no keys on screen paints nothing: after the keyboard went, keys parked below, a bar with no frame")
+    @Test("a text field still in focus with no keys on screen paints nothing: after the keyboard went, keys parked below; a bar listed with no frame still gets a band")
     func focusWithoutKeys() throws {
         let none = try Self.tree(width: 820, height: 1180, [Self.field((16, 229, 788, 36))])
         let belowScreen = try Self.tree(width: 420, height: 912, [Self.field((16, 180, 388, 34)), Self.keys((0, 912, 420, 245))])
@@ -250,7 +250,7 @@ struct KeyboardBarTests {
 
         #expect(KeyboardBar.placement(in: none).isEmpty)
         #expect(KeyboardBar.placement(in: belowScreen).isEmpty)
-        #expect(KeyboardBar.placement(in: unframedBar).isEmpty)
+        #expect(KeyboardBar.placement(in: unframedBar) == KeyboardBar.Placement(frames: [Self.frame(0, 816, 420, 96)], unplaced: true))
     }
 
     @Test("a hardware keyboard's bar that is listed is painted where it is, not as a band")
