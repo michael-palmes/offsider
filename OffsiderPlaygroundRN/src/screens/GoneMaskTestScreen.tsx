@@ -45,9 +45,11 @@ export function GoneMaskTestScreen() {
       </Screen>
       {page && (
         <FullPage id="gone-mask-page" backId="gone-mask-back" titleId="gone-mask-page-title" title="Settings" onBack={close}>
-          <View style={styles.content}>
+          <View style={[styles.content, styles.fill]}>
             {update && <Readout id="gone-mask-update" label="Updated" style={styles.banner} />}
             <Target id="gone-mask-dismiss-update" label="Dismiss Update" onPress={() => setUpdate(false)} style={styles.action} />
+            <Readout id="gone-mask-page-body" label="Choose what this device shares" style={[styles.row, styles.fill]} />
+            <Readout id="gone-mask-page-footer" label="Settings apply at once" style={styles.row} />
           </View>
         </FullPage>
       )}
@@ -62,5 +64,6 @@ const styles = StyleSheet.create({
   row: { padding: 12, backgroundColor: colours.panel },
   field: { minHeight: 44, paddingHorizontal: 12, borderRadius: 8, backgroundColor: colours.panel, color: colours.text },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  fill: { flex: 1 },
   action: { minWidth: 120, paddingHorizontal: 8 },
 });

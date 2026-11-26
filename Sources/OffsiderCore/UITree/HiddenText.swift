@@ -18,8 +18,7 @@ public enum HiddenText: Equatable, Sendable {
 
     public var isHidden: Bool { self != .shown }
 
-    /// Whether hidden text could equal `wanted`, as written or folded as a selector folds it; `pattern` is the mask's value pattern. The same for every hidden text of the same shape.
-    /// Text equal as written folds equal, so the folded compare alone answers both.
+    /// Whether hidden text could equal `wanted` as written or folded (text equal as written folds equal, so the fold alone decides); the same for every text of this shape.
     public func couldEqual(_ wanted: String, pattern: SpanPattern? = nil) -> Bool {
         let wanted = wanted.trimmingCharacters(in: .whitespacesAndNewlines)
         switch self {
@@ -28,7 +27,7 @@ public enum HiddenText: Equatable, Sendable {
         case .holdingEmail: return Self.holdsAt(wanted) || Self.holdsAt(SelectorText.folded(wanted))
         case .spans(let parts, let holes):
             guard Self.patternsMeetPlainText(parts: parts, holes: holes) else { return true }
-            let checked = pattern?.characters != nil ? pattern : nil
+            let checked = pattern?.characters != nil && wanted.utf16.count <= HoleTemplate.maximumChecked ? pattern : nil
             let template = HoleTemplate(parts: Self.foldedParts(parts), holes: holes.map { $0 == .email ? .address : checked == nil ? .any : .checked })
             let text = Self.decomposed(SelectorText.folded(wanted))
             guard let regex = checked?.regex else { return template.matchesWhole(text) }
@@ -166,6 +165,8 @@ public enum HiddenText: Equatable, Sendable {
 struct HoleTemplate {
     static let maximumLength = 4096
     static let maximumHoles = 64
+    /// Past this, a pattern's span stands for any text, as each check runs the pattern once per place it could end.
+    static let maximumChecked = 160
 
     enum Kind: Equatable {
         case address
@@ -183,8 +184,12 @@ struct HoleTemplate {
         var positions: Set<Int> = Self.has(parts[0], in: text, at: 0) ? [parts[0].count] : []
         for (index, kind) in holes.enumerated() {
             var ends = Set<Int>()
-            for start in positions {
-                ends.formUnion(fills(kind, from: start, in: text, check: check))
+            if kind == .any, let first = positions.min() {
+                ends = Set(first...text.count)
+            } else {
+                for start in positions {
+                    ends.formUnion(fills(kind, from: start, in: text, check: check))
+                }
             }
             let next = parts[index + 1]
             positions = Set(ends.filter { Self.has(next, in: text, at: $0) }.map { $0 + next.count })
@@ -304,6 +309,21 @@ struct HoleTemplate {
 public struct SpanPattern: @unchecked Sendable {
     public let regex: NSRegularExpression
     public let characters: Set<Unicode.Scalar>?
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [String: SpanPattern] = [:]
+
+    /// `SpanPattern(regex)`, read once per pattern and kept for the next read.
+    public static func cached(_ regex: NSRegularExpression) -> SpanPattern {
+        let key = "\(regex.options.rawValue) \(regex.pattern)"
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = known[key] { return known }
+        if known.count >= 32 { known.removeAll() }
+        let read = SpanPattern(regex)
+        known[key] = read
+        return read
+    }
 
     public init(_ regex: NSRegularExpression) {
         self.regex = regex

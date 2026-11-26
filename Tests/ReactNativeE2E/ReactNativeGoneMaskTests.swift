@@ -34,7 +34,8 @@ struct ReactNativeGoneMaskTests {
         #expect(!(still.stdout + still.stderr).contains("fixture.reader"))
     }
 
-    @Test("an email beneath a pushed page leaves the page's banner provably gone, even by --label-contains", arguments: RNPlatform.enabled)
+    /// Android only: a simulator lists a JavaScript page and the screen beneath flat by position, and its hit-test answers the smaller element at a point.
+    @Test("an email beneath a pushed page leaves the page's banner provably gone, even by --label-contains", arguments: RNPlatform.enabled.filter { $0 == .android })
     func emailBeneathPage(platform: RNPlatform) async throws {
         let app = RNApp(platform)
         try await app.open("gone-mask-test")

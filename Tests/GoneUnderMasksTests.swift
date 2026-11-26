@@ -140,6 +140,21 @@ struct GoneUnderMasksTests {
         #expect(!value.met && value.maskUnprovable)
         let byID = try await Self.wait(Self.signIn(error: false), ["--id", "email-field", "--label", "Email"], mask: mask)
         #expect(!byID.met && byID.maskUnprovable)
+        let tap = await Self.run(mask) { NearMissSecretTests.missMessage(.label("Email"), roots: Self.signIn(error: false).roots) }
+        #expect(tap.contains("select those by --id"), "a miss on the masked field still says why: \(tap)")
+    }
+
+    @Test("a masked element a hit-test found covered does not count, as a covered match counts as gone")
+    func coveredByFrontReading() throws {
+        let tree = Self.row("jo@example.com")
+        let index = try #require(tree.roots.flatMap { $0.flattened() }.firstIndex { $0.id == "account-row" })
+        let cover = FakeUI.node(.group, id: "page", frame: FakeUI.frame(0, 0, 402, 874))
+        let reading = FrontReading(covered: [index: CoverVerdict(cover: cover, evidence: .hitTest, isConfident: true)])
+        let mask = TreeValueMask(ids: ["account-row"])
+        let open = AccessibilityTargetResolver.candidates(roots: tree.roots, query: .label("Saved"), elementType: nil, masks: mask)
+        let covered = AccessibilityTargetResolver.candidates(roots: tree.roots, query: .label("Saved"), elementType: nil, masks: mask, front: reading)
+        #expect(open.maskReach.onScreen && open.maskReach.onScreenIndexes == [index])
+        #expect(!covered.maskReach.onScreen && !covered.maskHidesField)
     }
 
     @Test("an Android view hidden from the user does not count, unless its whole window is")
@@ -244,7 +259,7 @@ struct HiddenTextShapeTests {
     static func shape(_ label: String, mask: TreeValueMask = TreeValueMask(emails: true)) -> HiddenText {
         let tree = FakeUI.tree([FakeUI.node(.text, label: label, frame: FakeUI.frame(0, 0, 100, 20))])
         let fields = MaskedFields.of(tree.roots, mask: mask)
-        return fields?.labelShapes.last ?? .shown
+        return fields.map { $0.labelShape(at: $0.labels.count - 1) } ?? .shown
     }
 
     static let phoneRegex = try! NSRegularExpression(pattern: "[0-9]{4} [0-9]{3} [0-9]{3}", options: [.caseInsensitive])
@@ -365,7 +380,7 @@ struct HiddenTextShapeTests {
     func wholeMasks() throws {
         let tree = FakeUI.tree([FakeUI.node(.text, id: "row", label: "Ref 4410-882 jo@example.com", frame: FakeUI.frame(0, 0, 100, 20))])
         let apart = TreeValueMask(patterns: [try NSRegularExpression(pattern: "([0-9])\\1"), try NSRegularExpression(pattern: "[0-9]{4}-[0-9]{3}")])
-        #expect(MaskedFields.of(tree.roots, mask: apart)?.labelShapes.last == .whole)
-        #expect(MaskedFields.of(tree.roots, mask: TreeValueMask(ids: ["row"], emails: true))?.labelShapes.last == .whole)
+        #expect(MaskedFields.of(tree.roots, mask: apart).map { $0.labelShape(at: $0.labels.count - 1) } == .whole)
+        #expect(MaskedFields.of(tree.roots, mask: TreeValueMask(ids: ["row"], emails: true)).map { $0.labelShape(at: $0.labels.count - 1) } == .whole)
     }
 }

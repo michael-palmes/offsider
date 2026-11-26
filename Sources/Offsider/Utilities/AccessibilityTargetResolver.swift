@@ -77,23 +77,22 @@ indirect enum AccessibilityQuery {
         }
     }
 
-    /// Whether `node` could match were its hidden text anything of the shape `hidden` gives, so a miss proves nothing; judged on shape alone, never the hidden text.
-    /// A masked text field counts for `--value` alone, whatever its label: a label `--gone` waits on something else, and it reads the same for every guess. An `--id` naming the field still counts it.
-    func couldMatch(_ node: UINode, hidden: (label: HiddenText, value: HiddenText), pattern: SpanPattern?, byID: Bool = false) -> Bool {
+    /// Whether `node` could match were its hidden text any text of that shape, never judged on the text; `countsFields: false` leaves a masked text field to `--value` alone.
+    func couldMatch(_ node: UINode, hidden: (label: HiddenText, value: HiddenText), pattern: SpanPattern?, countsFields: Bool = true) -> Bool {
         switch self {
         case .id(let value):
             return node.normalizedID == value || node.normalizedID?.hasSuffix(":id/" + value) == true
         case .label(let value):
             guard hidden.label.isHidden else { return matches(node) }
-            return (byID || !node.role.isTextInput) && hidden.label.couldEqual(value, pattern: pattern)
+            return (countsFields || !node.role.isTextInput) && hidden.label.couldEqual(value, pattern: pattern)
         case .labelContains(let value):
             guard hidden.label.isHidden else { return matches(node) }
-            return (byID || !node.role.isTextInput) && hidden.label.couldContain(value, pattern: pattern)
+            return (countsFields || !node.role.isTextInput) && hidden.label.couldContain(value, pattern: pattern)
         case .value(let value):
             return hidden.value.isHidden ? !node.isSecure && hidden.value.couldEqual(value) : matches(node)
         case .all(let primary, let refinements):
             return primary.couldMatch(node, hidden: hidden, pattern: pattern)
-                && refinements.allSatisfy { $0.couldMatch(node, hidden: hidden, pattern: pattern, byID: true) }
+                && refinements.allSatisfy { $0.couldMatch(node, hidden: hidden, pattern: pattern) }
         }
     }
 
@@ -410,13 +409,18 @@ struct SelectorCandidates {
     /// True when only the folded comparison (quotes, spaces, invisible marks) found the matches.
     let folded: Bool
     /// A mask hides the field this selector reads on an element of the front page that passes `--element-type` and could match by the hidden text's shape, so a miss proves nothing; says nothing of the text.
-    var maskHidesField: Bool { maskReach.onScreen || maskReach.offScreen }
+    var maskHidesField: Bool { maskReach.noted }
     var maskReach = MaskReach()
 
     /// Where elements a mask may hide a match on lie, by whether they are on screen.
     struct MaskReach: Equatable {
+        /// For `--gone`, which leaves a masked text field to `--value`.
         var onScreen = false
         var offScreen = false
+        /// For the note on a miss, which counts a masked text field too.
+        var noted = false
+        /// Pre-order indexes of the on-screen ones, for a hit-test to judge as it judges a match.
+        var onScreenIndexes: [Int] = []
 
         func reaches(allowingOffscreen: Bool) -> Bool { onScreen || (allowingOffscreen && offScreen) }
     }
@@ -443,18 +447,19 @@ struct AccessibilityTargetResolver {
         roots: [UINode],
         query: AccessibilityQuery,
         elementType: String?,
-        masks: TreeValueMask? = OutputMasks.current.mask
+        masks: TreeValueMask? = OutputMasks.current.mask,
+        front: FrontReading? = nil
     ) -> SelectorCandidates {
         let masked = (query.readsLabel || query.readsValue) ? masks.flatMap { MaskedFields.of(roots, mask: $0) } : nil
-        return candidates(roots: roots, query: query, elementType: elementType, masked: masked)
+        return candidates(roots: roots, query: query, elementType: elementType, masked: masked, front: front)
     }
 
-    private static func candidates(roots: [UINode], query: AccessibilityQuery, elementType: String?, masked: MaskedFields?) -> SelectorCandidates {
+    private static func candidates(roots: [UINode], query: AccessibilityQuery, elementType: String?, masked: MaskedFields?, front: FrontReading? = nil) -> SelectorCandidates {
         var elements = roots.flatMap { $0.flattened() }
         var reach = SelectorCandidates.MaskReach()
         if let masked, masked.labels.count == elements.count {
             let hidden = elements.indices.filter { query.readsHidden((masked.labels[$0], masked.values[$0])) }
-            reach = maskReach(of: hidden, in: elements, roots: roots, query: query, elementType: elementType, masked: masked)
+            reach = maskReach(of: hidden, in: elements, roots: roots, query: query, elementType: elementType, masked: masked, reading: front)
             let dropped = Set(hidden)
             elements = elements.indices.filter { !dropped.contains($0) }.map { elements[$0] }
         }
@@ -491,20 +496,25 @@ struct AccessibilityTargetResolver {
 
     /// Where the hidden elements at `hidden` that could match lie: only those that pass `--element-type` and are on the front page count, and the hidden text's shape decides, never its content.
     private static func maskReach(
-        of hidden: [Int], in elements: [UINode], roots: [UINode], query: AccessibilityQuery, elementType: String?, masked: MaskedFields
+        of hidden: [Int], in elements: [UINode], roots: [UINode], query: AccessibilityQuery, elementType: String?, masked: MaskedFields, reading: FrontReading?
     ) -> SelectorCandidates.MaskReach {
-        let possible = hidden.filter { index in
-            let node = elements[index]
-            return (elementType.map { node.matches(elementType: $0) } ?? true)
-                && query.couldMatch(node, hidden: (masked.labelShapes[index], masked.valueShapes[index]), pattern: masked.pattern)
-        }
-        guard !possible.isEmpty else { return .init() }
+        let typed = hidden.filter { index in elementType.map { elements[index].matches(elementType: $0) } ?? true }
+        guard !typed.isEmpty else { return .init() }
         let viewport = UITree.viewport(in: roots)
-        let front = FrontPage(roots: roots, viewport: viewport)
+        var front: FrontPage?
         var reach = SelectorCandidates.MaskReach()
-        for index in possible where front.shows(index) {
-            if viewport.map({ elements[index].frame?.isVisible(in: $0) == true }) ?? true {
+        for index in typed {
+            let node = elements[index]
+            let shapes = (masked.labelShape(at: index), masked.valueShapes[index])
+            guard query.couldMatch(node, hidden: shapes, pattern: masked.pattern) else { continue }
+            let page = front ?? FrontPage(roots: roots, viewport: viewport)
+            front = page
+            guard page.shows(index), reading?.reason(at: index) == nil else { continue }
+            reach.noted = true
+            guard query.couldMatch(node, hidden: shapes, pattern: masked.pattern, countsFields: false) else { continue }
+            if viewport.map({ node.frame?.isVisible(in: $0) == true }) ?? true {
                 reach.onScreen = true
+                reach.onScreenIndexes.append(index)
             } else {
                 reach.offScreen = true
             }

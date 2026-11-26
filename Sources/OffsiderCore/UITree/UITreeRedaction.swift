@@ -259,11 +259,13 @@ public struct TreeValueMask: @unchecked Sendable {
 public struct MaskedFields: Sendable {
     public let labels: [Bool]
     public let values: [Bool]
-    /// How each hidden label and value is hidden, in the same order.
-    public let labelShapes: [HiddenText]
+    /// How each value is hidden, in the same order.
     public let valueShapes: [HiddenText]
-    /// The value pattern a `.spans` label's pattern holes matched, so a selector can check a span against it.
+    /// The value pattern a label's pattern spans matched, so a selector can check a span against it.
     public let pattern: SpanPattern?
+    /// Each label a mask hides only in spans, as read; nil for one shown or hidden whole.
+    private let spanned: [String?]
+    private let emails: Bool
 
     /// Nil when `mask` hides nothing; else each element's label and value as the tree cache would keep them, against the raw read.
     public static func of(_ roots: [UINode], mask: TreeValueMask) -> MaskedFields? {
@@ -271,28 +273,29 @@ public struct MaskedFields: Sendable {
         let raw = roots.flatMap { $0.flattened() }
         let kept = UITree.redactedRoots(roots, mask: mask, scope: .cache).flatMap { $0.flattened() }
         guard raw.count == kept.count else { return nil }
-        var labels: [HiddenText] = []
-        var values: [HiddenText] = []
+        var labels: [Bool] = [], values: [HiddenText] = [], spanned: [String?] = []
         labels.reserveCapacity(raw.count)
         values.reserveCapacity(raw.count)
+        spanned.reserveCapacity(raw.count)
+        let spans = mask.patterns.count <= 1
         for (node, shown) in zip(raw, kept) {
-            labels.append(labelShape(of: node, shown: shown, mask: mask))
+            let hidden = node.label != shown.label || node.label.map { mask.hidesLabel($0, id: node.normalizedID) } == true
+            labels.append(hidden)
+            let byRule = node.label != shown.label || node.label.map { mask.masked($0, id: node.normalizedID) != nil || mask.rewrites($0) } == true
+            spanned.append(hidden && spans && !byRule ? node.label : nil)
             values.append(node.value == shown.value ? .shown : shown.value == LogRedactor.emailMarker ? .holdingEmail : .whole)
         }
         return MaskedFields(
-            labels: labels.map(\.isHidden), values: values.map(\.isHidden), labelShapes: labels, valueShapes: values, pattern: mask.patterns.count == 1 ? SpanPattern(mask.patterns[0]) : nil
+            labels: labels, values: values.map(\.isHidden), valueShapes: values, pattern: mask.patterns.count == 1 ? SpanPattern.cached(mask.patterns[0]) : nil,
+            spanned: spanned, emails: mask.emails
         )
     }
 
-    /// Addresses and value pattern matches cut out of a label no rule names are the only hiding whose shape is known.
-    private static func labelShape(of node: UINode, shown: UINode, mask: TreeValueMask) -> HiddenText {
-        guard let label = node.label else { return .shown }
-        if node.label != shown.label { return .whole }
-        guard mask.hidesLabel(label, id: node.normalizedID) else { return .shown }
-        guard mask.masked(label, id: node.normalizedID) == nil, !mask.rewrites(label), mask.patterns.count <= 1,
-              let spans = HiddenText.spans(of: label, pattern: mask.patterns.first, email: mask.emails ? TreeValueMask.email : nil) else {
-            return .whole
-        }
+    /// How the label at `index` is hidden; addresses and value pattern matches cut out of a label no rule names are the only hiding whose shape is known, read only when asked.
+    public func labelShape(at index: Int) -> HiddenText {
+        guard index < labels.count, labels[index] else { return .shown }
+        guard let label = spanned[index],
+              let spans = HiddenText.spans(of: label, pattern: pattern?.regex, email: emails ? TreeValueMask.email : nil) else { return .whole }
         return .spans(parts: spans.parts, holes: spans.holes)
     }
 

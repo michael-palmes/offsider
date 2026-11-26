@@ -147,7 +147,7 @@ struct ElementSelectorOptions: ParsableArguments {
         let hasValue = hasValue
         let requiredEnabled = requiredEnabled
         return { tree in
-            let found = AccessibilityTargetResolver.candidates(roots: tree.roots, query: query, elementType: elementType)
+            let found = AccessibilityTargetResolver.candidates(roots: tree.roots, query: query, elementType: elementType, front: tree.front)
             var read: LogBoxInspector??
             func inspector() -> LogBoxInspector? {
                 if let read { return read }
@@ -163,8 +163,10 @@ struct ElementSelectorOptions: ParsableArguments {
                 if let block = LogBoxBlock.hiding(tree, inspector: inspector(), subject: query.selectorDescription) {
                     return .blocked(block)
                 }
-                guard found.maskReach.reaches(allowingOffscreen: allowOffscreen || found.viewport == nil) else { return absent(ElementProbe.notFound) }
                 let note = ElementProbe.maskedFieldNote(kind: query.kind)
+                guard found.maskReach.reaches(allowingOffscreen: allowOffscreen || found.viewport == nil) else {
+                    return absent(found.maskHidesField ? "\(ElementProbe.notFound); \(note)" : ElementProbe.notFound)
+                }
                 return inspector() == nil ? .masked(note: note) : .masked(note: note + "; LogBox inspector open")
             }
             var pool = allowOffscreen || found.viewport == nil ? found.matches : found.onScreen
