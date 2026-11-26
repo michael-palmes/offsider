@@ -26,7 +26,7 @@ struct Doctor: AsyncParsableCommand {
 
     func validate() throws {
         if window != nil, !unattended { throw ValidationError("--for needs --unattended.") }
-        if unattended, deviceOption.id != nil { throw ValidationError("--unattended checks every allowed device; leave out --device.") }
+        if unattended, deviceOption.id != nil, deviceOption.source != .environment { throw ValidationError("--unattended checks every allowed device; leave out --device.") }
         if unattended, fix { throw ValidationError("--unattended only reads; leave out --fix.") }
         if let window, UnattendedWindow.parse(window) == nil { throw ValidationError("--for takes 10m to 7d, such as 30m, 8h or 2d.") }
     }
@@ -34,7 +34,7 @@ struct Doctor: AsyncParsableCommand {
     func run() async throws {
         if unattended {
             let seconds = window.flatMap(UnattendedWindow.parse) ?? UnattendedWindow.defaultSeconds
-            let (report, _) = await Console.current.progress("Checking for an unattended run") { await unattendedReport(host: .cli(), window: seconds) }
+            let report = await Console.current.progress("Checking for an unattended run") { await unattendedReport(host: .cli(), window: seconds) }
             try Self.write(report, json: json)
             if report.exitCode != .success { throw ExitCode(report.exitCode.rawValue) }
             return

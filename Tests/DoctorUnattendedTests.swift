@@ -92,6 +92,19 @@ struct DoctorUnattendedTests {
         #expect(Doctor.unattendedSteps(outcome.steps).hasPrefix("Before you leave, run or apply:\n  sudo pmset -c sleep 0\n"))
     }
 
+    @Test("an init rule that asks is flagged but never offered for removal, a broken guard file fails, and an unread link warns")
+    func reviewCases() {
+        let initRule = AgentPermissionRules.rules.first { $0.decision == .ask && $0.claude.hasPrefix("offsider permission") }?.claudePattern ?? "Bash(offsider permission:*)"
+        let harness = UnattendedFacts.Harness(denyInsteadOfPrompting: true, asks: [PlanBlockingRules.Finding(file: "~/.claude/settings.json", rule: initRule)], autoModeNamesOffsider: true, filesRead: 1)
+        let outcome = UnattendedRules.outcome(Self.facts(
+            devices: [Self.device(link: .unknown)], guards: [UnattendedFacts.Guard(app: "Could not read /repo/offsider.guard.json: bad.", state: "broken")], harness: harness
+        ))
+        #expect(outcome.checks.contains { $0.id == .unattendedPrompts && $0.detail.contains("`offsider init` adds it") })
+        #expect(!outcome.steps.contains { $0.hasPrefix("Remove") })
+        #expect(outcome.checks.contains { $0.id == .unattendedGuard && $0.status == .fail && $0.detail.hasPrefix("Could not read /repo/offsider.guard.json") })
+        #expect(outcome.checks.contains { $0.id == .unattendedDevice && $0.status == .warn && $0.detail.contains("no adb server") })
+    }
+
     @Test("no GUI session, a locked Keychain and an unreadable seal each fail by name")
     func hostFailures() {
         let outcome = UnattendedRules.outcome(Self.facts(console: .none, locked: true))
@@ -110,7 +123,7 @@ struct DoctorUnattendedTests {
         iphone.platform = .ios
         let outcome = UnattendedRules.outcome(Self.facts(devices: [iphone], power: dark))
         #expect(Self.statuses(outcome, .unattendedSleep) == [.warn])
-        #expect(outcome.steps == ["caffeinate -d -t 28800 &"])
+        #expect(outcome.steps == ["nohup caffeinate -d -t 28800 >/dev/null 2>&1 &"])
     }
 
     @Test("an iPhone runner profile that ends inside the window fails with the rebuild a person runs")

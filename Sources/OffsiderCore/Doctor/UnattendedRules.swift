@@ -236,7 +236,7 @@ public enum UnattendedRules {
             if sleeps {
                 add(.unattendedSleep, .fail, "The Mac sleeps after \(power.systemSleep ?? 0) min idle, which stops every device session", hint: "Keep it awake on power for the window.", step: "sudo pmset -c sleep 0")
             } else if dark, phones {
-                add(.unattendedSleep, .warn, "The display sleeps after \(power.displaySleep ?? 0) min, and an iPhone's screen stream stops with it, so screenshots fall back to about 2 s each", step: "caffeinate -d -t \(Int(facts.window)) &")
+                add(.unattendedSleep, .warn, "The display sleeps after \(power.displaySleep ?? 0) min, and an iPhone's screen stream stops with it, so screenshots fall back to about 2 s each", step: "nohup caffeinate -d -t \(Int(facts.window)) >/dev/null 2>&1 &")
             } else {
                 add(.unattendedSleep, .pass, "The Mac stays awake\(dark ? "; the display may sleep" : "")")
             }
@@ -284,6 +284,7 @@ public enum UnattendedRules {
         for rules in facts.guards {
             switch rules.state {
             case "ready": add(.unattendedGuard, .pass, "\(rules.app): approved rules in force")
+            case "broken": add(.unattendedGuard, .fail, "\(rules.app) Input to every guarded app stops until it is fixed", hint: "Fix the file, or move it aside.")
             case "unreadable": add(.unattendedGuard, .fail, "\(rules.app): the guard seal could not be read, so input to it stops", hint: "Unlock the login Keychain, then run doctor again.")
             default:
                 let why = rules.state == "changed" ? "were changed outside Offsider" : "are not approved yet"
@@ -311,7 +312,7 @@ public enum UnattendedRules {
         case .usb: break
         case .wifi: add(.unattendedDevice, .fail, "\(name): connected over Wi-Fi; Offsider drives a device over USB only", "Connect it with a cable.", nil)
         case .absent: add(.unattendedDevice, .fail, "\(name): not connected", "Connect it with a cable and unlock it.", nil)
-        case .unknown: add(.unattendedDevice, .skip, "\(name): its connection could not be read", nil, nil)
+        case .unknown: add(.unattendedDevice, .warn, "\(name): its connection could not be read, as when no adb server is running", "Run `offsider devices`, then doctor again.", nil)
         }
         if !device.testDevice {
             add(.unattendedDevice, .warn, "\(name): not a test device, so wake --unlock, guard asks and logins that confirm need a person", nil, nil)
@@ -339,8 +340,15 @@ public enum UnattendedRules {
         for ask in harness.rawAsks {
             add(.unattendedPrompts, .warn, "\(TerminalText.line(ask.file, cap: 200, keepsTab: false)) asks before \(TerminalText.quoted(ask.rule, cap: 200)), so a lane that calls it raw stalls; keep the rule and have lanes use `offsider devices --booted --json` and `offsider doctor --device <id>`", nil, nil)
         }
+        let initOwn = Set((AgentPermissionRules.rules + AgentPermissionRules.replacedRules).map(\.claudePattern))
         for ask in harness.asks {
-            add(.unattendedPrompts, .warn, "\(TerminalText.line(ask.file, cap: 200, keepsTab: false)) asks before \(TerminalText.quoted(ask.rule, cap: 200)), a command the run uses", nil, "Remove \(TerminalText.quoted(ask.rule, cap: 200)) from permissions.ask in \(ask.file)")
+            let file = TerminalText.line(ask.file, cap: 200, keepsTab: false)
+            let rule = TerminalText.quoted(ask.rule, cap: 200)
+            if initOwn.contains(ask.rule) {
+                add(.unattendedPrompts, .warn, "\(file) asks before \(rule), a command the run uses; `offsider init` adds it and puts it back, so keep it and keep that command out of unattended lanes", nil, nil)
+            } else {
+                add(.unattendedPrompts, .warn, "\(file) asks before \(rule), a command the run uses", nil, "Remove \(rule) from permissions.ask in \(ask.file)")
+            }
         }
         if harness.denyInsteadOfPrompting == true, harness.asks.isEmpty, harness.rawAsks.isEmpty {
             add(.unattendedPrompts, .pass, "No approval prompt waits on the commands the run uses", nil, nil)

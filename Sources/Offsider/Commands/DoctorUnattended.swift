@@ -38,7 +38,7 @@ extension Doctor {
     @TaskLocal static var unattendedSources: UnattendedSources?
 
     /// The host's own checks (simulators, Device Hub, the install rules), then the window's.
-    func unattendedReport(host: AndroidHost, window: TimeInterval, now: Date = Date()) async -> (report: DoctorReport, steps: [String]) {
+    func unattendedReport(host: AndroidHost, window: TimeInterval, now: Date = Date()) async -> DoctorReport {
         let base = await makeReport(host: host)
         let sources = Self.unattendedSources ?? .live(host: host)
         let facts = await Self.unattendedFacts(sources, window: window, now: now)
@@ -48,7 +48,7 @@ extension Doctor {
             offsiderVersion: base.offsiderVersion, udid: base.udid, device: base.device, xcode: base.xcode, booted: base.booted, android: base.android,
             checks: base.checks + outcome.checks + extra, fixes: base.fixes, host: base.host, policy: base.policy, beforeYouLeave: outcome.steps
         )
-        return (report, outcome.steps)
+        return report
     }
 
     static func unattendedFacts(_ sources: UnattendedSources, window: TimeInterval, now: Date, policy: PhysicalDevicePolicy = DevicePolicyGate.current.policy()) async -> UnattendedFacts {
@@ -120,6 +120,7 @@ extension Doctor {
 
     private static func liveGuards() -> [UnattendedFacts.Guard] {
         let loaded = GuardSources.load(from: FileManager.default.currentDirectoryPath, store: GuardSources.store(), seal: KeychainGuardSeal())
+        if let problem = loaded.problem { return [UnattendedFacts.Guard(app: problem, state: "broken")] }
         return loaded.apps.map { app in
             let state = loaded.set(for: app).state
             if state == .changed, loaded.sealUnreadable != nil { return UnattendedFacts.Guard(app: app, state: "unreadable") }
@@ -131,10 +132,14 @@ extension Doctor {
         }.filter { $0.state != "unapproved" || loaded.file?.config.apps.contains($0.app) == true }
     }
 
-    /// Claude Code's user settings and its managed settings; only the three keys `UnattendedHarness` reads are looked at.
-    private static func liveSettings(home: String) -> [(shown: String, data: Data)] {
-        [(home + "/.claude/settings.json", "~/.claude/settings.json"), (ManagedHarness.claudeFile, ManagedHarness.claudeFile)].compactMap { path, shown in
-            UntrustedRead.contents(atPath: path, maxBytes: 1 << 20, truncate: false).map { (shown, $0) }
+    /// Claude Code's user and project settings, as `install.deny-rules` finds them, then its managed settings; only the three keys `UnattendedHarness` reads are looked at.
+    private static func liveSettings(home: String, directory: String = FileManager.default.currentDirectoryPath) -> [(shown: String, data: Data)] {
+        let claude = PlanBlockingRules.files(home: home, directory: directory, gitEntry: Init.gitEntry).filter { $0.source == .claudeSettings }.map(\.path)
+        var seen = Set<String>()
+        return (claude + [ManagedHarness.claudeFile]).compactMap { path in
+            let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            guard seen.insert(resolved).inserted, let data = UntrustedRead.contents(atPath: resolved, maxBytes: AgentPermissionRules.maxFileBytes) else { return nil }
+            return (TerminalText.homePath(path, home: home), data)
         }
     }
 
@@ -151,6 +156,8 @@ extension Doctor {
         let audit = DoctorPolicy(platform: entry.platform, key: entry.key, decision: .allowed(entry), managed: policy.managed.present)
         switch entry.platform {
         case .android:
+            // With no usable adb server nothing is listed, which is not the same as unplugged.
+            guard AndroidDoctorRules.hostBlocker(await AndroidDoctorProbe(host: host).run(deviceID: nil).host) == nil else { return device }
             guard await AndroidPhoneListing.isListedPhone(serial: entry.key, host: host) else {
                 device.link = .absent
                 return device
