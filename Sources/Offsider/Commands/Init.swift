@@ -179,23 +179,39 @@ struct Init: AsyncParsableCommand {
     }
 
     /// Merges the rules into each agent's file; a file that cannot be read safely is left untouched and reported.
-    static func installRules(_ agents: [AgentPermissionRules.Agent], home: String) -> (lines: [String], failures: [String]) {
-        let (steps, failures) = applyRules(agents, home: home)
+    static func installRules(_ agents: [AgentPermissionRules.Agent], home: String, hookExecutable: String = Init.hookExecutable()) -> (lines: [String], failures: [String]) {
+        let (steps, failures) = applyRules(agents, home: home, hookExecutable: hookExecutable)
         return (steps.map(\.line), failures)
     }
 
-    private static func applyRules(_ agents: [AgentPermissionRules.Agent], home: String) -> (steps: [InitScreen.Step], failures: [String]) {
+    /// The `offsider` Claude Code's hook runs: this one by the path it was started from, unless that is a build folder an agent may have edited,
+    /// in which case the first other `offsider` on `PATH`, else the bare name for Claude Code's own `PATH` to find.
+    static func hookExecutable(
+        argument: String = CommandLine.arguments.first ?? "offsider", path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String {
+        let fromBuild = { (candidate: String) in candidate.contains("/.build/") || candidate.hasPrefix(".build/") }
+        if argument.hasPrefix("/"), !fromBuild(argument) { return (argument as NSString).standardizingPath }
+        for folder in path.split(separator: ":").map(String.init) where folder.hasPrefix("/") {
+            let candidate = (folder as NSString).appendingPathComponent("offsider")
+            if !fromBuild(candidate), isExecutable(candidate) { return candidate }
+        }
+        return "offsider"
+    }
+
+    private static func applyRules(_ agents: [AgentPermissionRules.Agent], home: String, hookExecutable: String = Init.hookExecutable()) -> (steps: [InitScreen.Step], failures: [String]) {
         var steps: [InitScreen.Step] = []
         var failures: [String] = []
         for agent in agents {
             let file = URL(fileURLWithPath: home).appendingPathComponent(agent.rulesFile)
             let shown = "~/" + agent.rulesFile
             do {
-                let merge = try AgentPermissionRules.merge(agent, existing: try readCapped(file))
+                let hook = agent == .claudeCode ? ClaudeHookSettings.command(executable: hookExecutable) : nil
+                let merge = try AgentPermissionRules.merge(agent, existing: try readCapped(file), hookCommand: hook)
                 if let content = merge.content {
                     try writeAtomically(content, to: file)
                 }
-                let line = AgentPermissionRules.resultLine(path: shown, added: merge.added, replaced: merge.replaced)
+                let line = AgentPermissionRules.resultLine(path: shown, added: merge.added, replaced: merge.replaced, hook: merge.hook)
                 steps.append(InitScreen.Step(merge.content == nil ? .rulesPresent : .rulesAdded(merge.added), who: agent.name, path: shown, line: line))
             } catch let error as AgentPermissionRules.MergeError {
                 failures.append(AgentPermissionRules.failureLine(path: shown, error: error))
@@ -337,6 +353,20 @@ struct Init: AsyncParsableCommand {
         let lacking = merges.filter { ($0.1?.added ?? 1) > 0 }.map(\.0)
         let outdated = merges.filter { $0.1?.added == 0 && ($0.1?.replaced ?? 0) > 0 }.map(\.0)
         return AgentPermissionRules.doctorVerdict(detected: detected, lacking: lacking, outdated: outdated)
+    }
+
+    /// `doctor`'s `install.hook`: Claude Code runs the agent hook this build writes, and the binary it names is there.
+    static func hookDoctorCheck(home: String = homeDirectoryPath()) -> DoctorCheckResult {
+        let detected = AgentPermissionRules.detect(home: home).contains(.claudeCode)
+        let data = try? readCapped(URL(fileURLWithPath: home).appendingPathComponent(AgentPermissionRules.Agent.claudeCode.rulesFile))
+        let state = ClaudeHookSettings.state(data ?? nil)
+        let runs: Bool
+        if case .current(let executable) = state {
+            runs = executable == "offsider" || FileManager.default.isExecutableFile(atPath: executable)
+        } else {
+            runs = false
+        }
+        return DoctorCheckResult(id: .installHook, verdict: ClaudeHookSettings.doctorVerdict(detected: detected, state: state, runs: runs))
     }
 
     /// `doctor`'s `install.deny-rules`: reads, never edits, the agent settings a session here can load; a missing, large or malformed file is passed over.

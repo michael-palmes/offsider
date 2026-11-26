@@ -43,7 +43,7 @@ struct HostDoctorRulesTests {
         let home = try makePolicyHome()
         defer { try? FileManager.default.removeItem(atPath: home) }
         let report = Doctor.$auditTrail.withValue({ AuditFixtures.trail(home: home) }) { Doctor.withHost(base, Self.facts()) }
-        #expect(report.checks.map(\.id) == [.hostLoad, .hostDisk, .hostSessions, .auditFile, .auditChain, .installBundle, .installSkill, .installRules, .installDenyRules, .managedPolicy, .harnessManaged])
+        #expect(report.checks.map(\.id) == [.hostLoad, .hostDisk, .hostSessions, .auditFile, .auditChain, .installBundle, .installSkill, .installRules, .installHook, .installDenyRules, .managedPolicy, .harnessManaged])
         #expect(report.checks.filter { $0.id.rawValue.hasPrefix("audit.") }.allSatisfy { $0.status == .pass })
         AuditFixtures.trail(home: home).record([AuditEvent(.ran, platform: .android, key: PolicyFixtures.serial, exit: 0)])
         try "edited\n".write(toFile: AuditFixtures.path(home), atomically: true, encoding: .utf8)
