@@ -91,6 +91,10 @@ struct HoldScreenshotTests {
         for (arguments, message) in [
             (["--scale", "points"], "--scale applies to --screenshot-at only."),
             (["--mask-skip-beneath"], "--mask-skip-beneath applies to --screenshot-at only."),
+            (["--mask-id", "email"], "--mask-id applies to --screenshot-at only."),
+            (["--mask-emails"], "--mask-emails applies to --screenshot-at only."),
+            (["--screenshot-at", "0", "--mask-text", "("], "--mask-text"),
+            (["--screenshot-at", "0", "--mask-region", "1,2,3"], "--mask-region"),
             (["--screenshot-at", "0", "--scale", "2"], "--scale takes points or a factor from 0.1 to 1"),
         ] {
             let error = #expect(throws: (any Error).self) { try parse(arguments) }
@@ -400,6 +404,37 @@ struct HoldScreenshotTests {
         let line = try #require(fixture.manifest().first)
         #expect(line.command == command)
         #expect(line.masked == 1)
+    }
+
+    @Test("a hold's screenshot takes screenshot's mask flags: ids, text, emails and regions paint, in a run without the email mask too", arguments: ["swipe", "drag"])
+    func maskFlagsHoldShots(command: String) async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: RunMasks(emails: false))
+        let device = DeviceID(rawValue: "fake-device", platform: .ios)
+        let backend = FakeDeviceBackend(trees: [FakeUI.tree(width: 390, height: 844, [
+            FakeUI.node(.text, id: "profile-email", label: "Signed in", frame: FakeUI.frame(20, 100, 200, 30)),
+            FakeUI.node(.text, label: "me@example.com", frame: FakeUI.frame(20, 200, 200, 30)),
+            FakeUI.node(.text, label: "Score 42", frame: FakeUI.frame(20, 300, 200, 30)),
+            FakeUI.node(.text, label: "Welcome", frame: FakeUI.frame(20, 400, 200, 30)),
+        ])], screenshots: [try ScreenshotMaskTests.whitePNG()], screen: ScreenshotMaskTests.screen)
+        let path = ScreenshotMaskTests.temporaryPath()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let masks = ["--mask-id", "profile-email", "--mask-emails", "--mask-text", "[0-9]", "--mask-region", "300,500,40,40"]
+        let arguments = Self.start + ["--screenshot-at", "0", "--output", path, "--device", device.rawValue] + masks
+        let shots = command == "swipe" ? try Swipe.parse(arguments).holdShots : try Drag.parse(arguments).holdShots
+        let details = InputDetails()
+
+        try await fixture.command(fixture.recorder(command)) {
+            try await shots.perform(press: Self.press, lift: Self.lift, holdEnd: 0, on: DeviceRouter.Route(backend: backend, device: device), details: details)
+        }
+
+        let image = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: path)))
+        for (x, y) in [(30.0, 110.0), (30, 210), (30, 310), (310, 510)] {
+            #expect(ScreenshotMaskTests.point(image, x, y) == ScreenshotMaskTests.black, "\(x), \(y)")
+        }
+        #expect(ScreenshotMaskTests.point(image, 30, 410) == ScreenshotMaskTests.white)
+        let maskedBy = details.screenshots.first?.report.maskedBy
+        #expect(maskedBy?[.rules] == 3 && maskedBy?[.region] == 1, "\(String(describing: maskedBy))")
     }
 
     @Test("--json lists the hold and each screenshot with its timing beside the screenshot's own fields")
