@@ -512,7 +512,7 @@ struct Tap: AsyncParsableCommand, VerifiableCommand {
             hint = "offsider button back\(appArgument) --device \(device.rawValue)"
         } else if device.platform == .android {
             hide = "Scroll the target clear of the keyboard's toolbar (Back would go to the app, as only the toolbar shows)"
-        } else if case .control = tree.map(KeyboardHide.step(in:)) {
+        } else if let tree, KeyboardHide.step(in: tree).isControl || KeyboardHide.doneKey(in: tree) != nil {
             hide = "Hide the keyboard with `offsider keyboard hide` (or scroll the target above it)"
             hint = "offsider keyboard hide\(appArgument) --device \(device.rawValue)"
         } else {
