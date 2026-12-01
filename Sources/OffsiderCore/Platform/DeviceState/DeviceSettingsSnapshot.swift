@@ -92,13 +92,9 @@ public struct DeviceSettingsSnapshot: Equatable, Sendable {
 
     /// Nil, or a value of the wrong kind, marks it unreadable, so the JSON never changes type for a key.
     public mutating func set(_ setting: DeviceSetting, _ value: DeviceSettingValue?) {
-        guard let value else {
+        guard let value, value.kind == setting.kind else {
             unreadable.insert(setting)
             values[setting] = nil
-            return
-        }
-        guard value.kind == setting.kind else {
-            unreadable.insert(setting)
             return
         }
         values[setting] = value
@@ -136,7 +132,7 @@ extension DeviceSettingsReport {
     public static func unreadableNote(_ snapshot: DeviceSettingsSnapshot, on device: DeviceID) -> String? {
         let names = snapshot.unreadableInOrder.map(\.rawValue)
         guard !names.isEmpty else { return nil }
-        return "Note: \(device.rawValue) gave \(names.joined(separator: ", ")) in a form Offsider does not recognise, so \(names.count == 1 ? "it reads" : "they read") null."
+        return "\(device.rawValue) gave \(names.joined(separator: ", ")) in a form Offsider does not recognise, so \(names.count == 1 ? "it reads" : "they read") null."
     }
 }
 

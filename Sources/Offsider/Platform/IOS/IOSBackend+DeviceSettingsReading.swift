@@ -7,7 +7,7 @@ extension IOSBackend: DeviceSettingsReading {
         async let export = try? SimulatorScreenReaders.xcrun()(SimulatorAccessibilitySettings.readArguments(udid: id.rawValue))
         var snapshot = DeviceSettingsSnapshot()
         snapshot.set(.appearance, .text(try await appearance(on: id).name))
-        snapshot.set(.contentSize, .text(try await contentSize(on: id).category.rawValue))
+        snapshot.set(.contentSize, ContentSizeCategory(iosIndex: try await contentSizeIndex(on: id)).map { .text($0.rawValue) })
         SimulatorAccessibilitySettings.apply(await export, to: &snapshot)
         return snapshot
     }

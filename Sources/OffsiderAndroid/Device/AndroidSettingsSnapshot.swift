@@ -24,7 +24,10 @@ enum AndroidSettingsSnapshot {
 
     static let script = sources.map { "echo \(marker)\($0.key)=$(settings get \($0.namespace) \($0.key))" }.joined(separator: "; ")
         + "; \(AndroidDeviceSettings.readNightMode); "
-        + AndroidAwakeState.readScript
+        + powerScript
+
+    /// Only the `dumpsys power` lines `stay-awake` and `wake` read for the setting and the screen; no keyguard or lock settings.
+    static let powerScript = "dumpsys power | grep -E '^  m(Wakefulness|StayOnWhilePluggedInSetting)=|^ *Display Power: state='; true"
 
     /// `Settings.Secure.ACCESSIBILITY_DISPLAY_DALTONIZER`: Android's own names for its correction modes.
     static let correctionModes: [Int: String] = [0: "greyscale", 11: "protanomaly", 12: "deuteranomaly", 13: "tritanomaly"]
@@ -54,9 +57,11 @@ enum AndroidSettingsSnapshot {
             snapshot.set(.contentSize, nil)
         }
         snapshot.set(.appearance, AndroidDeviceSettings.parseNightMode(output).map { .text($0.name) })
-        let awake = AndroidAwakeState.parse(output)
-        snapshot.set(.stayAwake, awake.map { .bool(!$0.stayAwake.isEmpty) })
-        snapshot.set(.screen, awake.map { .text($0.screen.rawValue) })
+        let stayOn = AndroidAwakeState.value(of: "mStayOnWhilePluggedInSetting", in: output).flatMap { Int($0) }
+        snapshot.set(.stayAwake, stayOn.map { .bool(!PowerSources(rawValue: $0).isEmpty) })
+        let wakefulness = AndroidAwakeState.value(of: "mWakefulness", in: output).flatMap(AndroidAwakeState.screenPower)
+        let display = AndroidAwakeState.value(of: "Display Power: state", in: output)
+        snapshot.set(.screen, wakefulness.map { .text(AndroidAwakeState.screenPower($0, display: display).rawValue) })
         return snapshot
     }
 

@@ -106,6 +106,17 @@ struct AndroidSettingsSnapshotTests {
         #expect(snapshot[.screen] == .text("dozing"))
     }
 
+    @Test("the screen and stay awake need only the power lines, and a dark panel reads off while wakefulness says awake")
+    func powerLinesOnly() {
+        let power = "  mWakefulness=Awake\n  mStayOnWhilePluggedInSetting=0\nDisplay Power: state=OFF\n"
+        let snapshot = AndroidSettingsSnapshot.parse(Self.output(awake: power))
+        #expect(snapshot[.screen] == .text("off"))
+        #expect(snapshot[.stayAwake] == .bool(false))
+        #expect(snapshot.unreadable.isEmpty)
+        #expect(!AndroidSettingsSnapshot.script.contains("lock_settings"))
+        #expect(!AndroidSettingsSnapshot.script.contains("window policy"))
+    }
+
     @Test("the script reads only the fixed keys, each a plain settings name, and writes nothing")
     func fixedScript() {
         #expect(AndroidSettingsSnapshot.sources.map(\.key) == [

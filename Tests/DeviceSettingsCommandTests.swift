@@ -53,6 +53,9 @@ struct DeviceSettingsCommandTests {
         #expect(snapshot.unreadableInOrder == [.fontScale, .stayAwake])
         snapshot.set(.fontScale, .number(1.15))
         #expect(snapshot.unreadableInOrder == [.stayAwake])
+        snapshot.set(.fontScale, .bool(true))
+        #expect(snapshot[.fontScale] == nil)
+        snapshot.set(.fontScale, .number(1.15))
         #expect(DeviceSettingsReport.snapshot(snapshot, on: Self.emulator).hasSuffix(#""stayAwake":null,"screen":null},"unreadable":["stayAwake"]}"#))
     }
 
@@ -98,7 +101,7 @@ struct DeviceSettingsCommandTests {
         snapshot.set(.windowAnimationScale, nil)
         let output = DeviceSettingsCommand.output(snapshot, json: true, on: Self.emulator)
         #expect(output.text.hasPrefix("{") && !output.text.contains("\n"))
-        #expect(output.notices.map(\.agentText) == ["Note: emulator-5554 gave windowAnimationScale in a form Offsider does not recognise, so it reads null."])
+        #expect(output.notices.map(AgentRenderer.notice) == ["Warning: emulator-5554 gave windowAnimationScale in a form Offsider does not recognise, so it reads null.\n"])
         #expect(DeviceSettingsCommand.output(Self.simulatorSnapshot, json: false, on: Self.simulator).notices.isEmpty)
     }
 
