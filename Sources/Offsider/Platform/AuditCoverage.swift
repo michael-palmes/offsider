@@ -75,6 +75,9 @@ enum AuditCoverage: String, Sendable {
         "run start": .none,
         "run stop": .none,
         "run status": .none,
+        "xcode show": .none,
+        "xcode use": .none,
+        "xcode reset": .none,
         "rn open": .routed,
         "rn devmenu": .routed,
         "rn tools off": .routed,
@@ -89,6 +92,7 @@ enum AuditCoverage: String, Sendable {
         "session stop": .own,
         "device-session serve": .own,
         "android-session serve": .own,
+        "agent-hook claude": .own,
     ]
 
     /// Command files that ask the gate about a device only to label a row, and send it nothing.

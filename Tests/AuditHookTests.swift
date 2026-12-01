@@ -399,7 +399,7 @@ struct AuditCoverageTests {
             let routes = ["DeviceRouter.route", "DeviceRouter.Route", "routeForInput"].contains { text.contains($0) }
             guard asksGate, !routes else { continue }
             direct.insert(file.lastPathComponent)
-            let records = text.contains("CommandScope.current.audit") || text.contains("SessionAudit.")
+            let records = text.contains("CommandScope.current.audit") || text.contains("SessionAudit.") || text.contains("AuditTrail.live")
             #expect(records || AuditCoverage.readOnlyFiles.contains(file.lastPathComponent), "\(file.lastPathComponent) reads the device gate and leaves no audit record")
         }
         #expect(direct.count >= 5 && AuditCoverage.readOnlyFiles.isSubset(of: direct))
@@ -408,7 +408,7 @@ struct AuditCoverageTests {
     @Test("the commands that note their own records are the ones whose files do")
     func ownCommandsRecord() throws {
         let files = ["doctor": "Doctor.swift", "unlock-code": "UnlockCode.swift", "runner stop": "Runner.swift", "session stop": "Session.swift",
-                     "device-session serve": "DeviceSession.swift", "android-session serve": "AndroidSession.swift"]
+                     "device-session serve": "DeviceSession.swift", "android-session serve": "AndroidSession.swift", "agent-hook claude": "AgentHook.swift"]
         for (command, file) in files {
             #expect(AuditCoverage.table[command] == .own, "\(command)")
             let text = try String(contentsOf: Self.commands.appendingPathComponent(file), encoding: .utf8)

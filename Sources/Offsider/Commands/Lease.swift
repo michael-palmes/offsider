@@ -12,11 +12,11 @@ struct LeaseCommand: AsyncParsableCommand {
         A lease is a label and an expiry kept under the device's stable name (an AVD name, a phone serial or a UDID), \
         so it survives an emulator restart on another serial; a shut-down AVD can be leased by name. `set` fails with \
         exit 8 (device_leased) while another label holds a live lease, unless --force; the same label renews it. \
-        A label is 1 to 200 characters and is never shortened, since OFFSIDER_LEASE must match it exactly. \
+        A label is 1 to 200 characters and is never shortened, since --lease (or OFFSIDER_LEASE) must match it exactly. \
         `set` records the session it runs in (the agent or terminal above its shell), so `doctor --device` passes \
-        for any later command of that session and warns for any other. When OFFSIDER_LEASE is set it decides \
+        for any later command of that session and warns for any other. When --lease or OFFSIDER_LEASE is set it decides \
         instead, passing only for a matching label. `devices` shows leases. `check` is a read-only snapshot: \
-        exit 0 when the device is free or this session's (by session, --label or OFFSIDER_LEASE), exit 8 \
+        exit 0 when the device is free or this session's (by session, --label, --lease or OFFSIDER_LEASE), exit 8 \
         (device_leased) while another session's lease is live, even when that session has ended; only `set` claims \
         a device atomically. For a UDID or an AVD name it reads only the lease file and the process table.
 
@@ -38,7 +38,7 @@ struct LeaseCommand: AsyncParsableCommand {
     @Argument(help: ArgumentHelp("set, release, show or check.", valueName: "action"))
     var action: String
 
-    @Option(name: .customLong("label"), help: ArgumentHelp("With set: who holds the device, 1 to 200 characters, kept whole. With check: the label that counts as this session's.", valueName: DeviceLease.labelValueName))
+    @Option(name: .customLong("label"), help: ArgumentHelp("With set: who holds the device, 1 to 200 characters, kept whole (default --lease). With check: the label that counts as this session's.", valueName: DeviceLease.labelValueName))
     var label: String?
 
     @Option(name: .customLong("ttl"), help: ArgumentHelp("With set: minutes until the lease lapses, from 1 to 1440 (default 240).", valueName: "minutes"))
@@ -64,7 +64,7 @@ struct LeaseCommand: AsyncParsableCommand {
             throw ValidationError(DeviceLease.labelRefusal(label))
         }
         if parsed == .set {
-            guard let label else { throw ValidationError("lease set needs --label <text>, such as --label 'PR 123 review'.") }
+            guard let label = setLabel else { throw ValidationError("lease set needs --label <text>, such as --label 'PR 123 review'.") }
             guard DeviceLease.validLabel(label) != nil else { throw ValidationError(DeviceLease.labelRefusal(label)) }
             if let ttl, !DeviceLease.minutes.contains(ttl) { throw ValidationError("--ttl must be from 1 to 1440 minutes; got \(ttl).") }
         }
@@ -77,6 +77,9 @@ struct LeaseCommand: AsyncParsableCommand {
         }
         return parsed
     }
+
+    /// `set`'s label: `--label`, else the `--lease` every command takes.
+    var setLabel: String? { label ?? DeviceLeaseRules.optionLabel }
 
     /// `show` lists every lease unless --device names one, so OFFSIDER_DEVICE never narrows it.
     var device: String? {
@@ -95,7 +98,7 @@ struct LeaseCommand: AsyncParsableCommand {
             return
         }
         let result = try Self.result(
-            try parsedAction(), target: target, label: label.flatMap(DeviceLease.validLabel), minutes: ttl ?? DeviceLease.defaultMinutes,
+            try parsedAction(), target: target, label: setLabel.flatMap(DeviceLease.validLabel), minutes: ttl ?? DeviceLease.defaultMinutes,
             force: force, json: json, store: store, now: Date(), pid: getppid(), owner: ProcessAncestry.owner(from: getppid(), in: .live)
         )
         if try parsedAction() == .set, let target, target.platform == .android, await Self.atBootPIN(target.key) {
@@ -157,8 +160,8 @@ struct LeaseCommand: AsyncParsableCommand {
             let quoted = DeviceLeaseRules.shellQuoted(label)
             let leased = "\(verb) \(target.key) to '\(label)' until \(DeviceLeaseRules.clock(lease.expires))"
             let text = lease.owner.map { owner in
-                "\(leased) for this session (\(owner.name), pid \(owner.pid)); `offsider doctor` recognises it from any command this session runs. From another session, set OFFSIDER_LEASE=\(quoted)."
-            } ?? "\(leased). Run later commands as `OFFSIDER_LEASE=\(quoted) offsider …` so `offsider doctor` knows this session holds it."
+                "\(leased) for this session (\(owner.name), pid \(owner.pid)); `offsider doctor` recognises it from any command this session runs. From another session, add --lease \(quoted) to each command."
+            } ?? "\(leased). Add --lease \(quoted) to later commands so `offsider doctor` knows this session holds it."
             return (text, StartPersonView.leased(target.key, lease: lease, renewed: renewing, agentText: text))
         case .release:
             guard let target else { throw ValidationError(DeviceDefault.missingMessage) }
@@ -184,19 +187,19 @@ struct LeaseCommand: AsyncParsableCommand {
         }
     }
 
-    /// `check` as the command runs it: `--label` wins over OFFSIDER_LEASE, and under `--json` the one object is written before a failure that then adds only its exit code.
+    /// `check` as the command runs it: `--label` wins over `--lease`, then OFFSIDER_LEASE, and under `--json` the one object is written before a failure that then adds only its exit code.
     static func runCheck(
         _ target: (platform: DevicePlatform, key: String), label: String?, environment: [String: String], json: Bool,
         store: DeviceLeaseStore, now: Date, selfPID: Int32, processes: ProcessTable, write: (String) -> Void
     ) throws {
-        let sessionLabel = label.flatMap(DeviceLease.validLabel) ?? environment[DeviceLeaseRules.sessionVariable]
+        let sessionLabel = label.flatMap(DeviceLease.validLabel) ?? DeviceLeaseRules.sessionLabel(environment: environment)
         let checked = check(target, label: sessionLabel, json: json, store: store, now: now, selfPID: selfPID, processes: processes)
         if !checked.output.isEmpty { write(checked.output) }
         guard let failure = checked.failure else { return }
         throw json ? ReportedFailure(underlying: failure, exitCode: failure.exitCode) : failure
     }
 
-    /// `check`'s output and, when another session's lease is live, the `device_leased` failure; `label` is `--label` or OFFSIDER_LEASE.
+    /// `check`'s output and, when another session's lease is live, the `device_leased` failure; `label` is `--label`, `--lease` or OFFSIDER_LEASE.
     static func check(
         _ target: (platform: DevicePlatform, key: String), label: String?, json: Bool, store: DeviceLeaseStore, now: Date, selfPID: Int32, processes: ProcessTable
     ) -> (output: String, failure: CLIError?) {
@@ -209,7 +212,7 @@ struct LeaseCommand: AsyncParsableCommand {
         if let lease, let ownership, ownership != .thisSession {
             let span = "since \(DeviceLeaseRules.clock(lease.created)), until \(DeviceLeaseRules.clock(lease.expires))"
             let holder: String
-            var next = "Choose another device from `offsider devices`, or pass --label (or set OFFSIDER_LEASE) if the lease is yours."
+            var next = "Choose another device from `offsider devices`, or pass --lease with its label if the lease is yours."
             switch ownership {
             case .ended(let owner):
                 ownerEnded = true
@@ -219,8 +222,8 @@ struct LeaseCommand: AsyncParsableCommand {
                 holder = "by another session (\(owner.name), pid \(owner.pid))"
             case .otherLabel:
                 // The label decides before the session does, so the lease may still be this session's.
-                holder = "under another label than '\((label ?? "").trimmingCharacters(in: .whitespaces))' (--label or OFFSIDER_LEASE)"
-                next = "If the lease is yours, pass its label with --label or set OFFSIDER_LEASE to it; otherwise choose another device from `offsider devices`."
+                holder = "under another label than '\((label ?? "").trimmingCharacters(in: .whitespaces))' (--label, --lease or OFFSIDER_LEASE)"
+                next = "If the lease is yours, pass its label with --lease; otherwise choose another device from `offsider devices`."
             default:
                 holder = "by another session"
             }
