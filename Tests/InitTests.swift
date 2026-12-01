@@ -130,7 +130,7 @@ struct InitTests {
         let count = AgentPermissionRules.rules.count
 
         let first = try await TestHelpers.runOffsiderCommand("init --client claude", environment: ["HOME": home.path])
-        #expect(first.output.contains("Rules added to ~/.claude/settings.json (\(count) new)"))
+        #expect(first.output.contains("Rules added to ~/.claude/settings.json (\(count) new, agent hook set)"))
         #expect(!first.output.contains(".codex"), "only the chosen client gets rules")
         #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".codex/rules").path))
         #expect(first.output.hasSuffix("Next: offsider doctor\n"))
@@ -196,7 +196,7 @@ struct InitTests {
         #expect(FileManager.default.fileExists(atPath: codex.path))
 
         let claude = try await TestHelpers.runOffsiderCommand("init --client claude --uninstall", environment: ["HOME": home.path])
-        #expect(claude.output.contains("Removed \(AgentPermissionRules.rules.count) Offsider rules from ~/.claude/settings.json"))
+        #expect(claude.output.contains("Removed \(AgentPermissionRules.rules.count) Offsider rules and the agent hook from ~/.claude/settings.json"))
         #expect(FileManager.default.fileExists(atPath: codex.path), "only the chosen client's rules go")
         let agents = try await TestHelpers.runOffsiderCommand("init --client agents --uninstall", environment: ["HOME": home.path])
         #expect(agents.output.contains("Removed \(AgentPermissionRules.codexRules.count) Offsider rules from ~/.codex/rules/offsider.rules"))
