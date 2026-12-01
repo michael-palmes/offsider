@@ -66,9 +66,9 @@ struct ManagedHarnessTests {
     @Test("rules deployed through the profile count as deployed, and a profile without them does not")
     func profileRestoresRules() {
         let lock = ["com.anthropic.claudecode:allowManagedPermissionRulesOnly": ManagedPreferenceValue.bool(true)]
-        let carried = ManagedHarness.read(Self.probe(forced: lock, profileRules: ["ask": AgentPermissionRules.patterns(.ask)]))
+        let carried = ManagedHarness.read(Self.probe(forced: lock, profileRules: ["ask": AgentPermissionRules.patterns(.ask), "deny": AgentPermissionRules.patterns(.deny)]))
         #expect(!carried.rulesDropped && carried.claudeManaged)
-        let partial = ManagedHarness.read(Self.probe(forced: lock, profileRules: ["ask": Array(AgentPermissionRules.patterns(.ask).dropLast())]))
+        let partial = ManagedHarness.read(Self.probe(forced: lock, profileRules: ["ask": Array(AgentPermissionRules.patterns(.ask).dropLast()), "deny": AgentPermissionRules.patterns(.deny)]))
         #expect(partial.rulesDropped)
         let rulesOnly = ManagedHarness.read(Self.probe(profileRules: ["ask": AgentPermissionRules.patterns(.ask)]))
         #expect(rulesOnly.claudeManaged && rulesOnly.doctorVerdict.status == .pass)
@@ -151,10 +151,11 @@ struct ManagedHarnessTests {
         #expect(empty.codexManaged && empty.codexLacksRules)
     }
 
-    @Test("the Claude Code fragment is the ask rules init installs, as one settings document")
+    @Test("the Claude Code fragment is the rules and agent hook init installs, as one settings document")
     func claudeFragment() throws {
         let json = try #require(JSONSerialization.jsonObject(with: Data(ManagedHarness.claudeFragment().utf8)) as? [String: Any])
-        #expect(Array(json.keys) == ["permissions"])
+        #expect(Set(json.keys) == ["permissions", "hooks"])
+        #expect(ManagedHarness.claudeFragment().contains("\"/opt/homebrew/bin/offsider agent-hook claude\""))
         let permissions = try #require(json["permissions"] as? [String: [String]])
         #expect(permissions["ask"] == AgentPermissionRules.patterns(.ask))
         #expect(permissions["deny"] == (AgentPermissionRules.patterns(.deny).isEmpty ? nil : AgentPermissionRules.patterns(.deny)))

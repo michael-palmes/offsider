@@ -16,22 +16,23 @@ struct AgentPermissionRulesTests {
         return block.compactMapValues { $0 as? [String] }
     }
 
-    @Test("nothing is denied, and the commands that change a login, a permission or reach a device directly ask")
+    @Test("only raw adb and devicectl ask; the person-only flags deny; no Offsider command asks, as the agent hook decides those")
     func ruleSets() {
         let ask = AgentPermissionRules.patterns(.ask)
-        #expect(AgentPermissionRules.patterns(.deny).isEmpty)
-        for pattern in ["Bash(offsider credential add*)", "Bash(offsider permission*)", "Bash(offsider type --file*)", "Bash(offsider unlock-code remove*)",
-                        "Bash(offsider screenshot --no-mask-secure*)", "Bash(offsider batch --no-mask-secure*)", "Bash(adb *)", "Bash(devicectl *)", "Bash(xcrun devicectl *)"] {
-            #expect(ask.contains(pattern))
+        let deny = AgentPermissionRules.patterns(.deny)
+        #expect(Set(ask) == ["Bash(adb *)", "Bash(*/adb *)", "Bash(devicectl *)", "Bash(*/devicectl *)", "Bash(xcrun devicectl *)", "Bash(*/xcrun devicectl *)"])
+        #expect(deny.allSatisfy { $0.hasPrefix("Bash(offsider ") })
+        for pattern in ["Bash(offsider screenshot --no-mask-secure*)", "Bash(offsider batch --no-mask-secure*)", "Bash(offsider logs --no-redact*)", "Bash(offsider describe-ui --raw-source*)"] {
+            #expect(deny.contains(pattern))
         }
-        #expect(ask == ask.sorted())
+        #expect(ask == ask.sorted() && deny == deny.sorted())
         #expect(AgentPermissionRules.rules.allSatisfy { !$0.reason.isEmpty && !$0.reason.contains("\"") && !$0.reason.contains("\u{2014}") })
     }
 
-    @Test("an agent can read the help of every person-only command, and login needs no prompt", arguments: [
-        "offsider devices add --help", "offsider credential join --help", "offsider unlock-code --help", "offsider unlock-code set --help",
-        "offsider runner build --register-device --help", "offsider wake --unlock --help", "offsider describe-ui --raw-source --help",
-        "offsider login dev --device 00000000-0000-0000-0000-000000000001",
+    @Test("no rule matches the person-only commands the hook passes for help or a plan, a login, or the commands that used to ask", arguments: [
+        "offsider devices add --help", "offsider devices add --plan --json", "offsider credential join --help", "offsider unlock-code --help", "offsider unlock-code set --help",
+        "offsider runner build --register-device --help", "offsider wake --unlock --help", "offsider login dev --device 00000000-0000-0000-0000-000000000001",
+        "offsider credential signed-out --app com.example.app", "offsider permission grant camera --app com.example.app", "offsider type --file note.txt",
     ])
     func helpStaysReadable(command: String) {
         #expect(!matches(command, AgentPermissionRules.rules.map(\.claudePattern)))
@@ -41,23 +42,25 @@ struct AgentPermissionRulesTests {
     @Test("init takes out every rule it used to deny, and the old login ask, once; a person's own lists keep theirs")
     func olderRulesComeOut() throws {
         let denied = AgentPermissionRules.replacedRules.filter { $0.decision == .deny }.map(\.claudePattern)
-        #expect(denied.count == 6)
+        #expect(denied.count == 5)
         let older = Data(#"{"permissions": {"deny": \#(json(denied + ["Bash(rm -rf*)"])), "ask": ["Bash(offsider login*)"]}}"#.utf8)
         let merge = try AgentPermissionRules.merge(.claudeCode, existing: older)
         let rules = try permissions(merge.content)
-        #expect(rules["deny"] == ["Bash(rm -rf*)"])
+        #expect(rules["deny"] == ["Bash(rm -rf*)"] + AgentPermissionRules.patterns(.deny))
         #expect(rules["ask"]?.contains("Bash(offsider login*)") == false)
-        #expect(merge.replaced == 7)
+        #expect(merge.replaced == 6)
         #expect(try AgentPermissionRules.merge(.claudeCode, existing: merge.content) == AgentPermissionRules.Merge(content: nil, added: 0))
 
         let allowed = try AgentPermissionRules.merge(.claudeCode, existing: Data(#"{"permissions": {"allow": ["Bash(offsider login*)"]}}"#.utf8))
         #expect(try permissions(allowed.content)["allow"] == ["Bash(offsider login*)"])
 
-        let codex = AgentPermissionRules.codexHeader + AgentPermissionRules.replacedRules.dropFirst().map { $0.codexRule + "\n" }.joined()
+        let earlier = AgentPermissionRules.replacedRules.dropFirst().filter { !$0.codex.isEmpty }
+        let codex = AgentPermissionRules.codexHeader + earlier.map { $0.codexRule + "\n" }.joined()
         let cleaned = try AgentPermissionRules.merge(.codex, existing: Data(codex.utf8))
         let text = String(decoding: try #require(cleaned.content), as: UTF8.self)
-        #expect(cleaned.replaced == 7)
-        #expect(!text.contains("forbidden") && !text.contains(#""offsider", "login""#))
+        #expect(cleaned.replaced == earlier.count)
+        #expect(!text.contains(#""offsider", "login""#) && !text.contains(#""offsider", "permission""#) && !text.contains(#""devices", "add""#))
+        #expect(!text.contains(#"decision="prompt", justification="Captures"#))
     }
 
     /// The `Bash(...)` patterns in `lists` that match `command` as Claude Code's prefix rules do.
@@ -65,66 +68,55 @@ struct AgentPermissionRulesTests {
         patterns.contains { pattern in AgentPermissionRules.commandPrefix(pattern).map { command.hasPrefix($0) } ?? false }
     }
 
-    @Test("every credential action that writes asks for both agents; status reads and join refuses by itself")
-    func credentialWritesAsk() {
-        let guarded = AgentPermissionRules.patterns(.ask)
+    @Test("no credential action meets a rule for either agent; the hook decides them by the device")
+    func credentialActionsLeftToTheHook() {
         let actions = ["add"] + CredentialCommand.Action.allCases.map(\.rawValue)
         for action in actions {
             let command = "offsider credential \(action) --app com.example.app"
-            let codex = AgentPermissionRules.codexRules.contains { ["offsider", "credential", action, "--app"].starts(with: $0.codex) }
-            #expect(matches(command, guarded) == !["status", "join"].contains(action), "\(command)")
-            #expect(codex == !["status", "join"].contains(action), "Codex: \(command)")
+            #expect(!matches(command, AgentPermissionRules.rules.map(\.claudePattern)), "\(command)")
+            #expect(!AgentPermissionRules.codexRules.contains { ["offsider", "credential", action, "--app"].starts(with: $0.codex) }, "Codex: \(command)")
         }
     }
 
-    @Test("Offsider's earlier broad credential rule gives way to the narrow ones, once, unless the person moved it")
-    func broadCredentialRuleReplaced() throws {
-        let broad = "Bash(offsider credential*)"
-        let narrow = AgentPermissionRules.patterns(.ask).filter { $0.hasPrefix("Bash(offsider credential ") }
-        #expect(narrow.count == 5)
-        let older = Data(#"{"permissions": {"ask": ["Bash(git push*)", "Bash(offsider credential*)"]}}"#.utf8)
+    @Test("Offsider's earlier credential asks come out, once, and a rule the person moved stays theirs")
+    func credentialAsksReplaced() throws {
+        let earlier = ["Bash(offsider credential*)", "Bash(offsider credential add*)", "Bash(offsider credential signed-out*)", "Bash(offsider permission*)"]
+        let older = Data(#"{"permissions": {"ask": \#(json(["Bash(git push*)"] + earlier))}}"#.utf8)
         let merge = try AgentPermissionRules.merge(.claudeCode, existing: older)
         let ask = try #require(try permissions(merge.content)["ask"])
-        #expect(!ask.contains(broad))
+        #expect(earlier.allSatisfy { !ask.contains($0) })
         #expect(ask.first == "Bash(git push*)")
-        #expect(narrow.allSatisfy(ask.contains))
-        #expect(merge.replaced == 1)
+        #expect(merge.replaced == earlier.count)
         #expect(merge.added == AgentPermissionRules.rules.count)
-        #expect(AgentPermissionRules.resultLine(path: "~/.claude/settings.json", added: merge.added, replaced: merge.replaced) == "Rules added to ~/.claude/settings.json (\(merge.added) new, 1 older replaced)")
+        #expect(AgentPermissionRules.resultLine(path: "~/.claude/settings.json", added: merge.added, replaced: merge.replaced) == "Rules added to ~/.claude/settings.json (\(merge.added) new, \(earlier.count) older replaced)")
         #expect(try AgentPermissionRules.merge(.claudeCode, existing: merge.content) == AgentPermissionRules.Merge(content: nil, added: 0))
 
         for list in ["allow", "deny"] {
-            let moved = try AgentPermissionRules.merge(.claudeCode, existing: Data(#"{"permissions": {"\#(list)": ["Bash(offsider credential*)"]}}"#.utf8))
-            let rules = try permissions(moved.content)
-            #expect(rules[list]?.first == broad, "the person's own list keeps it")
-            #expect(rules["ask"]?.contains { narrow.contains($0) } == false, "\(list) stands for the narrow rules")
+            let moved = try AgentPermissionRules.merge(.claudeCode, existing: Data(#"{"permissions": {"\#(list)": ["Bash(offsider permission*)"]}}"#.utf8))
+            #expect(try permissions(moved.content)[list]?.first == "Bash(offsider permission*)", "the person's own \(list) keeps it")
         }
-
-        let both = try AgentPermissionRules.merge(.claudeCode, existing: Data(#"{"permissions": {"allow": ["Bash(offsider credential*)"], "ask": ["Bash(offsider credential*)"]}}"#.utf8))
-        let rules = try permissions(both.content)
-        #expect(rules["allow"] == [broad])
-        #expect(narrow.allSatisfy { rules["ask"]?.contains($0) == true }, "init's ask outranked the allow, so the narrow asks take its place")
     }
 
     @Test("a person's rules that ask or deny at least as much count as present, in any spelling; a weaker or broad allow does not")
     func coveringRulesCount() throws {
-        let theirs = AgentPermissionRules.rules.map { rule in
-            rule.claude.hasPrefix("offsider credential ") && rule.decision == .ask ? "Bash(\(rule.claude.dropLast()):*)" : rule.claudePattern
-        }
+        let respelt = { (rule: AgentPermissionRules.Rule) in rule.claude.hasPrefix("offsider ") && rule.claude.hasSuffix("*") ? "Bash(\(rule.claude.dropLast()):*)" : rule.claudePattern }
         let all = AgentPermissionRules.rules.map(\.claudePattern)
-        let narrowed = Data(#"{"permissions": {"ask": \#(json(theirs))}}"#.utf8)
-        #expect(theirs != AgentPermissionRules.patterns(.ask), "the credential rules are spelt the person's way")
+        let deny = AgentPermissionRules.rules.filter { $0.decision == .deny }.map(respelt)
+        let narrowed = Data(#"{"permissions": {"deny": \#(json(deny)), "ask": \#(json(AgentPermissionRules.patterns(.ask)))}}"#.utf8)
+        #expect(deny != AgentPermissionRules.patterns(.deny), "the deny rules are spelt the person's way")
         #expect(try AgentPermissionRules.merge(.claudeCode, existing: narrowed) == AgentPermissionRules.Merge(content: nil, added: 0))
 
         let broadAllow = try AgentPermissionRules.merge(.claudeCode, existing: Data(#"{"permissions": {"allow": ["Bash(offsider*)"]}}"#.utf8))
         #expect(broadAllow.added == all.count, "an allow never stands in for a rule")
         let deniedAll = Data(#"{"permissions": {"deny": ["Bash(offsider *)"]}}"#.utf8)
         #expect(try AgentPermissionRules.merge(.claudeCode, existing: deniedAll).added == all.filter { !$0.hasPrefix("Bash(offsider ") }.count)
+        let askedAll = Data(#"{"permissions": {"ask": ["Bash(offsider *)"]}}"#.utf8)
+        #expect(try AgentPermissionRules.merge(.claudeCode, existing: askedAll).added == all.count, "an ask never stands in for a deny")
     }
 
     @Test("a person's exact Codex line decides its rule, whichever way they changed it, and init adds no prompt over it", arguments: [
-        (#"pattern=["offsider", "credential", "add"], decision="allow""#, #"pattern=["offsider", "credential", "add"], decision="prompt""#),
-        (#"pattern=["offsider", "permission"], decision="forbidden""#, #"pattern=["offsider", "permission"], decision="prompt""#),
+        (#"pattern=["offsider", "logs", "--no-redact"], decision="allow""#, #"pattern=["offsider", "logs", "--no-redact"], decision="forbidden""#),
+        (#"pattern=["adb"], decision="forbidden""#, #"pattern=["adb"], decision="prompt""#),
     ])
     func codexExactEditDecides(line: String, added: String) throws {
         let edited = AgentPermissionRules.codexHeader + "prefix_rule(\(line), justification=\"mine\")\n"
@@ -153,43 +145,37 @@ struct AgentPermissionRulesTests {
         #expect(!AgentPermissionRules.printedJSON().contains("pattern=[]"))
     }
 
-    @Test("the loosening flags a person gate does not stop ask first")
-    func looseningFlagsAsk() {
-        let ask = AgentPermissionRules.patterns(.ask)
-        for pattern in ["Bash(offsider record-video --unmasked*)", "Bash(offsider stream-video --unmasked*)", "Bash(offsider logs --no-redact*)", "Bash(offsider rn logbox * --no-redact*)", "Bash(offsider batch *type --file*)"] {
-            #expect(ask.contains(pattern))
+    @Test("the flags only a person may pass are denied for Claude Code and forbidden for Codex where it can match them")
+    func personOnlyFlagsDeny() {
+        let deny = AgentPermissionRules.patterns(.deny)
+        for pattern in ["Bash(offsider record-video --unmasked*)", "Bash(offsider stream-video --unmasked*)", "Bash(offsider logs --no-redact*)", "Bash(offsider rn logbox * --no-redact*)"] {
+            #expect(deny.contains(pattern))
         }
+        #expect(AgentPermissionRules.codexRules.filter { $0.decision == .deny }.allSatisfy { $0.codexRule.contains(#"decision="forbidden""#) })
+        #expect(AgentPermissionRules.codexRules.filter { $0.decision == .ask }.allSatisfy { ["adb", "devicectl", "xcrun"].contains($0.codex[0]) })
     }
 
     private func json(_ patterns: [String]) -> String {
         "[" + patterns.map { "\"\($0)\"" }.joined(separator: ", ") + "]"
     }
 
-    @Test("Codex's earlier credential line is replaced by the narrow ones, and a person's broader prompt or moved line counts")
+    @Test("Codex's earlier credential and permission prompts come out, a comment decides nothing, and a moved line stays")
     func codexCredentialRules() throws {
         let older = AgentPermissionRules.codexHeader + #"prefix_rule(pattern=["offsider", "credential"], decision="prompt", justification="Saves, shares or removes test passwords.")"# + "\n"
+            + #"prefix_rule(pattern=["offsider", "permission"], decision="prompt", justification="Grants or revokes app permissions that outlive the command.")"# + "\n"
         let merge = try AgentPermissionRules.merge(.codex, existing: Data(older.utf8))
         let text = String(decoding: try #require(merge.content), as: UTF8.self)
-        #expect(!text.contains(#"pattern=["offsider", "credential"], decision"#))
-        #expect(text.contains(#"prefix_rule(pattern=["offsider", "credential", "remove"], decision="prompt""#))
+        #expect(!text.contains(#""offsider", "credential""#) && !text.contains(#""offsider", "permission""#))
         #expect(merge.added == AgentPermissionRules.codexRules.count)
-        #expect(merge.replaced == 1)
+        #expect(merge.replaced == 2)
         #expect(try AgentPermissionRules.merge(.codex, existing: merge.content).added == 0)
 
         let commented = AgentPermissionRules.codexHeader + #"# prefix_rule(pattern=["offsider"], decision="forbidden")"# + "\n"
         #expect(try AgentPermissionRules.merge(.codex, existing: Data(commented.utf8)).added == AgentPermissionRules.codexRules.count, "a comment decides nothing")
 
-        for decision in ["forbidden", "allow"] {
-            let moved = older.replacingOccurrences(of: #"decision="prompt""#, with: #"decision="\#(decision)""#)
-            let kept = try AgentPermissionRules.merge(.codex, existing: Data(moved.utf8))
-            let keptText = String(decoding: try #require(kept.content), as: UTF8.self)
-            #expect(keptText.hasPrefix(moved))
-            #expect(!keptText.contains(#""credential", "add"]"#), "decision \(decision)")
-        }
-
-        let both = older + #"prefix_rule(pattern=["offsider", "credential"], decision="allow")"# + "\n"
-        let replaced = String(decoding: try #require(try AgentPermissionRules.merge(.codex, existing: Data(both.utf8)).content), as: UTF8.self)
-        #expect(replaced.contains(#"prefix_rule(pattern=["offsider", "credential", "add"], decision="prompt""#), "the prompt outranked the allow, so the narrow prompts take its place")
+        let moved = older.replacingOccurrences(of: #"decision="prompt""#, with: #"decision="allow""#)
+        let kept = String(decoding: try #require(try AgentPermissionRules.merge(.codex, existing: Data(moved.utf8)).content), as: UTF8.self)
+        #expect(kept.hasPrefix(moved))
     }
 
     @Test("an agent counts as installed only when its own folder exists")
@@ -221,7 +207,7 @@ struct AgentPermissionRulesTests {
 
         let rules = try permissions(merge.content)
         #expect(rules["allow"] == ["Bash(git status)", "Bash(adb *)"])
-        #expect(rules["deny"] == ["Bash(rm -rf*)"])
+        #expect(rules["deny"] == ["Bash(rm -rf*)"] + AgentPermissionRules.patterns(.deny))
         #expect(rules["ask"]?.contains("Bash(adb *)") == false)
 
         let text = String(decoding: try #require(merge.content), as: UTF8.self)
@@ -242,7 +228,7 @@ struct AgentPermissionRulesTests {
             let merge = try AgentPermissionRules.merge(.claudeCode, existing: existing)
             #expect(merge.added == AgentPermissionRules.rules.count)
             let rules = try permissions(merge.content)
-            #expect(rules["deny"] == nil)
+            #expect(rules["deny"] == AgentPermissionRules.patterns(.deny))
             #expect(rules["ask"] == AgentPermissionRules.patterns(.ask))
         }
     }
@@ -269,17 +255,17 @@ struct AgentPermissionRulesTests {
         #expect((root["big"] as? NSNumber)?.int64Value == 12_345_678_901_234)
     }
 
-    @Test("Codex gets prefix rules that prompt, appended once")
+    @Test("Codex gets prefix rules that prompt before raw tools and forbid person-only flags, appended once")
     func codexRules() throws {
         let merge = try AgentPermissionRules.merge(.codex, existing: nil)
         let text = String(decoding: try #require(merge.content), as: UTF8.self)
         #expect(merge.added == AgentPermissionRules.codexRules.count)
-        #expect(text.contains(#"prefix_rule(pattern=["offsider", "credential", "add"], decision="prompt", justification="#))
-        #expect(!text.contains("forbidden"))
+        #expect(text.contains(#"prefix_rule(pattern=["xcrun", "devicectl"], decision="prompt", justification="#))
+        #expect(text.contains(#"prefix_rule(pattern=["offsider", "screenshot", "--no-mask-secure"], decision="forbidden", justification="#))
         #expect(!text.contains("untrusted"))
         #expect(try AgentPermissionRules.merge(.codex, existing: merge.content).added == 0)
 
-        let edited = text.replacingOccurrences(of: "Saves a test password.", with: "My own words.")
+        let edited = text.replacingOccurrences(of: "Captures password fields unmasked; a person runs it.", with: "My own words.")
             .replacingOccurrences(of: #"prefix_rule(pattern=["adb"], decision="prompt""#, with: "# removed")
         let topUp = try AgentPermissionRules.merge(.codex, existing: Data(edited.utf8))
         #expect(topUp.added == 1, "a reworded justification still counts; the removed adb rule comes back")
@@ -314,7 +300,7 @@ struct AgentPermissionRulesTests {
         try JSONSerialization.data(withJSONObject: root).write(to: claude.appendingPathComponent("settings.json"))
 
         #expect(Init.rulesDoctorVerdict(home: home.path).detail == "Claude Code has an older Offsider rule to replace")
-        #expect(Init.installRules([.claudeCode], home: home.path).lines == ["Rules updated in ~/.claude/settings.json (1 older replaced)"])
+        #expect(Init.installRules([.claudeCode], home: home.path, hookExecutable: "/opt/homebrew/bin/offsider").lines == ["Rules updated in ~/.claude/settings.json (1 older replaced, agent hook set)"])
         #expect(Init.rulesDoctorVerdict(home: home.path).status == .pass)
     }
 
@@ -331,16 +317,16 @@ struct AgentPermissionRulesTests {
         try Data(#"{"theme": "dark"}"#.utf8).write(to: real)
         try FileManager.default.createSymbolicLink(at: claude.appendingPathComponent("settings.json"), withDestinationURL: real)
 
-        let first = Init.installRules([.claudeCode, .codex], home: home.path)
+        let first = Init.installRules([.claudeCode, .codex], home: home.path, hookExecutable: "/opt/homebrew/bin/offsider")
         #expect(first.failures.isEmpty)
-        #expect(first.lines == ["Rules added to ~/.claude/settings.json (\(AgentPermissionRules.rules.count) new)", "Rules added to ~/.codex/rules/offsider.rules (\(AgentPermissionRules.codexRules.count) new)"])
+        #expect(first.lines == ["Rules added to ~/.claude/settings.json (\(AgentPermissionRules.rules.count) new, agent hook set)", "Rules added to ~/.codex/rules/offsider.rules (\(AgentPermissionRules.codexRules.count) new)"])
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: claude.appendingPathComponent("settings.json").path) == real.path)
         #expect(try settings(Data(contentsOf: real))["theme"] as? String == "dark")
         let mode = try FileManager.default.attributesOfItem(atPath: real.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
         #expect(Init.rulesDoctorVerdict(home: home.path).status == .pass)
 
-        let second = Init.installRules([.claudeCode, .codex], home: home.path)
+        let second = Init.installRules([.claudeCode, .codex], home: home.path, hookExecutable: "/opt/homebrew/bin/offsider")
         #expect(second.lines == ["Rules already present in ~/.claude/settings.json", "Rules already present in ~/.codex/rules/offsider.rules"])
     }
 
@@ -353,7 +339,7 @@ struct AgentPermissionRulesTests {
         let original = Data("{\"permissions\": {\"deny\": [}\n".utf8)
         try original.write(to: claude.appendingPathComponent("settings.json"))
 
-        let result = Init.installRules([.claudeCode], home: home.path)
+        let result = Init.installRules([.claudeCode], home: home.path, hookExecutable: "/opt/homebrew/bin/offsider")
         #expect(result.lines.isEmpty)
         #expect(result.failures == ["~/.claude/settings.json is not valid JSON, so it was left as is. Fix it, then run offsider init --rules-only."])
         #expect(try Data(contentsOf: claude.appendingPathComponent("settings.json")) == original)
@@ -363,9 +349,11 @@ struct AgentPermissionRulesTests {
     @Test("removing takes out exactly what merging added, an older rule too, and leaves a rule the person moved")
     func removeUndoesMerge() throws {
         let person = Data(#"{"permissions":{"allow":["Bash(offsider login*)","Bash(git status)"],"ask":["Bash(offsider credential*)"]},"theme":"dark"}"#.utf8)
-        let merged = try #require(try AgentPermissionRules.merge(.claudeCode, existing: person).content)
+        let merged = try #require(try AgentPermissionRules.merge(.claudeCode, existing: person, hookCommand: ClaudeHookSettings.command(executable: "/opt/homebrew/bin/offsider")).content)
+        #expect(String(decoding: merged, as: UTF8.self).contains(ClaudeHookSettings.subcommand))
         let removal = try AgentPermissionRules.remove(.claudeCode, existing: merged)
         let left = String(decoding: try #require(removal.content), as: UTF8.self)
+        #expect(!left.contains(ClaudeHookSettings.subcommand) && !left.contains("\"hooks\""))
         #expect(left.contains("Bash(offsider login*)") && left.contains("Bash(git status)") && left.contains("\"theme\""))
         #expect(!left.contains("Bash(offsider credential*)"))
         #expect(!AgentPermissionRules.rules.contains { left.contains($0.claudePattern) })
