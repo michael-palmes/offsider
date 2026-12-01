@@ -387,6 +387,20 @@ struct AlertCommandTests {
         #expect(result.report?.prompt.title == "Use your saved password for Playground?")
     }
 
+    @Test("a sheet whose header Play services draws and Offsider redacts, with no decline, is named and never tapped")
+    func redactedPasswordSheetWithoutDecline() async {
+        let sheet = UINode(role: .window, id: "android:id/autofill_dialog_picker", frame: FakeUI.frame(0, 1700, 1080, 700), native: .android(AndroidNativeAttributes(resourceId: "android:id/autofill_dialog_picker", package: "android")), children: [
+            Self.saveNode(.text, id: "com.google.android.gms:id/title", label: "Use the password saved for tester@example.com?", frame: FakeUI.frame(40, 1800, 900, 60), package: "com.google.android.gms"),
+            Self.saveNode(.button, id: "android:id/autofill_dialog_yes", label: "Continue", frame: FakeUI.frame(640, 2100, 400, 120)),
+        ])
+        var screen = Self.screen(dialog: [])
+        screen.roots.append(sheet)
+        let result = await Self.run(.deny, on: Self.saveBackend([screen, screen]))
+        #expect(result.sent.isEmpty)
+        #expect(result.failure?.reason == .systemPromptInFront)
+        #expect(result.failure?.userFacingDescription.contains("tester@example.com") == false)
+    }
+
     @Test("the keyboard on screen beside the app does not stop the decline")
     func saveDialogWithKeyboardUp() async {
         var screen = Self.screen(dialog: Self.saveDialog(decline: "Not now"))

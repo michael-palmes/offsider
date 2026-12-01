@@ -123,7 +123,7 @@ public enum SavePrompts {
         guard tree.platform == .android else { return nil }
         for (index, root) in tree.roots.enumerated() {
             let all = root.flattened()
-            guard all.contains(where: { resourceID(of: $0)?.hasPrefix(fillDialogPrefix) == true && package(of: $0) == "android" }) else { continue }
+            guard all.contains(where: isFillDialogNode) else { continue }
             let beneath = tree.roots.enumerated().contains { other in
                 other.offset != index && other.element.role != .keyboard
                     && other.element.flattened().contains { package(of: $0).map { !systemPackages.contains($0) } ?? false }
@@ -132,16 +132,22 @@ public enum SavePrompts {
             let no = all.first { resourceID(of: $0) == fillDeclineID && package(of: $0) == "android" }
             let decline = no.flatMap { node in node.enabled != false && node.normalizedLabel.map { !isLasting($0) } != false && node.frame != nil ? node : nil }
             let list = all.first { resourceID(of: $0) == fillListID }?.frame
-            let title = all.first { node in
+            let shown = all.filter { node in
                 guard node.role == .text || node.role == .header, node.normalizedLabel?.isEmpty == false, let centre = node.frame?.center else { return false }
-                if let list { return !list.contains(centre) }
-                return resourceID(of: node)?.hasSuffix(":id/title") == true
-            }?.normalizedLabel.flatMap(shownTitle)
+                return list.map { !$0.contains(centre) } ?? true
+            }
+            let header = shown.first { $0.role == .header || resourceID(of: $0)?.hasSuffix(":id/title") == true }
+            let title = (header ?? (list == nil ? nil : shown.first))?.normalizedLabel.flatMap(shownTitle)
             var prompt = SavePrompt(title: title, declineLabel: decline?.normalizedLabel, decline: decline?.frame?.center, declineFrame: decline?.frame)
             prompt.kind = .fill
             return prompt
         }
         return nil
+    }
+
+    /// One of the autofill sheet's own nodes: a system id in a window android owns.
+    public static func isFillDialogNode(_ node: UINode) -> Bool {
+        resourceID(of: node)?.hasPrefix(fillDialogPrefix) == true && package(of: node) == "android"
     }
 
     static let playServices = "com.google.android.gms"

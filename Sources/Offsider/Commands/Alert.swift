@@ -287,6 +287,7 @@ struct AlertCommand: AsyncParsableCommand {
             let nodes = root.flattened()
             let holdsPrompt = nodes.contains { node in
                 (prompt.declineFrame != nil && node.frame == prompt.declineFrame) || (prompt.title != nil && node.normalizedLabel == prompt.title)
+                    || (prompt.kind == .fill && SavePrompts.isFillDialogNode(node))
             }
             if !holdsPrompt { apps.formUnion(nodes.compactMap(androidPackage)) }
         }

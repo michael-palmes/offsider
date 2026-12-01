@@ -223,6 +223,14 @@ struct LoginPasswordSheetTests {
         #expect(found.ask.contains(Self.username) == false)
     }
 
+    @Test("a button's own text read before the header never becomes the sheet's title")
+    func titleIsTheHeader() throws {
+        var sheet = Self.sheet()
+        sheet.children.insert(Self.node(.text, label: "No thanks", frame: FakeUI.frame(16, 760, 170, 30)), at: 0)
+        let found = try #require(SavePrompts.fillDialog(in: Self.screen(over: sheet)))
+        #expect(found.title == Self.title)
+    }
+
     @Test("no sheet without an app's window beneath it, none from an app's own ids, and no decline that lasts")
     func readerRefuses() throws {
         let alone = UITree(platform: .android, device: "emulator-5554", roots: [Self.sheet()])
