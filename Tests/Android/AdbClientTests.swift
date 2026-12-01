@@ -128,7 +128,7 @@ struct AdbClientTests {
     }
 
     @Test("an emulator that answers no read in time is named frozen, with the restart as the fix; a phone is not", arguments: [
-        ("emulator-5556", "`uiautomator dump` failed on emulator-5556: no answer within 20 s. Offsider_E2E may be frozen; start it again: `offsider shutdown emulator-5556 && offsider boot Offsider_E2E`.", "offsider shutdown emulator-5556 && offsider boot Offsider_E2E"),
+        ("emulator-5556", "`uiautomator dump` failed on emulator-5556: no answer within 20 s. Offsider_E2E may be frozen; start it again: `offsider shutdown emulator-5556`, then `offsider boot Offsider_E2E`.", "offsider shutdown emulator-5556"),
         ("fakephone01", "`uiautomator dump` failed on fakephone01: no answer within 20 s.", nil),
     ])
     func frozenEmulatorRead(serial: String, message: String, hint: String?) async {

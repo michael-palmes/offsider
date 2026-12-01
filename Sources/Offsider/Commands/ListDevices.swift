@@ -41,7 +41,7 @@ struct ListDevices: AsyncParsableCommand, RunsWithoutSubcommand {
         let (shown, hidden) = Self.applyPolicy(listed, physicalOnly: options.physical, gate: DevicePolicyGate.current)
         let ordered = DeviceListOrder.sorted(shown)
         let devices = Self.withLeases(Self.withHolders(options.booted ? DeviceListOrder.running(ordered) : ordered))
-        let listing = DeviceListing(devices: devices, hiddenPhysical: hidden, skipped: skipped, currentDefault: DeviceDefault.environment())
+        let listing = DeviceListing(devices: devices, hiddenPhysical: hidden, skipped: skipped)
         if options.json {
             console.data(DeviceListRenderer.json(devices, hiddenPhysical: hidden, compact: console.out.profile == .agent))
             DevicesScreen.notices(listing).forEach(console.notice)
@@ -84,7 +84,7 @@ struct ListDevices: AsyncParsableCommand, RunsWithoutSubcommand {
     /// Fills `lease` from each row's stable key, so an emulator's lease follows its AVD across serials, and whether it is this session's.
     static func withLeases(
         _ devices: [DeviceSummary], store: DeviceLeaseStore = DeviceLeaseStore(), now: Date = Date(),
-        sessionLabel: String? = ProcessInfo.processInfo.environment[DeviceLeaseRules.sessionVariable],
+        sessionLabel: String? = DeviceLeaseRules.sessionLabel(environment: ProcessInfo.processInfo.environment),
         processes: ProcessTable = .live, selfPID: Int32 = getpid()
     ) -> [DeviceSummary] {
         var ancestors: [ProcessIdentity]?
