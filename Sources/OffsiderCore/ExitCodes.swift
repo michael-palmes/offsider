@@ -12,4 +12,5 @@ public enum OffsiderExitCode: Int32, CaseIterable, Sendable {
     case deviceBusy = 8
     case toolMissing = 9
     case usage = 64
+    case deadlineExceeded = 124
 }

@@ -81,6 +81,9 @@ enum CommandEffect: String, Sendable {
         "run start": .none,
         "run stop": .none,
         "run status": .none,
+        "xcode show": .none,
+        "xcode use": .none,
+        "xcode reset": .none,
         "rn open": .input,
         "rn devmenu": .input,
         "rn tools off": .input,
@@ -95,6 +98,7 @@ enum CommandEffect: String, Sendable {
         "session stop": .none,
         "device-session serve": .none,
         "android-session serve": .none,
+        "agent-hook claude": .none,
     ]
 
     /// Batch step kinds, so a new step cannot skip the cache rules.

@@ -56,8 +56,8 @@ struct DeveloperDirectoryTrustTests {
         #expect(error?.problem == .notInAppBundle)
         #expect(error?.reason == .xcodeUnusable)
         #expect(error?.failureMessage.hasPrefix("DEVELOPER_DIR points at \(fake.root), which is not the Contents/Developer folder of an Xcode app, so Offsider will not load simulator frameworks or run Xcode tools from it.") == true)
-        let hint = try #require(error?.hint)
-        #expect(hint.hasPrefix("sudo xcode-select -s /Applications/") || hint == XcodeSuggestion.install)
+        #expect(error?.hint == "unset DEVELOPER_DIR")
+        #expect(error?.failureMessage.hasSuffix("DEVELOPER_DIR wins over `offsider xcode use` and xcode-select, so unset it first.") == true)
         #expect(probe.calls.isEmpty)
         #expect(trust.evaluate("/nonexistent/Xcode.app/Contents/Developer") == .failure(.notInAppBundle))
     }
@@ -228,7 +228,7 @@ struct XcodeTrustDoctorRuleTests {
 
     static let installed = [XcodeBundle(path: "/Applications/Xcode-27.0.app", version: "27.0", appleSigned: true)]
 
-    @Test("Apple-signed in /Applications passes; elsewhere or through DEVELOPER_DIR warns; not Apple's fails with the xcode-select fix", arguments: [
+    @Test("Apple-signed in /Applications passes; elsewhere or through DEVELOPER_DIR warns; not Apple's fails with the fix its source allows", arguments: [
         (Result<TrustedDeveloperDirectory, UntrustedDeveloperDirectory.Problem>.success(inApplications), DeveloperDirectorySource.xcodeSelect, CheckStatus.pass),
         (.success(inApplications), .environment, .warn),
         (.success(elsewhere), .xcodeSelect, .warn),
@@ -240,7 +240,7 @@ struct XcodeTrustDoctorRuleTests {
         #expect(verdict.status == status)
         if status == .fail {
             #expect(verdict.detail.contains("/X/Contents/Developer (\(source.rawValue))"))
-            #expect(verdict.hint == "sudo xcode-select -s /Applications/Xcode-27.0.app/Contents/Developer")
+            #expect(verdict.hint == (source == .environment ? "unset DEVELOPER_DIR" : "sudo xcode-select -s /Applications/Xcode-27.0.app/Contents/Developer"))
         }
         if status == .pass { #expect(verdict.hint == nil) }
     }
@@ -256,7 +256,7 @@ struct XcodeTrustDoctorRuleTests {
     @Test("with no Xcode in /Applications, the warnings name the trusted one itself")
     func warningsWithNothingInstalled() {
         let environment = DoctorRules.xcodeTrust(.success(Self.elsewhere), path: Self.elsewhere.resolved, source: .environment, installed: [])
-        #expect(environment.hint == "Unset DEVELOPER_DIR and select Xcode with sudo xcode-select -s /Users/me/Xcode.app/Contents/Developer.")
+        #expect(environment.hint == "Unset DEVELOPER_DIR, then run `offsider xcode use /Users/me/Xcode.app`, or `sudo xcode-select -s /Users/me/Xcode.app/Contents/Developer`.")
         let outside = DoctorRules.xcodeTrust(.success(Self.elsewhere), path: Self.elsewhere.resolved, source: .xcodeSelect, installed: [])
         #expect(outside.hint == "Move Xcode into /Applications, then run sudo xcode-select -s /Applications/Xcode.app/Contents/Developer.")
     }

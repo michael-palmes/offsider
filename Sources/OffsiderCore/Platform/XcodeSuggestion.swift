@@ -46,31 +46,43 @@ public struct XcodeSuggestion: Equatable, Sendable {
     public var install: String { "Install Xcode \(minimumMajor) or later from the Mac App Store or developer.apple.com." }
     /// The fix that needs an administrator password, or the install when there is nothing to select.
     public var select: String { developerDirectory.map { "sudo xcode-select -s \($0)" } ?? install }
-    /// For a CoreDevice too old: select the Xcode and run its first launch, which updates CoreDevice, even when it is already selected.
+    /// For a CoreDevice too old: that Xcode's own first launch, which updates CoreDevice whichever Xcode is selected.
     public var firstLaunch: String {
-        developerDirectory.map { "sudo xcode-select -s \($0) && sudo xcodebuild -runFirstLaunch" } ?? install
+        developerDirectory.map { "sudo \($0)/usr/bin/xcodebuild -runFirstLaunch" } ?? install
     }
-    /// The same choice with no sudo: `export` for a person's shell; for an agent, whose shell forgets it, a prefix on each command.
-    public var environment: String? { environment(for: .current) }
-
-    public func environment(for audience: ErrorAudience) -> String? {
-        developerDirectory.map { audience == .person ? "export DEVELOPER_DIR=\($0)" : "DEVELOPER_DIR=\($0) offsider …" }
+    /// The same choice with no sudo, saved for every later command: one plain call a person or an agent can run.
+    public var saved: String? {
+        developerDirectory.map { "offsider xcode use \(SavedXcode.app(of: $0))" }
     }
 
     /// `message` with the no-sudo choice after it, for a message whose `Try:` line carries `select`.
-    public func adding(to message: String) -> String { adding(to: message, audience: .current) }
+    public func adding(to message: String) -> String {
+        guard let saved else { return message }
+        return "\(message) Without sudo, run `\(saved)` instead."
+    }
 
-    public func adding(to message: String, audience: ErrorAudience) -> String {
-        guard let environment = environment(for: audience) else { return message }
-        return audience == .person ? "\(message) Without sudo, run `\(environment)` instead." : "\(message) Without sudo, run each command as `\(environment)` instead."
+    /// `message` with the fix that works where the Xcode came from: `DEVELOPER_DIR` beats a saved choice, which beats xcode-select.
+    public func adding(to message: String, source: DeveloperDirectorySource) -> String {
+        switch source {
+        case .environment: return "\(message) DEVELOPER_DIR wins over `offsider xcode use` and xcode-select, so unset it first."
+        case .saved: return "\(message) The Xcode saved with `offsider xcode use` wins over xcode-select: " + (saved.map { "run `\($0)`, or " } ?? "") + "run `offsider xcode reset` to go back to xcode-select's."
+        case .xcodeSelect: return adding(to: message)
+        }
+    }
+
+    /// The one command that fixes it where the Xcode came from.
+    public func select(for source: DeveloperDirectorySource) -> String {
+        switch source {
+        case .environment: return "unset DEVELOPER_DIR"
+        case .saved: return saved ?? "offsider xcode reset"
+        case .xcodeSelect: return select
+        }
     }
 
     /// One sentence naming both, for a doctor hint.
-    public var advice: String { advice(for: .current) }
-
-    public func advice(for audience: ErrorAudience) -> String {
-        guard let environment = environment(for: audience) else { return install }
-        return audience == .person ? "Select it with `\(select)`, or without sudo: `\(environment)`." : "Select it with `\(select)`, or without sudo run each command as `\(environment)`."
+    public var advice: String {
+        guard let saved else { return install }
+        return "Select it with `\(select)`, or without sudo: `\(saved)`."
     }
 
     /// Apple-signed bundles, newest version first; `Xcode.app` wins a tie, then the name.

@@ -203,7 +203,7 @@ public enum AndroidDoctorRules {
             let state = booted ? "" : "; the emulator reports it has not finished booting"
             return (.pass, "\(endpoint), \(auth) auth, getStatus \(milliseconds) ms; commands use gRPC\(state)", nil)
         case .failed(let message, let forced):
-            let hint = "Restart the emulator with offsider boot <AVD>, or try OFFSIDER_ANDROID_GRPC_AUTH=jwt."
+            let hint = "Restart the emulator with offsider boot <AVD>" + (ErrorAudience.current == .person ? ", or set OFFSIDER_ANDROID_GRPC_AUTH=jwt in your shell." : ".")
             return forced
                 ? (.fail, "OFFSIDER_ANDROID_TRANSPORT is grpc, but gRPC failed: \(message)", hint)
                 : (.warn, "gRPC failed (\(message)), so \(fallback)", hint)

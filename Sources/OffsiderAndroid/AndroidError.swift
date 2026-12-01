@@ -172,8 +172,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
 
     /// A read an emulator never answered: it is more often frozen than slow, and only starting it again brings it back.
     func frozenEmulator(serial: String, avd: String) -> AndroidError {
-        let restart = "offsider shutdown \(serial) && offsider boot \(avd)"
-        var error = AndroidError(kind, message + " \(avd) may be frozen; start it again: `\(restart)`.", hint: restart)
+        var error = AndroidError(kind, message + " \(avd) may be frozen; start it again: `offsider shutdown \(serial)`, then `offsider boot \(avd)`.", hint: "offsider shutdown \(serial)")
         error.refusedByAdb = refusedByAdb
         return error
     }
@@ -541,7 +540,8 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func helperFailed(_ serial: String, message: String) -> AndroidError {
         AndroidError(
             .helperFailed,
-            "The UiAutomation helper could not read the screen of \(serial) (\(message)). Retry, or set OFFSIDER_ANDROID_TREE=uiautomator to read it another way."
+            "The UiAutomation helper could not read the screen of \(serial) (\(message)). Retry; if it fails again, run `offsider doctor --device \(serial)`."
+                + (ErrorAudience.current == .person ? " OFFSIDER_ANDROID_TREE=uiautomator in your shell reads it another way." : "")
         )
     }
 
@@ -839,7 +839,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     /// `input` has no multi-finger form, so two fingers need gRPC or the helper.
     static let twoFingersOverInput = AndroidError(
         .notSupported,
-        "Two-finger touches cannot go through `input`, which moves one finger. Use an emulator's gRPC input (leave OFFSIDER_ANDROID_TRANSPORT unset), or set OFFSIDER_ANDROID_INPUT=helper to send them through the UiAutomation helper."
+        "Two-finger touches cannot go through `input`, which moves one finger: they need an emulator's gRPC input or the UiAutomation helper, which OFFSIDER_ANDROID_TRANSPORT=adb or OFFSIDER_ANDROID_INPUT=input in this shell turns off."
     )
 
     static func unsupportedButton(_ button: HardwareButton) -> AndroidError {

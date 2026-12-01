@@ -25,17 +25,17 @@ struct DeviceListOrderTests {
     func nextStep() {
         let phone = Self.row("SERIAL123", .android, "Booted", .physical)
         let emulator = Self.row("emulator-5554", .android, "Booted", .emulator)
-        #expect(DeviceListOrder.nextStep([phone, emulator], currentDefault: nil) == "Next: export OFFSIDER_DEVICE=emulator-5554")
-        #expect(DeviceListOrder.nextStep([emulator], currentDefault: "emulator-5554") == "Next: offsider doctor --device emulator-5554")
-        #expect(DeviceListOrder.nextStep([phone], currentDefault: nil) == nil)
-        #expect(DeviceListOrder.nextStep([emulator, Self.row("SIM-B", .ios, "Booted", .simulator)], currentDefault: nil) == nil)
+        #expect(DeviceListOrder.nextStep([phone, emulator]) == "Next: offsider doctor --device emulator-5554")
+        #expect(DeviceListOrder.nextStep([emulator]) == "Next: offsider doctor --device emulator-5554")
+        #expect(DeviceListOrder.nextStep([phone]) == nil)
+        #expect(DeviceListOrder.nextStep([emulator, Self.row("SIM-B", .ios, "Booted", .simulator)]) == nil)
     }
 
     @Test("with nothing booted, the next step boots the first AVD or simulator")
     func bootSuggestion() {
-        #expect(DeviceListOrder.nextStep([Self.row("Pixel", .android, "Shutdown", .avd, avd: "Pixel")], currentDefault: nil) == "Next: offsider boot Pixel")
-        #expect(DeviceListOrder.nextStep([Self.row("SIM-A", .ios, "Shutdown", .simulator)], currentDefault: nil) == "Next: offsider boot SIM-A")
-        #expect(DeviceListOrder.nextStep([], currentDefault: nil) == nil)
+        #expect(DeviceListOrder.nextStep([Self.row("Pixel", .android, "Shutdown", .avd, avd: "Pixel")]) == "Next: offsider boot Pixel")
+        #expect(DeviceListOrder.nextStep([Self.row("SIM-A", .ios, "Shutdown", .simulator)]) == "Next: offsider boot SIM-A")
+        #expect(DeviceListOrder.nextStep([]) == nil)
     }
 
     @Test("doctor without --device suggests the one booted device to check next")

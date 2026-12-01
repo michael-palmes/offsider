@@ -37,11 +37,14 @@ public enum AuditScreen {
         case .sessionStopped: return "session stopped" + (record.refusal.map { ", \($0)" } ?? "")
         case .registration: return "runner build with registration" + ending(record)
         case .unlockCodeSaved: return "unlock code saved"
+        case .hookAllowed: return "agent hook let it run"
+        case .hookAsked: return "agent hook asked a person" + (record.refusal.map { ", \($0)" } ?? "")
+        case .hookDenied: return "agent hook refused" + (record.refusal.map { ", \($0)" } ?? "")
         }
     }
 
     static func status(_ record: AuditRecord) -> RowStatus {
-        record.outcome != .refused && record.exit == 0 || [.allowed, .withdrawn, .sessionStarted].contains(record.outcome) ? .ok : .warn
+        record.outcome != .refused && record.exit == 0 || [.allowed, .withdrawn, .sessionStarted, .hookAllowed].contains(record.outcome) ? .ok : .warn
     }
 
     public static func table(_ records: [AuditRecord], list: DeviceAllowList, timeZone: TimeZone) -> Table {
