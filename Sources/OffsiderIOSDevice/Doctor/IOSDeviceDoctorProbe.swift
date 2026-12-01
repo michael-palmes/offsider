@@ -39,7 +39,6 @@ public struct IOSDeviceDoctorProbe {
 
     var allowanceTeam: String? { allowance?.team }
 
-    /// The cached build for this device's team and prefix and its last recorded start failure; nothing is built, installed or started.
     func profileExpiry(udid: String, xcode: XcodeLocation) -> Date? {
         host.runnerSource.flatMap { source in
             XcodeRunnerBuilder(
@@ -49,6 +48,7 @@ public struct IOSDeviceDoctorProbe {
         }
     }
 
+    /// The cached build for this device's team and prefix and its last recorded start failure; nothing is built, installed or started.
     func runnerFacts(udid: String, xcode: XcodeLocation) -> (build: IOSDeviceDoctorFacts.RunnerBuildFact?, trust: IOSDeviceDoctorFacts.RunnerTrustFact?) {
         let builder = host.runnerSource.map { source in
             XcodeRunnerBuilder(

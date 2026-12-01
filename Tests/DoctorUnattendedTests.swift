@@ -222,11 +222,24 @@ struct DoctorUnattendedTests {
         let asks = [PlanBlockingRules.Finding(file: "a", rule: "Bash(adb install *)")]
         let allows = ["Bash(adb *)", "Bash(*)", "Read(*)", "Bash()"].map { PlanBlockingRules.Finding(file: "b", rule: $0) }
         #expect(UnattendedHarness.shadows(allows: allows, asks: asks).isEmpty)
+        let broad = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(git *)")], asks: [PlanBlockingRules.Finding(file: "a", rule: "Bash(*/adb *)")])
+        #expect(broad.isEmpty)
         let initAsk = AgentPermissionRules.rules.first { $0.decision == .ask && $0.claude.hasPrefix("offsider permission") }?.claudePattern ?? "Bash(offsider permission*)"
         let hidden = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(offsider permission show *)")], asks: [PlanBlockingRules.Finding(file: "a", rule: initAsk)])
         let outcome = UnattendedRules.outcome(Self.facts(harness: UnattendedFacts.Harness(denyInsteadOfPrompting: true, asks: [], shadowed: hidden, autoModeNamesOffsider: true, filesRead: 1)))
         #expect(outcome.checks.contains { $0.id == .unattendedPrompts && $0.hint?.contains("`offsider init` adds it") == true })
         #expect(outcome.steps.isEmpty)
+    }
+
+    @Test("an ask that hides part of a wildcard allow is flagged, as is a bare command a lone trailing wildcard also matches")
+    func partialShadows() {
+        let ask = PlanBlockingRules.Finding(file: "a", rule: "Bash(adb -s emulator-5554 *)")
+        let partly = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(adb -s * shell dumpsys *)")], asks: [ask])
+        #expect(partly.map(\.ask) == [ask])
+        let bare = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(adb devices)")], asks: [PlanBlockingRules.Finding(file: "a", rule: "Bash(adb devices *)")])
+        #expect(bare.count == 1)
+        #expect(UnattendedHarness.overlap(Array("git * --force*".unicodeScalars), Array("git commit *".unicodeScalars)))
+        #expect(!UnattendedHarness.overlap(Array("gradle publish *".unicodeScalars), Array("gradle build *".unicodeScalars)))
     }
 
     @Test("the live reader tags the user file, project files and managed settings by scope")
@@ -286,6 +299,8 @@ struct DoctorUnattendedTests {
         #expect(AndroidDoctorRules.battery(phone)?.status == .warn)
         phone.batteryLevel = 20
         #expect(AndroidDoctorRules.battery(phone)?.status == .fail)
+        phone.batteryTenthsCelsius = -5
+        #expect(AndroidDoctorRules.battery(phone)?.detail == "20%, not charging, -0.5 °C")
     }
 
     @Test("--for needs --unattended, which reads every allowed device and fixes nothing")
@@ -295,6 +310,16 @@ struct DoctorUnattendedTests {
         #expect(throws: (any Error).self) { try Doctor.parse(["--unattended", "--fix"]) }
         #expect(throws: (any Error).self) { try Doctor.parse(["--unattended", "--for", "12"]) }
         #expect(try Doctor.parse(["--unattended", "--for", "2d"]).window == "2d")
+    }
+
+    @Test("--unattended runs the host's checks even when OFFSIDER_DEVICE names a device")
+    func unattendedIgnoresDefaultDevice() throws {
+        let unattended = try Doctor.parse(["--unattended"])
+        let plain = try Doctor.parse([])
+        DeviceDefault.$environment.withValue({ "00000000-0000-0000-0000-000000000001" }) {
+            #expect(unattended.targetID == nil)
+            #expect(plain.targetID == "00000000-0000-0000-0000-000000000001")
+        }
     }
 
     @Test("stay-awake status reads the setting and changes nothing")

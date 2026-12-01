@@ -357,7 +357,7 @@ public enum UnattendedRules {
         if harness.denyInsteadOfPrompting != true, let file = harness.denyIgnoredIn.first {
             add(
                 .unattendedPrompts, .warn,
-                "permissions.denyInsteadOfPrompting is set only in \(TerminalText.line(file, cap: 200, keepsTab: false)), a project file Claude Code ignores for this key, so one approval prompt can stall the run",
+                "permissions.denyInsteadOfPrompting is set only in \(TerminalText.line(file, cap: 200, keepsTab: false)), which Claude Code ignores for this key, so one approval prompt can stall the run",
                 "Set it in ~/.claude/settings.json; Claude Code reads it from user or managed settings only.", denyLine
             )
         } else if harness.denyInsteadOfPrompting != true {
@@ -373,7 +373,7 @@ public enum UnattendedRules {
             let rule = TerminalText.quoted(shadow.ask.rule, cap: 200)
             let first = shadow.allows[0]
             let more = shadow.allows.count > 1 ? " and \(shadow.allows.count - 1) more" : ""
-            let detail = "\(file) asks before \(rule), and ask beats allow, so \(TerminalText.line(first.file, cap: 200, keepsTab: false))'s allow \(TerminalText.quoted(first.rule, cap: 200))\(more) never fires and the line still prompts"
+            let detail = "\(file) asks before \(rule), and ask beats allow, so \(TerminalText.line(first.file, cap: 200, keepsTab: false))'s allow \(TerminalText.quoted(first.rule, cap: 200))\(more) never fires where they overlap, so the line still prompts"
             if isRaw(shadow.ask.rule) {
                 add(.unattendedPrompts, .warn, detail, "Keep the ask rule and swap the raw call for Offsider's read, such as `offsider devices --booted --json` or `offsider doctor --device <id>`.", nil)
             } else if initOwn.contains(shadow.ask.rule) {

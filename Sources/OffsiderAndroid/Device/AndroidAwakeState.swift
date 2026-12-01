@@ -15,7 +15,7 @@ enum AndroidAwakeState {
     /// For `doctor` on a phone: the adb authorisation timeout and the automatic system update switch.
     static let phoneSettingsScript = "; echo adb_allowed_connection_time=$(settings get global adb_allowed_connection_time)"
         + "; echo ota_disable_automatic_update=$(settings get global ota_disable_automatic_update)"
-        + "; b=$(dumpsys battery); echo battery_level=$(echo \"$b\" | grep -m1 ' level:' | tr -dc 0-9); echo battery_temperature=$(echo \"$b\" | grep -m1 ' temperature:' | tr -dc 0-9)"
+        + "; b=$(dumpsys battery); echo battery_level=$(echo \"$b\" | grep -m1 ' level:' | tr -dc 0-9); echo battery_temperature=$(echo \"$b\" | grep -m1 ' temperature:' | tr -dc 0-9-)"
 
     /// The value of a `key=value` line the scripts print.
     static func value(of key: String, in output: String) -> String? {

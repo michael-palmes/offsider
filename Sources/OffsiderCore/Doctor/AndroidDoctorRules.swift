@@ -287,7 +287,7 @@ public enum AndroidDoctorRules {
         guard let level = facts.batteryLevel else { return nil }
         let charging = !(facts.awake?.charging.isEmpty ?? true)
         let celsius = facts.batteryTenthsCelsius.map { Double($0) / 10 }
-        let detail = "\(level)%\(charging ? ", charging" : ", not charging")" + (facts.batteryTenthsCelsius.map { ", \($0 / 10).\(abs($0 % 10)) °C" } ?? "")
+        let detail = "\(level)%\(charging ? ", charging" : ", not charging")" + (celsius.map { ", " + String(format: "%.1f", $0) + " °C" } ?? "")
         if let celsius, celsius >= 45 { return DoctorCheckResult(id: .androidDeviceBattery, status: .fail, detail: detail + ": too hot to run for long", hint: "Take it out of its case and away from heat.") }
         if !charging, level < 30 { return DoctorCheckResult(id: .androidDeviceBattery, status: .fail, detail: detail, hint: "Connect it to power.") }
         if let celsius, celsius >= 40 { return DoctorCheckResult(id: .androidDeviceBattery, status: .warn, detail: detail + ": warm", hint: "Keep it out of its case and away from heat.") }

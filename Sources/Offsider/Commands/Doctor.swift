@@ -48,10 +48,13 @@ struct Doctor: AsyncParsableCommand {
     }
 
     /// The policy gate runs before any probe, so a refused device gets no adb server and no device read.
+    /// `--unattended` runs the host's checks, even with `OFFSIDER_DEVICE` set.
+    var targetID: String? { unattended ? nil : deviceOption.id }
+
     func makeReport(host: AndroidHost) async -> DoctorReport {
         var report: DoctorReport
         var target: (platform: DevicePlatform, key: String)?
-        if let id = deviceOption.id {
+        if let id = targetID {
             target = await Self.physicalTarget(
                 id,
                 isListedPhone: { await AndroidPhoneListing.isListedPhone(serial: $0, host: host) },
@@ -68,12 +71,12 @@ struct Doctor: AsyncParsableCommand {
         if let target, let policy { Self.noteAudit(policy, target: target, fromEnvironment: deviceOption.source == .environment) }
         if let target, let policy, !policy.allowed {
             report = Self.policyReport(policy, target: target, source: deviceOption.source)
-        } else if let id = deviceOption.id, case .androidSerial(let port) = DeviceIDClassifier.classify(id),
+        } else if let id = targetID, case .androidSerial(let port) = DeviceIDClassifier.classify(id),
                   let refused = await Self.emulatorSerialReport("emulator-\(port)", source: deviceOption.source, isUSBRow: { try await Self.liveUSBRow($0, host: host) }) {
             report = refused
-        } else if let id = deviceOption.id, case .iosDevice(let udid) = DeviceIDClassifier.classify(id) {
+        } else if let id = targetID, case .iosDevice(let udid) = DeviceIDClassifier.classify(id) {
             report = await iosDeviceReport(udid)
-        } else if let id = deviceOption.id, DeviceIDClassifier.classify(id).platform == .android {
+        } else if let id = targetID, DeviceIDClassifier.classify(id).platform == .android {
             report = await androidReport(id, host: host)
         } else {
             report = await hostAndSimulatorReport(host: host)
@@ -86,7 +89,7 @@ struct Doctor: AsyncParsableCommand {
 
     /// Xcode, simulator and HID checks, then Android host checks (skipped when no SDK is installed).
     private func hostAndSimulatorReport(host: AndroidHost) async -> DoctorReport {
-        let udid = deviceOption.id.map(Self.canonicalUDID)
+        let udid = targetID.map(Self.canonicalUDID)
         let runner = DoctorRunner(
             udid: udid,
             environment: ProcessInfo.processInfo.environment,
