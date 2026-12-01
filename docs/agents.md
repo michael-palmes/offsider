@@ -100,7 +100,9 @@ These rules slow a misled agent; Offsider's own checks, and the [managed keys](m
 
 ## Auto mode
 
-Claude Code's Auto mode lets a plain `offsider` call run without asking, but may block a line that only looks like one (`cd` first, an `export` or `NAME=value` prefix, a shell variable, a pipe into `jq` or `python3`, or a `timeout` or `perl` wrapper), and after 3 blocks in a row or 20 in all it goes back to asking, which stalls an unattended run. Everything those shapes did has a flag or a command, so each step is one call:
+Raw `adb` or `devicectl` anywhere in a line prompts, even in Auto mode: `init` writes them as ask rules, Claude Code checks ask rules against every part of a line (after `;`, `&&` or `|`, inside a subshell or loop, past a `NAME=value`), and an ask rule always asks, so one raw read at the end of a long line stalls an unattended run until a person answers. Use the Offsider command instead (the last row below; `offsider guide auto-mode` lists one per raw call).
+
+Auto mode also lets a plain `offsider` call run without asking, but may block a line that only looks like one (`cd` first, an `export` or `NAME=value` prefix, a shell variable, a pipe into `jq` or `python3`, or a `timeout` or `perl` wrapper), and after 3 blocks in a row or 20 in all it goes back to asking, which stalls an unattended run. Everything those shapes did has a flag or a command, so each step is one call:
 
 | Instead of | Use |
 | --- | --- |
@@ -111,7 +113,7 @@ Claude Code's Auto mode lets a plain `offsider` call run without asking, but may
 | `OFFSIDER_TIMINGS=1` | `--timings` (every command) |
 | `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>`, once |
 | a pipe that picks or cuts output | `--json`, `describe-ui --summary` or `--diff` |
-| raw `adb`, `simctl` or `devicectl` | `offsider devices --booted --json`, `boot`, `app`, `screenshot` and the rest |
+| raw `adb`, `simctl` or `devicectl` | `offsider devices --json`, `boot`, `app info`, `app stop`, `app launch --restart`, `screenshot --output <path> --region x,y,w,h` and the rest |
 
 The bundled skill tells agents the same (`offsider guide auto-mode`), and Offsider's own hints never suggest an export, a prefix or a chained command. `OFFSIDER_RUN=<dir>` has no flag yet; `offsider run start <dir>` starts a run instead.
 
