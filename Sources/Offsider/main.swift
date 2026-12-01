@@ -50,6 +50,7 @@ struct OffsiderCommand: AsyncParsableCommand {
 
     @MainActor
     private static func runCommandLine() async {
+        KeychainAccess.configureForProcess()
         var arguments = Array(CommandLine.arguments.dropFirst())
         let globals: GlobalOptions
         do {
@@ -85,7 +86,7 @@ struct OffsiderCommand: AsyncParsableCommand {
             parsed = command
             ErrorReporter.prepare(command: command, arguments: arguments)
             let path = CommandPath.of(command)
-            await CommandScope.current.configure(command: path, namedApp: (command as? any AppNaming)?.namedApp)
+            await CommandScope.current.configure(command: path, namedApp: (command as? any AppNaming)?.namedApp, effect: CommandEffect.of(command, path: path))
             CommandScope.current.audit.attach { .live }
             // `Darwin.exit` from an interrupted command skips the scope's end; its record is written on the way out.
             atexit { CommandScope.current.audit.finishEarly() }
@@ -96,19 +97,22 @@ struct OffsiderCommand: AsyncParsableCommand {
             let recorder = EvidenceRecorder.records(path)
                 ? EvidenceRecorder(environment: .live(), command: path, arguments: Self.arguments(after: path, in: arguments))
                 : EvidenceRecorder.current
-            try await EvidenceRecorder.$current.withValue(recorder) {
-                try await OutputMasks.$current.withValue(OutputMasks { AmbientMasks.outputMask() }) {
-                    try await CommandScope.current.run {
-                        let parsedCommand = command
-                        let body: @MainActor () async throws -> Void = {
-                            if var asyncCommand = parsedCommand as? any AsyncParsableCommand {
-                                try await asyncCommand.run()
-                            } else {
-                                var syncCommand = parsedCommand
-                                try syncCommand.run()
+            let queue = PersonStepQueue(environment: .live(), command: path, arguments: Self.arguments(after: path, in: arguments))
+            try await PersonStepQueue.$current.withValue(queue) {
+                try await EvidenceRecorder.$current.withValue(recorder) {
+                    try await OutputMasks.$current.withValue(OutputMasks { AmbientMasks.outputMask() }) {
+                        try await CommandScope.current.run {
+                            let parsedCommand = command
+                            let body: @MainActor () async throws -> Void = {
+                                if var asyncCommand = parsedCommand as? any AsyncParsableCommand {
+                                    try await asyncCommand.run()
+                                } else {
+                                    var syncCommand = parsedCommand
+                                    try syncCommand.run()
+                                }
                             }
+                            if let deadline { try await deadline.running(body) } else { try await body() }
                         }
-                        if let deadline { try await deadline.running(body) } else { try await body() }
                     }
                 }
             }
