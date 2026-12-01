@@ -9,6 +9,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `alert deny --app <id>` declines a save-password prompt over that app on a simulator, an emulator or a test device, as `login` does after a sign-in: one tap on its decline, never Save. On Android's own dialog it also takes Never, which stops the device offering to save for that app, and says so; `login` still declines only Not now and No thanks.
+
+### Changed
+
+- `biometric status` reads fingerprint enrolment on an allowed Android phone as on an emulator: one read-only shell, no device lock, an audit record that names the action (`biometric status`). `enrol`, `unenrol`, `match` and `no-match` stay emulator only and are refused on a phone before anything is sent. Enrolment is read for the user in front, enrolled when any sensor holds a print, and `enrolment unknown` (`enrolled: null`) for a dump it cannot read, where it used to take the first count it found. Every `biometric` action, on every platform, adds a line with no file to an active evidence run, with `enrolled` when it read or set it.
+
+## [0.18.0] - 2026-11-26
+
+### Added
+
+- `OFFSIDER_UNATTENDED=1` for a Mac nobody sits at: every person gate (Touch ID and password confirms, terminal steps, an `ask` guard rule, `wake --unlock` on a phone that is not a test device, `login`'s Keychain wait and `--wait-turnstile`, `turnstile --wait`) refuses at once with `person_required` and an `ask` naming the step, instead of a sheet or a wait of up to 5 minutes, and a Keychain item this build may not read fails at once rather than raise a prompt. It only tightens, so an agent may set it. In an evidence run each refusal writes a manifest line with `ask`, and `run status` counts the steps waiting for a person (`personSteps` in `--json`).
+- A new reason, `keychain_locked`: a locked login Keychain is named with the unlock step, never `command_failed` with macOS's text. A device allow-list or app guard seal that cannot be read refuses as `seal_unreadable`, told apart from a list changed outside Offsider, so the device need not be allowed again; the iPhone and phone brokers stop with it at their next 30 s recheck, and `devices add` and `remove` change nothing until the seal can be read, where they used to drop the other devices. `doctor` reports an unlock code it cannot check as unknown, never as not saved.
 - A weekly `Unit tests (ThreadSanitizer)` CI job beside the AddressSanitizer one, which opens an issue on `main` when it fails. It leaves out the one test of the SIGCONT echo handler, since ThreadSanitizer runs a signal handler only at the thread's next safe point.
 - `run start --expires <n>d` (1 to 30, default 7): a run records when it expires in its record and `run.json`, `run status` shows it, and a run past it stops recording and is listed as `expired`, its folder kept. Nothing deletes a run folder. A folder `run start` creates also gets a `.metadata_never_index`, so Spotlight leaves screenshots of unreleased screens out of its index.
 - An audit trail of physical-device commands. Every command that drives an iPhone, iPad or USB phone, is refused on one, or changes who may drive one (`devices add`, `devices remove`, a session broker starting or stopping, `session stop`, a runner build that registers a device, `unlock-code set`) appends one JSON line to `~/.config/offsider/device-audit.log` and writes the same fields to the unified log (subsystem `com.mpalmes.offsider`, category `device-audit`). A record names the command path, the device as a 16-digit hash, the app id, the outcome, the exit code and the reason; it never holds an argument, typed text, a device name or anything read from a screen. Each line carries the SHA-256 of the line before it, the file rotates at 5 MB keeping one older file, and there is no switch. Simulators and emulators write nothing and pay nothing. `offsider devices status --audit [--last <n>] [--device <ID>]` shows the newest records (`--json` adds them as `audit`), and `doctor` gains `audit.file` and `audit.chain`, which pass on a Mac with no trail ([Audit trail](docs/device-access.md#audit-trail)).
@@ -38,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `wake --unlock` types the saved PIN or password on Android 17 again. Android 17's keyguard dump has no `secure=` line, so a PIN lock screen read as a swipe lock and `wake` said to swipe it away; the lock settings' credential type now decides when that line is missing. `wake --unlock` also types nothing into a focused SIM PIN or PUK field, so the device's code never spends a SIM try, and a lock screen whose type cannot be read names `offsider doctor` instead of a swipe.
 - `scripts/release.sh tag` checks the tag it made against main's `.github/allowed_signers`, as the release build does, and deletes it with the fix to name when git signed it with another key, so a wrongly signed tag never reaches the release build.
 - `init --uninstall` removes the permission rules `init` added to Claude Code's settings and Codex's rules file, as well as the skill. A rule you moved, and every other setting, stays; `~/.codex/rules/offsider.rules` is deleted once nothing else is in it, and `--no-rules` leaves the rules.
 - `scripts/release.sh` lists a payload or archive before unpacking it and refuses an absolute path, a `..`, a link that leaves the tree, a hard link, a device, FIFO or socket, more than 20,000 entries or more than 1 GiB in all, so the signing and verify jobs never unpack what the build job could not have packed.
@@ -1263,7 +1275,8 @@ First release of Offsider, forked from [AXe](https://github.com/cameroncooke/axe
 - Shortened HID broker socket names so they stay within the Unix socket path limit.
 - Builds now honour an explicit `OFFSIDER_VERSION` when generating the version string.
 
-[Unreleased]: https://github.com/michael-palmes/offsider/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/michael-palmes/offsider/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/michael-palmes/offsider/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/michael-palmes/offsider/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/michael-palmes/offsider/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/michael-palmes/offsider/compare/v0.14.0...v0.15.0

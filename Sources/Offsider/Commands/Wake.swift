@@ -170,7 +170,9 @@ struct Wake: AsyncParsableCommand {
     /// Nothing to ask on an emulator or test device; a phone someone may use needs Touch ID or the password before its code is read.
     static func unlockConsent(whole: Bool) -> @Sendable (String) async throws -> Void {
         guard !whole else { return { _ in } }
-        return { name in try await PersonPresence.confirm(reason: "type the saved unlock code on \(PromptScreen.label(name))") }
+        return { name in
+            try await PersonPresence.confirm(reason: "type the saved unlock code on \(PromptScreen.label(name))", ask: "Can you unlock \(PromptScreen.label(name))?")
+        }
     }
 
     /// The agent's text or JSON, and what a person sees.
@@ -213,6 +215,14 @@ struct Wake: AsyncParsableCommand {
             if attempt.typed { sent.append("code") }
         }
         if current.lockScreen == .swipe {
+            guard current.credential != nil || current.keyguardSecure != nil else {
+                let doctor = "offsider doctor --device \(serial)"
+                throw CLIError(
+                    errorDescription: "The lock screen of \(name) stayed up after `wm dismiss-keyguard`, and Offsider could not read whether it needs a code. Run `\(doctor)`, or unlock it on the device.",
+                    reason: .deviceLocked,
+                    hint: doctor
+                )
+            }
             throw CLIError(errorDescription: "The lock screen of \(name) stayed up after `wm dismiss-keyguard`. Swipe it away on the device.", reason: .deviceLocked)
         }
         if let unlockKey { ledger.clearUnfinished(unlockKey) }
