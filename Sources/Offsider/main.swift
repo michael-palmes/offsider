@@ -82,7 +82,7 @@ struct OffsiderCommand: AsyncParsableCommand {
         // ArgumentParser's own `main(nil)`, with the command's backends closed before the process exits.
         var parsed: (any ParsableCommand)?
         do {
-            var command = try await parseOrPick(arguments)
+            let command = try await parseOrPick(arguments)
             parsed = command
             ErrorReporter.prepare(command: command, arguments: arguments)
             let path = CommandPath.of(command)
