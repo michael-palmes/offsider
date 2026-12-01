@@ -42,7 +42,7 @@ public enum BootOwnership: Equatable, Sendable {
         switch self {
         case .thisSession: return nil
         case .foundRunning: return "Left \(name) running: this session did not boot it."
-        case .bootedAgain: return "Left \(name) running: it was started again after this session booted it."
+        case .bootedAgain: return "Left \(name) running: it was started again after its recorded boot."
         case .otherSession(let owner): return "Left \(name) running: another session booted it (\(owner.name), pid \(owner.pid))."
         }
     }

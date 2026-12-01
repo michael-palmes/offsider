@@ -278,8 +278,12 @@ extension SessionStop {
             if let kept = SessionCleanup.leaseDecision(lease, sessionLabel: DeviceLeaseRules.sessionLabel(environment: environment), ancestors: ancestors, processes: processes) {
                 cleanup.lease = kept
             } else if let lease {
-                leases.remove(platform: leaseKey.platform, key: leaseKey.key)
-                cleanup.lease = .released(label: lease.label)
+                if leases.remove(platform: leaseKey.platform, key: leaseKey.key, ifStill: lease) {
+                    cleanup.lease = .released(label: lease.label)
+                    SessionAudit.noteStopped([device])
+                } else {
+                    cleanup.lease = .left(label: lease.label, why: "another lease replaced it while it was being released")
+                }
             }
         }
         return cleanup

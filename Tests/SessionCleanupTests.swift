@@ -66,6 +66,22 @@ struct SessionCleanupTests {
         #expect(none.lease == .notLeased)
     }
 
+    @Test("releasing a lease that another session replaced after it was read leaves the new lease in place")
+    func releaseKeepsAReplacingLease() throws {
+        let leases = DeviceLeaseStore(root: try makePrivateLockRoot())
+        let now = Date()
+        let key = Self.simulator.uppercased()
+        let read = try leases.set(platform: .ios, key: key, now: now) { _ in DeviceLease(label: "mine", created: now, expires: now.addingTimeInterval(600), pid: 900, owner: nil) }.lease
+        _ = try leases.set(platform: .ios, key: key, now: now) { _ in DeviceLease(label: "theirs", created: now, expires: now.addingTimeInterval(600), pid: 901, owner: Self.other) }
+
+        #expect(!leases.remove(platform: .ios, key: key, ifStill: read, now: now))
+        #expect(leases.lease(platform: .ios, key: key, now: now)?.label == "theirs")
+
+        let current = try #require(leases.lease(platform: .ios, key: key, now: now))
+        #expect(leases.remove(platform: .ios, key: key, ifStill: current, now: now))
+        #expect(leases.lease(platform: .ios, key: key, now: now) == nil)
+    }
+
     @Test("a phone, iPhone or iPad is never shut down, and nothing is sent to it")
     @MainActor
     func phonesStayRunning() async throws {
