@@ -70,6 +70,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
     case installBundle = "install.bundle"
     case installSkill = "install.skill"
     case installRules = "install.rules"
+    case installHook = "install.hook"
     case installDenyRules = "install.deny-rules"
     case managedPolicy = "managed.policy"
     case harnessManaged = "harness.managed"
@@ -161,6 +162,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
         case .installSkill: return "Agent skill"
         case .installRules: return "Agent permission rules"
         case .installDenyRules: return "Agent deny rules"
+        case .installHook: return "Agent hook"
         case .managedPolicy: return "Managed policy"
         case .harnessManaged: return "Managed agent settings"
         }
