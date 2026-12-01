@@ -61,7 +61,7 @@ struct SessionStatus: AsyncParsableCommand {
     }
 }
 
-struct SessionStop: AsyncParsableCommand {
+struct SessionStop: AsyncParsableCommand, DeclaresEffect {
     /// The named device's recording, stopped and saved; a person's recording on another device is never touched.
     @MainActor
     private static func stopRecording(device: String, serial: String?) async -> (key: DeviceLockKey, ended: Bool, pids: [Int32])? {
@@ -164,6 +164,8 @@ struct SessionStop: AsyncParsableCommand {
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout instead of text.")
     var json = false
 
+    var effect: CommandEffect { shutdown ? .input : .none }
+
     func validate() throws {
         if clean, device == nil { throw ValidationError(RunnerSessions.cleanNeedsDevice) }
         if shutdown || releaseLease, device == nil { throw ValidationError("--shutdown and --release-lease need --device <id>.") }
@@ -239,8 +241,9 @@ extension SessionStop {
         var cleanup = SessionCleanup(device: device)
         let ancestors = ProcessAncestry.ancestors(of: getpid(), in: processes)
         var leaseKey: (platform: DevicePlatform, key: String)?
-        if let phone = Self.phone(device) {
-            if shutdown { cleanup.shutdown = .left(name: device, why: "Left \(device) running: Offsider never shuts down a phone, iPhone or iPad.") }
+        let neverShutDown = { cleanup.shutdown = .left(name: device, why: "Left \(device) running: Offsider never shuts down a phone, iPhone or iPad.") }
+        if let phone = Self.phone(device, isDefinedAVD: { _ in true }) {
+            if shutdown { neverShutDown() }
             leaseKey = phone
         } else if shutdown {
             let logger = OffsiderLogger()
@@ -249,16 +252,26 @@ extension SessionStop {
             do {
                 let target = try await Shutdown.resolve(device, stopper: stopper, booter: booter)
                 let step = target.step
-                leaseKey = (step.platform, step.leaseKey)
+                if case .off(.android, _, nil) = target, case .androidSerial = DeviceIDClassifier.classify(device) {
+                    leaseKey = nil
+                } else {
+                    leaseKey = (step.platform, step.leaseKey)
+                }
                 cleanup.shutdown = try await Self.shutDown(target, step: step, boots: boots, leases: leases, ancestors: ancestors, environment: environment, stopper: stopper, booter: booter)
             } catch {
-                cleanup.shutdown = .left(name: device, why: "Left \(device) as it was: \(OffsiderCommand.message(for: error))")
+                if let phone = Self.phone(device) {
+                    neverShutDown()
+                    leaseKey = phone
+                } else {
+                    cleanup.shutdown = .left(name: device, why: "Left \(device) as it was: \(OffsiderCommand.message(for: error))")
+                    leaseKey = try? await LeaseCommand.resolve(device)
+                }
             }
         } else {
             leaseKey = try? await LeaseCommand.resolve(device)
         }
         if releaseLease, leaseKey == nil {
-            cleanup.lease = .unread(why: "Offsider could not tell which device \(device) is, so no lease was released")
+            cleanup.lease = .unread(why: "Offsider could not tell which device \(device) is, so no lease was released; release it by its AVD name or UDID")
         }
         if releaseLease, let leaseKey {
             let lease = leases.lease(platform: leaseKey.platform, key: leaseKey.key)

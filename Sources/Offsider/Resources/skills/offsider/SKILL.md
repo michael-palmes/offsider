@@ -83,4 +83,4 @@ Input commands take `--json` (`guide verify`); a failure prints `exitCode` and `
 
 - Every command and flag is real.
 - Outcomes that matter were checked: `assert`, `wait`, `--verify` or a region compare.
-- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID> --shutdown --release-lease` ended the check, before Appium or Maestro too.
+- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID>` ran before Appium or Maestro; `--shutdown --release-lease` ends a check.

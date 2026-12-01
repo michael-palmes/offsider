@@ -17,8 +17,7 @@ enum BootRecords {
         }
     }
 
-    /// After `boot` started the device itself; a device it found running gets no record, so no session can shut it down at the end of a check.
-    /// False when the boot could not be tied to this session, so `session stop --shutdown` will leave the device running.
+    /// After `boot` started the device, so `session stop --shutdown` may stop it later; false when the boot could not be tied to this session.
     @MainActor
     @discardableResult
     static func noteBooted(platform: DevicePlatform, key: String, id: String, store: BootRecordStore = BootRecordStore(), now: Date = Date()) -> Bool {

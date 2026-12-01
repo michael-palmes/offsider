@@ -95,7 +95,7 @@ enum CommandEffect: String, Sendable {
         "runner status": .none,
         "runner stop": .none,
         "session status": .none,
-        "session stop": .input,
+        "session stop": .none,
         "device-session serve": .none,
         "android-session serve": .none,
     ]
