@@ -665,16 +665,16 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
             // Keep typing in one ordered session. Indigo awaits each send, while DTUHID adds its
             // own keyboard pacing; unconditional delays here would double-pace the DTUHID path.
             let reader = await fieldReader(for: inputText, focus: focus, backend: backend, device: device)
-            let cleared: Cleared
             do {
-                cleared = try await Self.sending(nil, backend: backend, device: device) { send in
+                let cleared = try await Self.sending(nil, backend: backend, device: device) { send in
                     try await sendKeys(inputText, paced: paced, reader: reader, clock: .live, send: send)
                 }
+                try await confirmHeld(inputText, focus: focus, reader: reader, cleared: cleared, backend: backend, device: device, clock: .live, send: nil)
             } catch {
                 await reader?.close()
                 throw error
             }
-            try await confirmHeld(inputText, focus: focus, reader: reader, cleared: cleared, backend: backend, device: device, clock: .live, send: nil)
+            await reader?.close()
         }
 
         logger.info().log("Text typing completed successfully")
