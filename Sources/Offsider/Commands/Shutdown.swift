@@ -27,7 +27,7 @@ struct Shutdown: AsyncParsableCommand, JSONReportingCommand {
     @Option(name: .customLong("timeout"), help: "Seconds to wait for the device to go (default: 120).")
     var timeout: Double = 120
 
-    @Option(name: .customLong("label"), help: ArgumentHelp("The lease label that counts as this session's, 1 to 200 characters (else OFFSIDER_LEASE).", valueName: DeviceLease.labelValueName))
+    @Option(name: .customLong("label"), help: ArgumentHelp("The lease label that counts as this session's, 1 to 200 characters (else --lease, then OFFSIDER_LEASE).", valueName: DeviceLease.labelValueName))
     var label: String?
 
     @Option(name: .customLong("wait-lock"), help: ArgumentHelp("Seconds to wait for a device another Offsider command holds (default: OFFSIDER_WAIT_LOCK, else 0).", valueName: "seconds"))
@@ -181,7 +181,7 @@ struct Shutdown: AsyncParsableCommand, JSONReportingCommand {
             return ShutdownReport(platform: step.platform, name: step.name, id: step.id, alreadyOff: true)
         }
         let target = (platform: step.platform, key: step.leaseKey)
-        let sessionLabel = label.flatMap(DeviceLease.validLabel) ?? environment[DeviceLeaseRules.sessionVariable]
+        let sessionLabel = label.flatMap(DeviceLease.validLabel) ?? DeviceLeaseRules.sessionLabel(environment: environment)
         func refuseLease() throws {
             if let failure = LeaseCommand.check(target, label: sessionLabel, json: false, store: store, now: now(), selfPID: selfPID, processes: processes).failure { throw failure }
         }

@@ -594,6 +594,7 @@ private enum TerminalRestore {
             for number in ending {
                 hook(number) { number in
                     TerminalRestore.restore()
+                    if StopExit.hasDeadlinePassed { _exit(StopExit.status(afterStop: 128 + number)) }
                     Darwin.signal(number, SIG_DFL)
                     raise(number)
                 }

@@ -30,7 +30,7 @@ struct DoctorRulesTests {
         #expect(verdict.status == .fail)
         #expect(verdict.detail.contains("type, key and button"))
         let hint = try #require(verdict.hint)
-        #expect(hint.contains("simctl shutdown \(udid)"))
+        #expect(hint.contains("`offsider shutdown \(udid)`, then `offsider boot \(udid)`"))
         #expect(hint.contains("--fix"))
     }
 
@@ -38,7 +38,7 @@ struct DoctorRulesTests {
     func unknownTransportWarns() {
         let verdict = flagState(1, running: false, transport: nil)
         #expect(verdict.status == .warn)
-        #expect(verdict.hint?.contains("simctl shutdown \(udid)") == true)
+        #expect(verdict.hint?.contains("`offsider shutdown \(udid)`") == true)
     }
 
     @Test("dtuhidd running before the flag is set warns, and an unreadable flag warns")
@@ -164,14 +164,16 @@ struct DoctorRulesTests {
         #expect(DoctorRules.xcodeBundle(containing: "/Applications/Xcode 26.4.app/Contents/Developer/") == "/Applications/Xcode 26.4.app")
     }
 
-    @Test("Simulator.app from another Xcode suggests DEVELOPER_DIR before quitting")
+    @Test("Simulator.app from another Xcode suggests choosing that Xcode before quitting")
     func simulatorAppFromOtherXcode() {
         let selected = "/Applications/Xcode-27.app/Contents/Developer"
         let other = DoctorRules.simulatorApp(.running(xcodePath: "/Applications/Xcode 26.4.app"), selectedDeveloperDirectory: selected, xcodeMajor: 27)
         #expect(other.status == .fail)
         #expect(other.detail == "Simulator.app from /Applications/Xcode 26.4.app is running.")
-        #expect(other.hint?.contains("DEVELOPER_DIR=/Applications/Xcode 26.4.app/Contents/Developer") == true)
+        #expect(other.hint?.contains("`offsider xcode use /Applications/Xcode 26.4.app`") == true)
         #expect(other.hint?.contains("quit Simulator.app") == true)
+        let variable = DoctorRules.simulatorApp(.running(xcodePath: "/Applications/Xcode 26.4.app"), selectedDeveloperDirectory: selected, xcodeMajor: 27, source: .environment)
+        #expect(variable.hint?.hasPrefix("If this project uses that Xcode, unset DEVELOPER_DIR, then run `offsider xcode use") == true)
     }
 
     @Test("Simulator.app from the selected or an unknown Xcode keeps the quit hint")
@@ -236,7 +238,7 @@ struct DoctorRulesTests {
         let verdict = DoctorRules.accessibility(.emptyWithApp(SimLaunchctl.App(bundleID: "com.example.app", pid: 4242)), udid: "SIM-UDID")
         #expect(verdict.status == .fail)
         #expect(verdict.detail == "com.example.app is running (pid 4242) but its accessibility tree is empty")
-        #expect(verdict.hint == "Relaunch the app: offsider app launch --restart --app com.example.app --device SIM-UDID. If the tree stays empty, reboot the simulator: xcrun simctl shutdown SIM-UDID && xcrun simctl boot SIM-UDID.")
+        #expect(verdict.hint == "Relaunch the app: offsider app launch --restart --app com.example.app --device SIM-UDID. If the tree stays empty, reboot the simulator: `offsider shutdown SIM-UDID`, then `offsider boot SIM-UDID`.")
         #expect(DoctorRules.bootedSimulators(count: 0).status == .warn)
         #expect(DoctorRules.bootedSimulators(count: 2).status == .pass)
     }
@@ -246,7 +248,7 @@ struct DoctorRulesTests {
         let hint = try #require(DoctorRules.hidTransportHint(unresponsive: true, timedOut: false, udid: udid))
         #expect(hint.hasPrefix("dtuhidd did not answer."))
         #expect(hint.contains("offsider doctor --device \(udid) --fix"))
-        #expect(hint.contains("xcrun simctl shutdown \(udid) && xcrun simctl boot \(udid)"))
+        #expect(hint.contains("`offsider shutdown \(udid)`, then `offsider boot \(udid)`"))
     }
 
     @Test("A HID connect timeout hints at a reboot, and other connect errors carry no hint")

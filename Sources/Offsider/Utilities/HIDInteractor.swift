@@ -35,8 +35,8 @@ struct HIDInteractor {
             logger.error().log("Failed to load private frameworks: \(error)")
             let suggestion = suggestionInsteadOfSelectedXcode()
             throw CLIError(
-                errorDescription: suggestion.adding(to: "Offsider could not start simulator input with the selected Xcode. Xcode 26 or later is needed."),
-                reason: .xcodeUnusable, hint: suggestion.select
+                errorDescription: suggestion.adding(to: "Offsider could not start simulator input with the selected Xcode. Xcode 26 or later is needed.", source: .current),
+                reason: .xcodeUnusable, hint: suggestion.select(for: .current)
             )
         }
 

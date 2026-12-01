@@ -116,13 +116,14 @@ struct GuideTests {
             return own
         }
         _ = collect(root, path: [])
+        let everyCommand = Set((root.arguments ?? []).flatMap { $0.names ?? [] }.filter { $0.kind == "long" }.map { "--" + $0.name })
 
         for document in try Self.allDocuments() {
             for span in Self.codeSpans(in: document.text) {
                 var words = span.split(whereSeparator: \.isWhitespace).map(String.init)
                 if let index = words.firstIndex(where: { $0.hasSuffix("offsider") }) { words.removeFirst(index + 1) }
                 let path = words.count > 1 && flags["\(words[0]) \(words[1])"] != nil ? "\(words[0]) \(words[1])" : words.first ?? ""
-                let allowed = flags[path] ?? everyFlag
+                let allowed = (flags[path] ?? everyFlag).union(everyCommand)
                 for match in span.matches(of: #/(?:^|[^\w-])(--[a-z][a-z0-9-]*)/#) {
                     let flag = String(match.output.1)
                     #expect(allowed.contains(flag), "\(document.name): \(flag) is not an option of '\(flags[path] == nil ? "any command" : path)' in `\(span)`")

@@ -124,7 +124,7 @@ struct HelperSessionTests {
 
         let error = await #expect(throws: AndroidError.self) { try await session.dump() }
         #expect(error?.kind == .helperFailed)
-        #expect(error?.message == "The UiAutomation helper could not read the screen of emulator-5556 (getWindows returned null). Retry, or set OFFSIDER_ANDROID_TREE=uiautomator to read it another way.")
+        #expect(error?.message == "The UiAutomation helper could not read the screen of emulator-5556 (getWindows returned null). Retry; if it fails again, run `offsider doctor --device emulator-5556`.")
         await session.close()
     }
 

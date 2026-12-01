@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import OffsiderCore
 
 /// While a paste holds the person's clipboard, SIGINT or SIGTERM puts it back first, then ends the process as the signal would have, within `bound` seconds.
 @MainActor
@@ -8,7 +9,7 @@ final class ClipboardHold {
     private var sources: [DispatchSourceSignal] = []
     private var previous: [(signal: Int32, handler: sig_t?)] = []
 
-    init(bound: TimeInterval = ClipboardHold.bound, restore: @escaping @MainActor () async -> Void, exit: @escaping @Sendable (Int32) -> Void = { Darwin.exit($0) }) {
+    init(bound: TimeInterval = ClipboardHold.bound, restore: @escaping @MainActor () async -> Void, exit: @escaping @Sendable (Int32) -> Void = { StopExit.end(status: $0) }) {
         for number in [SIGINT, SIGTERM] {
             previous.append((number, signal(number, SIG_IGN)))
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
