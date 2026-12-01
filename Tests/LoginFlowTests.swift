@@ -1207,6 +1207,8 @@ final class LoginScript {
     var typeErrors: [any Error] = []
     /// Taps sent as a system prompt's decline, also listed in `taps`; one on a sheet moves the screen on one tree.
     var declineTaps: [UIPoint] = []
+    /// Thrown once by the next ordinary read, as a system window refuses it on a phone held to one app; a read behind the window still sees the screen.
+    var nextReadError: (any Error)?
 
     init(trees: [UITree]) {
         self.trees = trees
@@ -1238,6 +1240,10 @@ final class LoginScript {
     var services: LoginFlow.Services {
         LoginFlow.Services(
             readTree: {
+                if let error = self.nextReadError {
+                    self.nextReadError = nil
+                    throw error
+                }
                 if self.promptUp, let error = self.promptStopsReads { throw error }
                 return self.read()
             },

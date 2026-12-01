@@ -78,6 +78,34 @@ struct LoginPasswordSheetTests {
         #expect(report.textLine().contains("declined the saved-password sheet"))
     }
 
+    @Test("a sheet whose window stops the first read, as on a test device held to the app, is read behind and declined")
+    func declinedBehindRefusedRead() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(over: Self.sheet()),
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        script.nextReadError = CLIError(errorDescription: "A system window covers the app.", reason: .commandFailed)
+        let report = try await run(script)
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(report.passwordSheet == .declined)
+    }
+
+    @Test("a decline the gate made is reported, though the flow saw no sheet")
+    func gateDeclineReported() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        script.foregrounds = [Self.app]
+        let credential = try #require(LoginCredential(username: Self.username, password: Self.password))
+        let report = try await LoginFlow.run(app: Self.app, key: "dev", credential: credential, profile: nil, timeout: 15, sheetDeclined: true, services: script.services)
+        #expect(report.passwordSheet == .declined)
+        #expect(script.declineTaps.isEmpty)
+    }
+
     @Test("a sheet that opens as the field takes focus is declined, and the same text is typed once more")
     func declinedAfterFocus() async throws {
         let script = LoginScript(trees: [

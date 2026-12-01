@@ -274,6 +274,7 @@ struct LoginCommand: AsyncParsableCommand {
         let saved: StoredLogin
         let services: LoginFlow.Services
         let turnstileWait: LoginFlow.TurnstileWait?
+        var sheetDeclined = false
     }
 
     /// One lock, already held by the caller. A macOS prompt can hold the Keychain reads, so they run between the keychain callbacks, which are called twice: around choosing the login, then around Touch ID and the password.
@@ -307,7 +308,7 @@ struct LoginCommand: AsyncParsableCommand {
             report = try await InputSecrecy.$keysOnly.withValue(route.device.isPhysicalIOSDevice) {
                 try await LoginFlow.run(
                     app: gated.app, key: gated.entry.key, credential: gated.saved.credential, profile: profile, webLogin: gated.saved.webLogin, timeout: timeout,
-                    turnstileWait: gated.turnstileWait, services: gated.services,
+                    turnstileWait: gated.turnstileWait, sheetDeclined: gated.sheetDeclined, services: gated.services,
                     lastSignIn: {
                         tracker?.last(app: canonical, deviceID: deviceID).map {
                             LoginFlow.LastSignIn(key: $0.record.key, since: $0.record.since, restarted: $0.restarted, deviceID: deviceID)
@@ -391,15 +392,20 @@ struct LoginCommand: AsyncParsableCommand {
         try await route.backend.prepare()
         onPrepared()
         let tree: UITree
+        var sheetDeclined = false
         do {
             tree = try await route.backend.accessibilityTree(for: route.device)
         } catch {
             // On a test device held to the app, a saved-password sheet already up stops this read; it is declined as the flow would.
-            guard wholeDevice, error.isOtherAppInFront, route.device.isPhysicalAndroidDevice else { throw error }
+            guard wholeDevice, error.isOtherAppInFront, route.device.isPhysicalAndroidDevice,
+                  let held = (route.backend as? any AppTargetSelecting)?.selectedApp(on: route.device),
+                  let screen = await screenBehind(on: route), let sheet = SavePrompts.fillDialog(in: screen) else { throw error }
+            try refuseDeniedApp(held, platform: route.device.platform)
+            if let requiredApp, requiredApp != held { throw error }
             let early = services(on: route, app: nil, logger: logger, wholeDevice: wholeDevice, step: step, ask: ask, recordingLive: recordingLive)
-            guard let screen = await screenBehind(on: route),
-                  let past = try await LoginFlow.pastFillSheet(SavePrompts.fillDialog(in: screen).map { ($0, screen) }, services: early) else { throw error }
+            guard let past = try await LoginFlow.pastFillSheet((sheet, screen), services: early) else { throw error }
             tree = past
+            sheetDeclined = true
         }
         let app = try ForegroundAppLookup.identifier(in: tree, forLogin: true)
         try refuseDeniedApp(app, platform: route.device.platform)
@@ -438,7 +444,7 @@ struct LoginCommand: AsyncParsableCommand {
         }
         try requireConfirmedLink(saved, app: app, canonical: canonical, device: route.device)
         try requireDeviceScope(saved, key: entry.key, app: canonical, device: route.device, wholeDevice: wholeDevice)
-        return Gated(app: app, canonical: canonical, entry: entry, saved: saved, services: services, turnstileWait: turnstileWait)
+        return Gated(app: app, canonical: canonical, entry: entry, saved: saved, services: services, turnstileWait: turnstileWait, sheetDeclined: sheetDeclined)
     }
 
     /// What the flow reads and sends through. With no `app` yet, nothing that names the app is read.

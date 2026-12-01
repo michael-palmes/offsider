@@ -95,6 +95,7 @@ enum LoginFlow {
         webLogin: Bool = false,
         timeout: TimeInterval,
         turnstileWait: TurnstileWait? = nil,
+        sheetDeclined declinedBefore: Bool = false,
         services: Services,
         lastSignIn: () -> LastSignIn? = { nil }
     ) async throws -> LoginReport {
@@ -104,9 +105,19 @@ enum LoginFlow {
                 reason: .commandFailed
             )
         }
-        var tree = try await services.readTree()
-        var sheetDeclined = false
-        if let past = try await pastFillSheet(SavePrompts.fillDialog(in: tree).map { ($0, tree) }, services: services) {
+        var sheetDeclined = declinedBefore
+        var tree: UITree
+        var sheet: (sheet: SavePrompt, tree: UITree)?
+        do {
+            tree = try await services.readTree()
+            sheet = SavePrompts.fillDialog(in: tree).map { ($0, tree) }
+        } catch {
+            // A sheet that opened after the gate's read stops this one on a test device held to the app.
+            guard services.declinesPrompts, let screen = await services.readBehindSheet(), let found = SavePrompts.fillDialog(in: screen) else { throw error }
+            tree = screen
+            sheet = (found, screen)
+        }
+        if let past = try await pastFillSheet(sheet, services: services) {
             tree = past
             sheetDeclined = true
         }
@@ -217,13 +228,13 @@ enum LoginFlow {
                 screen = try await services.readTree()
             } catch {
                 // A phone held to one app refuses the read under a system window, which is how a save prompt shows there.
-                guard let prompt = await services.promptBehind(error) else { return report }
-                // On a test device the prompt is read once more behind the window, so its decline can be tapped where it sits.
+                // On a test device the prompt is read behind the window, so its decline can be tapped where it sits.
                 if services.declinesPrompts, let behind = await services.readBehindSheet(), let seen = await services.savePrompt(behind) {
                     report.savePrompt = try await settle(seen, in: behind, report: report, timeout: timeout, services: services)
-                } else {
-                    report.savePrompt = try await settle(prompt, in: nil, report: report, timeout: timeout, services: services)
+                    return report
                 }
+                guard let prompt = await services.promptBehind(error) else { return report }
+                report.savePrompt = try await settle(prompt, in: nil, report: report, timeout: timeout, services: services)
                 return report
             }
             if first {
