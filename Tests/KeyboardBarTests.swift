@@ -497,7 +497,7 @@ struct KeyboardBarTests {
         let failure = try #require(refused.failure)
         #expect(failure.reason == .stateNotReached)
         #expect(failure.hint == "offsider keyboard hide --tap-outside --device IOS-UDID")
-        #expect(failure.userFacingDescription.contains("no hide key, Done bar or Return key that reads done, so nothing was sent"))
+        #expect(failure.userFacingDescription.contains("no hide key or Done bar, so nothing was sent"))
         #expect(refused.details.tried.isEmpty)
 
         let tapped = try await Self.hide(before: up, after: FakeUI.tree([]), tapOutside: true)
@@ -538,7 +538,7 @@ struct KeyboardBarTests {
             Self.field((16, 180, 388, 34)), Self.area((0, 592, 420, 320)),
             Self.element("Group", id: "UIKeyboardLayoutStar Preview", (0, 609, 420, 245), [Self.element("Button", id: "Return", label: "done", (314, 784, 103, 56))]),
         ])
-        #expect(Tap.keyboardCoverError(selector: "id=save", at: (x: 200, y: 700), device: device, tree: doneKey).hint == "offsider keyboard hide --device IOS-UDID")
+        #expect(Tap.keyboardCoverError(selector: "id=save", at: (x: 200, y: 700), device: device, tree: doneKey).hint == "offsider describe-ui --summary --device IOS-UDID")
     }
 
     @Test("a bar inside a device's keyboard element is found for point answers too")
@@ -579,38 +579,31 @@ struct KeyboardBarTests {
         #expect(failure.hint == "offsider describe-ui --summary --device IOS-UDID")
     }
 
-    // MARK: - The done key, the order of tries and the drag
+    // MARK: - Return keys, the order of tries and the drag
 
-    /// The Return key's middle in `keys((0, 609, 420, 245))` and in the runner's keyboard.
-    static let returnKey = UIPoint(x: 365.5, y: 812)
+    /// The Return key in `keys((0, 609, 420, 245))` and in the runner's keyboard.
     static let returnFrame = frame(314, 784, 103, 56)
 
-    @Test("a Return key that reads done, in any case, is pressed when there is no hide key or Done bar, on a simulator's keys and a device's")
-    func doneKeyPressed() async throws {
+    @Test("a Return key that reads done, in any case, is never pressed, on a simulator's keys or a device's")
+    func doneKeyNeverPressed() async throws {
         for label in ["done", "Done", " DONE "] {
             let simulator = try Self.portrait(returnKey: label)
             let device = try Self.tree(width: 420, height: 912, [Self.field((16, 180, 388, 34))] + Self.runnerKeyboard(bar: true, returnKey: label))
             for up in [simulator, device] {
                 #expect(KeyboardHide.step(in: up) == .noWayOut)
-                let run = try await Self.hide(before: up, after: FakeUI.tree([]))
-                #expect(try run.outcome.get() == .hidden(.doneKey, after: []), "\(label)")
-                #expect(run.taps == [Self.returnKey], "\(label)")
-                #expect(run.details.tried == ["done-key"] && run.details.worked == "done-key")
+                let refused = try await Self.hide(before: up, after: FakeUI.tree([]))
+                #expect(refused.sent.isEmpty, "\(label)")
+                #expect(refused.failure?.reason == .stateNotReached)
+                let stuck = try await Self.hide(before: up, after: up, tapOutside: true)
+                #expect(stuck.taps.allSatisfy { !Self.returnFrame.contains($0) }, "\(label): \(stuck.taps)")
             }
         }
-        #expect(KeyboardHide.hidden(by: .doneKey, after: []) == "pressed its done key")
-
-        let older = try Self.tree(width: 420, height: 912, [Self.field((16, 180, 388, 34)), Self.area((0, 592, 420, 320)), Self.keys((0, 609, 420, 245), returnKey: "done", returnID: "Return")])
-        #expect(KeyboardHide.doneKey(in: older) != nil)
-        let renamed = try Self.tree(width: 420, height: 912, [Self.field((16, 180, 388, 34)), Self.area((0, 592, 420, 320)), Self.keys((0, 609, 420, 245), returnKey: "done", returnID: "Search")])
-        #expect(KeyboardHide.doneKey(in: renamed) == nil)
     }
 
     @Test("a Return key that reads search, go, send, join, next, continue, route or return is never pressed, whatever its case")
     func otherReturnKeysNeverPressed() async throws {
         for label in ["search", "Search", "GO", "send", "Join", "next", "Continue", "ROUTE", "return", "Return", "emergency call"] {
             let up = try Self.portrait(returnKey: label)
-            #expect(KeyboardHide.doneKey(in: up) == nil, "\(label)")
 
             let refused = try await Self.hide(before: up, after: FakeUI.tree([]))
             #expect(refused.sent.isEmpty, "\(label)")
@@ -618,7 +611,6 @@ struct KeyboardBarTests {
 
             let stuck = try await Self.hide(before: up, after: up, tapOutside: true)
             #expect(!stuck.taps.isEmpty && stuck.taps.allSatisfy { !Self.returnFrame.contains($0) }, "\(label): \(stuck.taps)")
-            #expect(!stuck.details.tried.contains("done-key"), "\(label)")
         }
     }
 
@@ -638,7 +630,6 @@ struct KeyboardBarTests {
         ])
 
         #expect(KeyboardHide.step(in: up) == .noWayOut)
-        #expect(KeyboardHide.doneKey(in: up) == nil)
         let run = try await Self.hide(before: up, after: FakeUI.tree([]))
         #expect(run.sent.isEmpty)
     }
@@ -655,35 +646,32 @@ struct KeyboardBarTests {
             + [area((0, 565, 420, 347)), bar((0, 565, 420, 44)), keys((0, 609, 420, 245), returnKey: returnKey)])
     }
 
-    @Test("tries go in order, the own way out, the done key, taps, then one drag, and the result lists each one tried")
+    @Test("tries go in order, the own way out, taps, then one drag, never the done Return key, and the result lists each one tried")
     func orderOfTries() async throws {
         let up = try Self.form()
         let none = FakeUI.tree([])
 
         let refused = try await Self.hide(before: up, after: up)
-        #expect(refused.sent == ["own", "tap"] && refused.taps == [Self.returnKey])
-        #expect(refused.details.tried == ["done-bar", "done-key"] && refused.details.worked == nil)
-        #expect(refused.failure?.userFacingDescription.contains("still up after its Done bar and its done key. Pass --tap-outside to try empty space and a drag") == true)
+        #expect(refused.sent == ["own"] && refused.taps.isEmpty)
+        #expect(refused.details.tried == ["done-bar"] && refused.details.worked == nil)
+        #expect(refused.failure?.userFacingDescription.contains("still up after its Done bar. Pass --tap-outside to try empty space and a drag") == true)
         #expect(refused.failure?.hint == "offsider keyboard hide --tap-outside --device IOS-UDID")
 
-        let byKey = try await Self.hide { $0.count >= 2 ? none : up }
-        #expect(try byKey.outcome.get() == .hidden(.doneKey, after: [.doneBar]))
-        #expect(byKey.details.worked == "done-key")
-
         let stuck = try await Self.hide(before: up, after: up, tapOutside: true)
-        #expect(stuck.sent == ["own", "tap", "tap", "tap", "tap", "drag"])
-        #expect(stuck.details.tried == ["done-bar", "done-key", "tap", "tap", "tap", "drag"] && stuck.details.worked == nil)
-        #expect(Set(stuck.taps.map { "\($0.x),\($0.y)" }).count == 4, "\(stuck.taps)")
+        #expect(stuck.sent == ["own", "tap", "tap", "tap", "drag"])
+        #expect(stuck.details.tried == ["done-bar", "tap", "tap", "tap", "drag"] && stuck.details.worked == nil)
+        #expect(Set(stuck.taps.map { "\($0.x),\($0.y)" }).count == 3, "\(stuck.taps)")
+        #expect(stuck.taps.allSatisfy { !Self.returnFrame.contains($0) }, "\(stuck.taps)")
         #expect(stuck.failure?.userFacingDescription.contains(
-            "still up after its Done bar, its done key, 3 taps on empty space and a drag up on the form. Close it in the app."
+            "still up after its Done bar, 3 taps on empty space and a drag up on the form. Close it in the app."
         ) == true, "\(String(describing: stuck.failure?.userFacingDescription))")
         #expect(stuck.failure?.hint == "offsider describe-ui --summary --device IOS-UDID")
 
         let dragged = try await Self.hide(tapOutside: true) { $0.last == "drag" ? none : up }
-        #expect(try dragged.outcome.get() == .hidden(.drag(.form), after: [.doneBar, .doneKey, .tap, .tap, .tap]))
+        #expect(try dragged.outcome.get() == .hidden(.drag(.form), after: [.doneBar, .tap, .tap, .tap]))
         #expect(dragged.details.tried.last == "drag" && dragged.details.worked == "drag")
-        #expect(KeyboardHide.hidden(by: .drag(.form), after: [.doneBar, .doneKey, .tap, .tap, .tap])
-            == "dragged up on the form, after its Done bar, its done key and 3 taps on empty space; the form may have scrolled")
+        #expect(KeyboardHide.hidden(by: .drag(.form), after: [.doneBar, .tap, .tap, .tap])
+            == "dragged up on the form, after its Done bar and 3 taps on empty space; the form may have scrolled")
     }
 
     @Test("--tap-outside ends with one slow drag up on the scroll view that holds the field, clear of fields, controls and keys, over a larger one")
@@ -723,7 +711,7 @@ struct KeyboardBarTests {
         #expect(path.surface == .list)
         #expect(path.start.y > 198 && path.start.y < 565, "\(path)")
         let stuck = try await Self.hide(before: up, after: up, tapOutside: true)
-        #expect(stuck.details.tried.last == "drag" && !stuck.details.tried.contains("done-key"))
+        #expect(stuck.details.tried.last == "drag")
         #expect(stuck.failure?.userFacingDescription.contains("and a drag up on the list. Close it in the app.") == true)
 
         #expect(KeyboardHide.drag(in: try Self.portrait()) == nil)
@@ -731,7 +719,7 @@ struct KeyboardBarTests {
         #expect(plain.drags.isEmpty)
     }
 
-    @Test("a React Native search list drags through the empty layers listed over the whole screen, as the keyboard's window is, and its search key is never pressed")
+    @Test("a React Native search list drags through the empty layers listed over the whole screen, as the keyboard's window is")
     func dragThroughLayers() async throws {
         let list = Self.element("Group", id: "results-list", (0, 155, 390, 689), [
             Self.element("ScrollView", (0, 155, 390, 689), [
@@ -750,7 +738,6 @@ struct KeyboardBarTests {
         let path = try #require(KeyboardHide.drag(in: up))
         #expect(path.surface == .list)
         #expect(path.start.y > 200 && path.start.y < 543, "\(path)")
-        #expect(KeyboardHide.doneKey(in: up) == nil)
     }
 
     @Test("the drag moves slowly and holds still before it lifts, so a list stops rather than flings")
@@ -793,7 +780,7 @@ struct KeyboardBarTests {
         ])
         let gone = UITree(platform: .android, device: "emulator-5554", roots: [FakeUI.node(.application, frame: Self.frame(0, 0, 411, 914), platform: .android)])
 
-        #expect(KeyboardHide.doneKey(in: docked) == nil && KeyboardHide.drag(in: docked) == nil)
+        #expect(KeyboardHide.drag(in: docked) == nil)
         let hidden = try await Self.hide(before: docked, after: gone)
         #expect(try hidden.outcome.get() == .hidden(.back, after: []) && hidden.sent == ["own"])
         let refused = try await Self.hide(before: docked, after: docked)
@@ -806,8 +793,8 @@ struct KeyboardBarTests {
 
     @Test("--json lists each way tried in order and the one that worked, and a failure still lists what was tried")
     func hideJSON() async throws {
-        let line = InputReport(command: "keyboard", target: "hide", dispatched: .yes, value: "hidden", tried: ["done-bar", "done-key"], worked: "done-key").jsonLine()
-        #expect(line.contains(#""value":"hidden","tried":["done-bar","done-key"],"worked":"done-key","elapsedMs""#), "\(line)")
+        let line = InputReport(command: "keyboard", target: "hide", dispatched: .yes, value: "hidden", tried: ["done-bar", "tap"], worked: "tap").jsonLine()
+        #expect(line.contains(#""value":"hidden","tried":["done-bar","tap"],"worked":"tap","elapsedMs""#), "\(line)")
         #expect(!InputReport(command: "keyboard", target: "hide", dispatched: .no, value: "absent").jsonLine().contains("tried"))
 
         let up = try Self.portrait()

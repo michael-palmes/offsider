@@ -35,7 +35,7 @@ Every input command takes `--json`: `tap`, `type`, `key`, `key-sequence`, `key-c
 - `target` is what the command line named: a selector, a point, `(x, y) to (x, y)`, a key or button, a preset. `type` says `text` and `key-sequence` says `keys`, never what they typed.
 - `dispatched` is `yes`, `no` (nothing was sent, so a resend is safe) or `unknown` (a send began and failed: check the screen first). `ok` and exit 0 never mean the input worked, and a `slider` already at its value sends nothing (`dispatched` `no`).
 - `tap` adds `point`, where it tapped (or, on a failure, aimed) in points; `slider` adds `percent`, the value it reached, and `value`, as its element reads it (listed in `untrusted`).
-- `keyboard` adds `value` (`hidden` or `absent`), `tried` (each way tried, in order: `back`, `hide-key`, `done-bar`, `done-key`, `tap` for each tap, `drag`) and `worked` (the one that closed the keyboard). A failure still lists `tried`.
+- `keyboard` adds `value` (`hidden` or `absent`), `tried` (each way tried, in order: `back`, `hide-key`, `done-bar`, `tap` for each tap, `drag`) and `worked` (the one that closed the keyboard). A failure still lists `tried`.
 - `swipe` and `drag` with `--screenshot-at` add `holdMs`, how long the finger rested at the end, and `screenshots`: one object per screenshot, with `atMs` (the offset asked for), `startMs` and `endMs` (when it ran, from the moment the finger came to rest) and `screenshot --json`'s fields. A failure still lists the screenshots already written.
 - A failure sets `ok` to false and carries the [JSON error object](errors.md#json-errors) in `error`, with `exitCode` to match. A usage error (exit 64) prints the plain error envelope, with nothing sent.
 - With `--verify`, `tap`, `type`, `key` and `button` print the [verify report](errors.md#verify-reports) instead.
@@ -119,15 +119,15 @@ Expo's floating dev menu button takes touches well beyond its 26 pt icon, the on
 
 ### Hiding the keyboard
 
-`offsider keyboard hide --device <ID>` closes the on-screen keyboard and says whether it went away. It sends only the keyboard's own way out: on iOS its hide key (an iPad has one) or Done in the bar an app puts on top of the keys, then a Return key that reads done (any case), as a password or one-time-code field can show; on Android Back, and only while docked keys are up, since over a floating toolbar Back goes to the app. It never presses a Return key that reads anything else (search, go, send, join, next, continue, return), which submits or moves on. A button labelled Done within 64 pt above the keyboard counts as that bar, so name another way when a form keeps its own Done there; a Done anywhere else, in the form, a header or behind the keys, is never pressed. After each try it reads the screen for up to 1.5 s:
+`offsider keyboard hide --device <ID>` closes the on-screen keyboard and says whether it went away. It sends only the keyboard's own way out: on iOS its hide key (an iPad has one) or Done in the bar an app puts on top of the keys; on Android Back, and only while docked keys are up, since over a floating toolbar Back goes to the app. It never presses Return, whatever it reads (done, search, go, send, join, next, continue), which can submit the form or move on. A button labelled Done within 64 pt above the keyboard counts as that bar, so name another way when a form keeps its own Done there; a Done anywhere else, in the form, a header or behind the keys, is never pressed. After each try it reads the screen for up to 1.5 s:
 
-- `hidden` (exit 0): the keyboard went away, and the line says what closed it (`Keyboard hidden: pressed its done key`). `--json` carries it as `value`, with `tried` and `worked`.
+- `hidden` (exit 0): the keyboard went away, and the line says what closed it (`Keyboard hidden: pressed its Done bar`). `--json` carries it as `value`, with `tried` and `worked`.
 - `absent` (exit 0): no keyboard was up, so nothing was sent.
-- Exit 1 `state_not_reached`: the keyboard has no hide key, Done bar or Return key that reads done (nothing was sent), or it stayed up; the message lists each way tried, in order.
+- Exit 1 `state_not_reached`: the keyboard has no hide key or Done bar (nothing was sent), or it stayed up; the message lists each way tried, in order.
 
 `--tap-outside` also tries up to three taps on empty space clear of the keys and of every text field, as `login` does, then on iOS one slow drag up, about 120 pt and held still before the lift so nothing flings, on the scroll view that holds the field in focus, else on the largest one above the keys, from a spot clear of the keys, every field and every control. It reads after each. Many apps close the keyboard on such a tap, or on a drag in their form or list, and many do not. A drag up never pulls a sheet closed or starts a pull to refresh, and a list at its top only rubber-bands, but it may scroll the content, and the result says so. Leave it off over a sheet or dialog that closes when its backdrop is tapped. Every tap and drag goes through the [app guard](guard.md). On a physical iPhone, iPad or Android phone it takes `--app`, as `tap` does.
 
-A `tap` the keyboard covers (`target_under_keyboard`) names `keyboard hide` in its hint when the iOS keyboard has a way out, a done Return key included.
+A `tap` the keyboard covers (`target_under_keyboard`) names `keyboard hide` in its hint when the iOS keyboard has a way out (a hide key or Done bar).
 
 ### Disabled targets
 

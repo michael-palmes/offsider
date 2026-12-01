@@ -1,6 +1,6 @@
 import Foundation
 
-/// What `keyboard hide` may send for one screen: the keyboard's own way out, never a Return key that could submit a form.
+/// What `keyboard hide` may send for one screen: the keyboard's own way out, never Return, which can submit a form.
 public enum KeyboardHide {
     public enum Step: Equatable, Sendable {
         /// No keyboard is on screen, or on Android no docked keys, where Back would go to the app.
@@ -11,12 +11,6 @@ public enum KeyboardHide {
         case control(UIPoint)
         /// A keyboard with no way out of its own, as an iPhone's has without an app's Done bar.
         case noWayOut
-
-        /// The hide key or a Done bar.
-        public var isControl: Bool {
-            if case .control = self { return true }
-            return false
-        }
     }
 
     /// One way `keyboard hide` tried, in the order it tries them.
@@ -27,8 +21,6 @@ public enum KeyboardHide {
         case hideKey
         /// iOS: Done in the bar an app puts on top of the keys.
         case doneBar
-        /// iOS: a Return key that reads done.
-        case doneKey
         /// A tap on empty space, with `--tap-outside`.
         case tap
         /// A slow drag up on a scroll view, with `--tap-outside`.
@@ -40,19 +32,17 @@ public enum KeyboardHide {
             case .back: "back"
             case .hideKey: "hide-key"
             case .doneBar: "done-bar"
-            case .doneKey: "done-key"
             case .tap: "tap"
             case .drag: "drag"
             }
         }
 
-        /// What a result says it did: `pressed its done key`.
+        /// What a result says it did: `pressed its Done bar`.
         public var done: String {
             switch self {
             case .back: "pressed Back"
             case .hideKey: "pressed its hide key"
             case .doneBar: "pressed its Done bar"
-            case .doneKey: "pressed its done key"
             case .tap: "tapped empty space"
             case .drag(let surface): "dragged up on the \(surface.rawValue)"
             }
@@ -70,7 +60,6 @@ public enum KeyboardHide {
             case .back: "Back"
             case .hideKey: "its hide key"
             case .doneBar: "its Done bar"
-            case .doneKey: "its done key"
             case .tap: "1 tap on empty space"
             case .drag(let surface): "a drag up on the \(surface.rawValue)"
             }
@@ -119,28 +108,9 @@ public enum KeyboardHide {
         }
     }
 
-    /// The middle of an iOS Return key that reads done, inside the keys and clear of `tried`. A Return key that reads anything else (search, go, send, next) submits or moves on, so it is never offered.
-    public static func doneKey(in tree: UITree, tried: [UIPoint] = []) -> UIPoint? {
-        guard tree.platform == .ios else { return nil }
-        let keys = KeyboardDismiss.coverageFrames(in: tree)
-        let candidates = tree.roots.flatMap { $0.flattened() }.filter { $0.role == .keyboard }.flatMap { $0.flattened() }
-        let point = candidates.first { node in
-            guard isDoneKey(node), let frame = node.frame, frame.width > 0, frame.height > 0 else { return false }
-            return keys.contains { $0.contains(frame.center) }
-        }?.frame?.center
-        guard let point, tried.allSatisfy({ distance($0, point) >= KeyboardDismiss.spacing }) else { return nil }
-        return point
-    }
-
     /// An unlabelled layer the hit lands on with nothing of its own there, as the keyboard's window or a React Native layer lists over a whole screen; touches go through it to what lies beneath.
     static func isPassThrough(_ node: UINode) -> Bool {
         [.group, .other].contains(node.role) && node.normalizedLabel == nil && node.normalizedID == nil
-    }
-
-    /// A key or button that reads done, and is the Return key when the tree gives an id: iOS 27 names it by what it reads (`Done`), else `Return`.
-    static func isDoneKey(_ node: UINode) -> Bool {
-        guard node.role == .button || node.role == .keyboard, node.normalizedLabel?.lowercased() == "done" else { return false }
-        return node.normalizedID.map { ["return", "done"].contains($0.lowercased()) } ?? true
     }
 
     /// The next spot `--tap-outside` tries: empty space clear of every text field, of the keys and of `tried`.
@@ -236,15 +206,11 @@ public enum KeyboardHide {
         return parts.isEmpty ? last : parts.joined(separator: ", ") + " and " + last
     }
 
-    /// `pressed its done key`, then what went before it and what the drag may have moved.
+    /// `pressed its Done bar`, then what went before it and what the drag may have moved.
     public static func hidden(by worked: Attempt, after earlier: [Attempt]) -> String {
         var line = worked.done
         if !earlier.isEmpty { line += ", after " + list(earlier) }
         if let scrolled = worked.scrolled { line += "; " + scrolled.prefix(1).lowercased() + scrolled.dropFirst() }
         return line
-    }
-
-    private static func distance(_ lhs: UIPoint, _ rhs: UIPoint) -> Double {
-        ((lhs.x - rhs.x) * (lhs.x - rhs.x) + (lhs.y - rhs.y) * (lhs.y - rhs.y)).squareRoot()
     }
 }

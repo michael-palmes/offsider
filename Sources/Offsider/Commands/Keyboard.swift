@@ -6,11 +6,11 @@ struct Keyboard: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Hide the on-screen keyboard and say whether it went away.",
         discussion: """
-        `hide` sends only the keyboard's own way out: on iOS its hide key (an iPad has one), Done in the bar on top \
-        of the keys, then a Return key that reads done; on Android Back while docked keys are up. It never presses \
-        a Return key that reads anything else (search, go, send, next), which can submit a form. After each try it \
-        reads the screen for up to 1.5 s and reports `hidden` and what worked; with no keyboard up it reports `absent` \
-        and sends nothing. Exit 1 (state_not_reached) when the keyboard has no way out of its own, or stays up, \
+        `hide` sends only the keyboard's own way out: on iOS its hide key (an iPad has one) or Done in the bar on top \
+        of the keys, on Android Back while docked keys are up. It never presses Return, whatever it reads (done, \
+        search, go, send, next), which can submit a form. After each try it reads the screen for up to 1.5 s and \
+        reports `hidden` and what worked; with no keyboard up it reports `absent` and sends nothing. Exit 1 \
+        (state_not_reached) when the keyboard has no way out of its own, or stays up, \
         listing what was tried.
 
         --tap-outside also tries up to three taps on empty space clear of the keys and of every text field, as \
@@ -93,7 +93,7 @@ struct Keyboard: AsyncParsableCommand {
         )
     }
 
-    /// The keyboard's own way out, a Return key that reads done, then with `tapOutside` taps on empty space and a drag, reading after each until the keyboard is gone.
+    /// The keyboard's own way out, then with `tapOutside` taps on empty space and a drag, reading after each until the keyboard is gone.
     @MainActor
     static func hide(
         tapOutside: Bool,
@@ -135,15 +135,11 @@ struct Keyboard: AsyncParsableCommand {
             if case .control(let point) = step { avoided.append(point) }
             if let hidden = try await attempt(own, { try await ownWayOut(tree) }) { return hidden }
         }
-        if let key = KeyboardHide.doneKey(in: tree, tried: avoided) {
-            avoided.append(key)
-            if let hidden = try await attempt(.doneKey, { try await tap(key, tree) }) { return hidden }
-        }
         guard tapOutside else {
             let more = tree.platform == .android ? "empty space" : "empty space and a drag"
             throw CLIError(
                 errorDescription: tried.isEmpty
-                    ? "This keyboard has no hide key, Done bar or Return key that reads done, so nothing was sent. Pass --tap-outside to try \(more), or close it in the app."
+                    ? "This keyboard has no hide key or Done bar, so nothing was sent. Pass --tap-outside to try \(more), or close it in the app."
                     : "The keyboard is still up after \(KeyboardHide.list(tried)). Pass --tap-outside to try \(more), or close it in the app.",
                 reason: .stateNotReached, hint: "offsider keyboard hide --tap-outside\(CommandScope.current.appArgument(device: device)) --device \(device)"
             )
@@ -159,7 +155,7 @@ struct Keyboard: AsyncParsableCommand {
         }
         throw CLIError(
             errorDescription: tried.isEmpty
-                ? "Nothing was sent: this keyboard has no hide key, Done bar or Return key that reads done, and no empty space or list clear of the keys and fields. Close it in the app."
+                ? "Nothing was sent: this keyboard has no hide key or Done bar, and no empty space or list clear of the keys and fields. Close it in the app."
                 : "The keyboard is still up after \(KeyboardHide.list(tried)). Close it in the app.",
             reason: .stateNotReached, hint: CommandScope.current.describeHint(device: device)
         )
