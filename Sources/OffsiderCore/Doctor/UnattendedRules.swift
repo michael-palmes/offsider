@@ -367,7 +367,7 @@ public enum UnattendedRules {
         for ask in harness.rawAsks where !shadows.contains(where: { $0.ask == ask }) {
             add(.unattendedPrompts, .warn, "\(TerminalText.line(ask.file, cap: 200, keepsTab: false)) asks before \(TerminalText.quoted(ask.rule, cap: 200)), so a lane that calls it raw stalls; keep the rule and have lanes use `offsider devices --booted --json` and `offsider doctor --device <id>`", nil, nil)
         }
-        let initOwn = Set((AgentPermissionRules.rules + AgentPermissionRules.replacedRules).map(\.claudePattern))
+        let initOwn = Set(AgentPermissionRules.rules.map(\.claudePattern))
         for shadow in shadows {
             let file = TerminalText.line(shadow.ask.file, cap: 200, keepsTab: false)
             let rule = TerminalText.quoted(shadow.ask.rule, cap: 200)

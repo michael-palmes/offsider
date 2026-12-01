@@ -92,9 +92,17 @@ struct DoctorUnattendedTests {
         #expect(Doctor.unattendedSteps(outcome.steps).hasPrefix("Before you leave, run or apply:\n  sudo pmset -c sleep 0\n"))
     }
 
+    @Test("an ask rule an earlier init wrote and init now retires is offered for removal")
+    func retiredInitAsk() throws {
+        let retired = try #require(AgentPermissionRules.replacedRules.first { $0.decision == .ask && !AgentPermissionRules.rules.contains($0) }).claudePattern
+        let harness = UnattendedFacts.Harness(denyInsteadOfPrompting: true, asks: [PlanBlockingRules.Finding(file: "~/.claude/settings.json", rule: retired)], autoModeNamesOffsider: true, filesRead: 1)
+        let outcome = UnattendedRules.outcome(Self.facts(devices: [Self.device()], harness: harness))
+        #expect(outcome.steps.contains("Remove \"\(retired)\" from permissions.ask in ~/.claude/settings.json"))
+    }
+
     @Test("an init rule that asks is flagged but never offered for removal, a broken guard file fails, and an unread link warns")
-    func reviewCases() {
-        let initRule = AgentPermissionRules.rules.first { $0.decision == .ask && $0.claude.hasPrefix("offsider permission") }?.claudePattern ?? "Bash(offsider permission:*)"
+    func reviewCases() throws {
+        let initRule = try #require(AgentPermissionRules.rules.first { $0.decision == .ask }).claudePattern
         let harness = UnattendedFacts.Harness(denyInsteadOfPrompting: true, asks: [PlanBlockingRules.Finding(file: "~/.claude/settings.json", rule: initRule)], autoModeNamesOffsider: true, filesRead: 1)
         let outcome = UnattendedRules.outcome(Self.facts(
             devices: [Self.device(link: .unknown)], guards: [UnattendedFacts.Guard(app: "Could not read /repo/offsider.guard.json: bad.", state: "broken")], harness: harness
@@ -224,11 +232,11 @@ struct DoctorUnattendedTests {
         #expect(UnattendedHarness.shadows(allows: allows, asks: asks).isEmpty)
         let broad = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(git *)")], asks: [PlanBlockingRules.Finding(file: "a", rule: "Bash(*/adb *)")])
         #expect(broad.isEmpty)
-        let initAsk = AgentPermissionRules.rules.first { $0.decision == .ask && $0.claude.hasPrefix("offsider permission") }?.claudePattern ?? "Bash(offsider permission*)"
-        let hidden = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(offsider permission show *)")], asks: [PlanBlockingRules.Finding(file: "a", rule: initAsk)])
+        let retired = "Bash(offsider permission*)"
+        #expect(AgentPermissionRules.replacedRules.contains { $0.claudePattern == retired })
+        let hidden = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(offsider permission show *)")], asks: [PlanBlockingRules.Finding(file: "a", rule: retired)])
         let outcome = UnattendedRules.outcome(Self.facts(harness: UnattendedFacts.Harness(denyInsteadOfPrompting: true, asks: [], shadowed: hidden, autoModeNamesOffsider: true, filesRead: 1)))
-        #expect(outcome.checks.contains { $0.id == .unattendedPrompts && $0.hint?.contains("`offsider init` adds it") == true })
-        #expect(outcome.steps.isEmpty)
+        #expect(outcome.steps.contains { $0 == "Remove \"\(retired)\" from permissions.ask in a" })
     }
 
     @Test("an ask that hides part of a wildcard allow is flagged, as is a bare command a lone trailing wildcard also matches")
