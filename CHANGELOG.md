@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `device-settings` reads the settings a test run checks in one read-only call, so an agent no longer types a raw `adb shell settings get`, which an `offsider init` ask rule stops for approval: appearance, text size, Android's font scale and its three animation scales, reduce motion, increase contrast, high contrast text, colour inversion, colour correction and its mode, stay awake and whether the screen is on. It takes no device lock and changes nothing, reads a fixed list with no way to name another setting, and Android answers in one shell round trip. `--json` prints every key, `null` where the platform does not report it, and lists a value in an unknown form under `unreadable` with a note on stderr. An iOS simulator reports appearance, text size, reduce motion, increase contrast and colour inversion; an iPhone or iPad, appearance and text size ([Device settings](docs/device-state.md#device-settings)).
+
 ### Changed
 
 - `biometric status` reads fingerprint enrolment on an allowed Android phone as on an emulator: one read-only shell, no device lock, an audit record that names the action (`biometric status`). `enrol`, `unenrol`, `match` and `no-match` stay emulator only and are refused on a phone before anything is sent. Enrolment is read for the user in front, enrolled when any sensor holds a print, and `enrolment unknown` (`enrolled: null`) for a dump it cannot read, where it used to take the first count it found. Every `biometric` action, on every platform, adds a line with no file to an active evidence run, with `enrolled` when it read or set it.

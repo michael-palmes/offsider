@@ -51,6 +51,7 @@ enum CommandEffect: String, Sendable {
         "app install": .input,
         "app uninstall": .input,
         "app prefs": .none,
+        "device-settings": .none,
         "app broadcast": .input,
         "airplane": .input,
         "screen-reader": .input,

@@ -1,0 +1,91 @@
+import Foundation
+import OffsiderCore
+
+/// The fixed `settings get` reads behind `device-settings`, with night mode and the awake read, in one shell round trip.
+enum AndroidSettingsSnapshot {
+    struct Source: Equatable {
+        let setting: DeviceSetting
+        let namespace: String
+        let key: String
+    }
+
+    static let sources: [Source] = [
+        Source(setting: .windowAnimationScale, namespace: "global", key: "window_animation_scale"),
+        Source(setting: .transitionAnimationScale, namespace: "global", key: "transition_animation_scale"),
+        Source(setting: .animatorDurationScale, namespace: "global", key: "animator_duration_scale"),
+        Source(setting: .highTextContrast, namespace: "secure", key: "high_text_contrast_enabled"),
+        Source(setting: .colourInversion, namespace: "secure", key: "accessibility_display_inversion_enabled"),
+        Source(setting: .colourCorrection, namespace: "secure", key: "accessibility_display_daltonizer_enabled"),
+        Source(setting: .colourCorrectionMode, namespace: "secure", key: "accessibility_display_daltonizer"),
+        Source(setting: .fontScale, namespace: "system", key: "font_scale"),
+    ]
+
+    static let marker = "offsider-setting."
+
+    static let script = sources.map { "echo \(marker)\($0.key)=$(settings get \($0.namespace) \($0.key))" }.joined(separator: "; ")
+        + "; \(AndroidDeviceSettings.readNightMode); "
+        + AndroidAwakeState.readScript
+
+    /// `Settings.Secure.ACCESSIBILITY_DISPLAY_DALTONIZER`: Android's own names for its correction modes.
+    static let correctionModes: [Int: String] = [0: "greyscale", 11: "protanomaly", 12: "deuteranomaly", 13: "tritanomaly"]
+    /// What Android applies when the mode was never set.
+    static let defaultCorrectionMode = "deuteranomaly"
+
+    static func parse(_ output: String) -> DeviceSettingsSnapshot {
+        var snapshot = DeviceSettingsSnapshot()
+        var raw: [DeviceSetting: String?] = [:]
+        for source in sources {
+            raw[source.setting] = AndroidAwakeState.value(of: marker + source.key, in: output)
+        }
+        for source in sources where source.setting != .colourCorrectionMode {
+            let value = raw[source.setting] ?? nil
+            switch source.setting.kind {
+            case .number: snapshot.set(source.setting, scale(value, positive: source.setting == .fontScale).map { .number($0) })
+            case .bool: snapshot.set(source.setting, flag(value).map { .bool($0) })
+            case .text: break
+            }
+        }
+        if snapshot[.colourCorrection] == .bool(true) {
+            snapshot.set(.colourCorrectionMode, correctionMode(raw[.colourCorrectionMode] ?? nil).map { .text($0) })
+        }
+        if case .number(let scale)? = snapshot[.fontScale] {
+            snapshot.set(.contentSize, .text(ContentSizeCategory.nearest(androidFontScale: scale).rawValue))
+        } else {
+            snapshot.set(.contentSize, nil)
+        }
+        snapshot.set(.appearance, AndroidDeviceSettings.parseNightMode(output).map { .text($0.name) })
+        let awake = AndroidAwakeState.parse(output)
+        snapshot.set(.stayAwake, awake.map { .bool(!$0.stayAwake.isEmpty) })
+        snapshot.set(.screen, awake.map { .text($0.screen.rawValue) })
+        return snapshot
+    }
+
+    /// `null` is a setting never written, which Android reads as 1; a missing line or anything but a finite number is unreadable.
+    static func scale(_ value: String?, positive: Bool) -> Double? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if value == "null" { return 1 }
+        guard let number = Double(value), number.isFinite, positive ? number > 0 : number >= 0 else { return nil }
+        return number
+    }
+
+    /// `1` is on, and `0` or `null` (never written) is off.
+    static func flag(_ value: String?) -> Bool? {
+        switch value?.trimmingCharacters(in: .whitespaces) {
+        case "1": return true
+        case "0", "null": return false
+        default: return nil
+        }
+    }
+
+    static func correctionMode(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if value == "null" { return defaultCorrectionMode }
+        return Int(value).flatMap { correctionModes[$0] }
+    }
+}
+
+extension AndroidBackend: DeviceSettingsReading {
+    public func deviceSettings(on id: DeviceID) async throws -> DeviceSettingsSnapshot {
+        AndroidSettingsSnapshot.parse(try await settingsShell(AndroidSettingsSnapshot.script, on: id.rawValue, timeout: .seconds(15)))
+    }
+}
