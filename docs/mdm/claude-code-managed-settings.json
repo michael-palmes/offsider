@@ -1,27 +1,78 @@
 {
   "permissions": {
+    "deny": [
+      "Bash(offsider batch --no-mask-secure*)",
+      "Bash(offsider describe-ui --raw-source*)",
+      "Bash(offsider logs --no-redact*)",
+      "Bash(offsider record-video --unmasked*)",
+      "Bash(offsider rn logbox * --no-redact*)",
+      "Bash(offsider screenshot --no-mask-secure*)",
+      "Bash(offsider stream-video --unmasked*)"
+    ],
     "ask": [
       "Bash(*/adb *)",
       "Bash(*/devicectl *)",
       "Bash(*/xcrun devicectl *)",
       "Bash(adb *)",
       "Bash(devicectl *)",
-      "Bash(offsider batch *type --file*)",
-      "Bash(offsider batch --no-mask-secure*)",
-      "Bash(offsider credential add*)",
-      "Bash(offsider credential describe*)",
-      "Bash(offsider credential remove*)",
-      "Bash(offsider credential set*)",
-      "Bash(offsider credential signed-out*)",
-      "Bash(offsider logs --no-redact*)",
-      "Bash(offsider permission*)",
-      "Bash(offsider record-video --unmasked*)",
-      "Bash(offsider rn logbox * --no-redact*)",
-      "Bash(offsider screenshot --no-mask-secure*)",
-      "Bash(offsider stream-video --unmasked*)",
-      "Bash(offsider type --file*)",
-      "Bash(offsider unlock-code remove*)",
       "Bash(xcrun devicectl *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(offsider *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*/offsider *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(adb *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*/adb *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(devicectl *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*/devicectl *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(xcrun devicectl *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*/xcrun devicectl *)",
+            "command": "/opt/homebrew/bin/offsider agent-hook claude",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

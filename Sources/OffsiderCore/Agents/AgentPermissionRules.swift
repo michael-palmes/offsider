@@ -32,7 +32,22 @@ public enum AgentPermissionRules {
     }
 
     /// Sorted by pattern within each decision. Claude Code checks deny, then ask, then allow; the first match wins.
+    /// Offsider's own commands ask nothing here: the agent hook decides them, and these deny only what needs a person and ask before raw tools.
     public static let rules: [Rule] = [
+        Rule(claude: "offsider batch --no-mask-secure*", codex: ["offsider", "batch", "--no-mask-secure"], decision: .deny,
+             reason: "Captures password fields unmasked; a person runs it."),
+        Rule(claude: "offsider describe-ui --raw-source*", codex: ["offsider", "describe-ui", "--raw-source"], decision: .deny,
+             reason: "Dumps the unfiltered tree, secure fields included; a person runs it."),
+        Rule(claude: "offsider logs --no-redact*", codex: ["offsider", "logs", "--no-redact"], decision: .deny,
+             reason: "Prints passwords and tokens from the device's log; a person runs it."),
+        Rule(claude: "offsider record-video --unmasked*", codex: ["offsider", "record-video", "--unmasked"], decision: .deny,
+             reason: "Records with no check for password fields or masked text; a person runs it."),
+        Rule(claude: "offsider rn logbox * --no-redact*", codex: [], decision: .deny,
+             reason: "Prints passwords and tokens from LogBox messages; a person runs it."),
+        Rule(claude: "offsider screenshot --no-mask-secure*", codex: ["offsider", "screenshot", "--no-mask-secure"], decision: .deny,
+             reason: "Captures password fields unmasked; a person runs it."),
+        Rule(claude: "offsider stream-video --unmasked*", codex: ["offsider", "stream-video", "--unmasked"], decision: .deny,
+             reason: "Streams with no check for password fields or masked text; a person runs it."),
         Rule(claude: "*/adb *", codex: [], decision: .ask,
              reason: "Raw adb reaches any attached phone without Offsider's checks."),
         Rule(claude: "*/devicectl *", codex: [], decision: .ask,
@@ -43,36 +58,6 @@ public enum AgentPermissionRules {
              reason: "Raw adb reaches any attached phone without Offsider's checks."),
         Rule(claude: "devicectl *", codex: ["devicectl"], decision: .ask,
              reason: "Raw devicectl reaches any attached iPhone without Offsider's checks."),
-        Rule(claude: "offsider batch *type --file*", codex: [], decision: .ask,
-             reason: "Types a file's contents, which may hold a secret."),
-        Rule(claude: "offsider batch --no-mask-secure*", codex: ["offsider", "batch", "--no-mask-secure"], decision: .ask,
-             reason: "Captures password fields unmasked."),
-        Rule(claude: "offsider credential add*", codex: ["offsider", "credential", "add"], decision: .ask,
-             reason: "Saves a test password."),
-        Rule(claude: "offsider credential describe*", codex: ["offsider", "credential", "describe"], decision: .ask,
-             reason: "Changes what a saved test login is for."),
-        Rule(claude: "offsider credential remove*", codex: ["offsider", "credential", "remove"], decision: .ask,
-             reason: "Removes a saved test password."),
-        Rule(claude: "offsider credential set*", codex: ["offsider", "credential", "set"], decision: .ask,
-             reason: "Saves a test password."),
-        Rule(claude: "offsider credential signed-out*", codex: ["offsider", "credential", "signed-out"], decision: .ask,
-             reason: "Clears the record of who is signed in."),
-        Rule(claude: "offsider logs --no-redact*", codex: ["offsider", "logs", "--no-redact"], decision: .ask,
-             reason: "Prints passwords and tokens from the device's log."),
-        Rule(claude: "offsider permission*", codex: ["offsider", "permission"], decision: .ask,
-             reason: "Grants or revokes app permissions that outlive the command."),
-        Rule(claude: "offsider record-video --unmasked*", codex: ["offsider", "record-video", "--unmasked"], decision: .ask,
-             reason: "Records with no check for password fields or masked text."),
-        Rule(claude: "offsider rn logbox * --no-redact*", codex: [], decision: .ask,
-             reason: "Prints passwords and tokens from LogBox messages."),
-        Rule(claude: "offsider screenshot --no-mask-secure*", codex: ["offsider", "screenshot", "--no-mask-secure"], decision: .ask,
-             reason: "Captures password fields unmasked."),
-        Rule(claude: "offsider stream-video --unmasked*", codex: ["offsider", "stream-video", "--unmasked"], decision: .ask,
-             reason: "Streams with no check for password fields or masked text."),
-        Rule(claude: "offsider type --file*", codex: ["offsider", "type", "--file"], decision: .ask,
-             reason: "Types a file's contents, which may hold a secret."),
-        Rule(claude: "offsider unlock-code remove*", codex: ["offsider", "unlock-code", "remove"], decision: .ask,
-             reason: "Removes a saved unlock code."),
         Rule(claude: "xcrun devicectl *", codex: ["xcrun", "devicectl"], decision: .ask,
              reason: "Raw devicectl reaches any attached iPhone without Offsider's checks."),
     ]
@@ -107,8 +92,6 @@ public enum AgentPermissionRules {
              reason: "Saves, shares or removes test passwords."),
         Rule(claude: "offsider credential join*", codex: ["offsider", "credential", "join"], decision: .deny,
              reason: "Links saved test passwords between apps; a person runs it."),
-        Rule(claude: "offsider describe-ui --raw-source*", codex: ["offsider", "describe-ui", "--raw-source"], decision: .deny,
-             reason: "Dumps the unfiltered tree, secure fields included."),
         Rule(claude: "offsider devices add*", codex: ["offsider", "devices", "add"], decision: .deny,
              reason: "Allows physical devices; a person runs it."),
         Rule(claude: "offsider runner build --register-device*", codex: ["offsider", "runner", "build", "--register-device"], decision: .deny,
@@ -119,6 +102,21 @@ public enum AgentPermissionRules {
              reason: "Types the saved unlock code into a device."),
         Rule(claude: "offsider login*", codex: ["offsider", "login"], decision: .ask,
              reason: "Signs in with a saved test password."),
+        Rule(claude: "offsider batch *type --file*", codex: [], decision: .ask, reason: "Types a file's contents, which may hold a secret."),
+        Rule(claude: "offsider batch --no-mask-secure*", codex: ["offsider", "batch", "--no-mask-secure"], decision: .ask, reason: "Captures password fields unmasked."),
+        Rule(claude: "offsider credential add*", codex: ["offsider", "credential", "add"], decision: .ask, reason: "Saves a test password."),
+        Rule(claude: "offsider credential describe*", codex: ["offsider", "credential", "describe"], decision: .ask, reason: "Changes what a saved test login is for."),
+        Rule(claude: "offsider credential remove*", codex: ["offsider", "credential", "remove"], decision: .ask, reason: "Removes a saved test password."),
+        Rule(claude: "offsider credential set*", codex: ["offsider", "credential", "set"], decision: .ask, reason: "Saves a test password."),
+        Rule(claude: "offsider credential signed-out*", codex: ["offsider", "credential", "signed-out"], decision: .ask, reason: "Clears the record of who is signed in."),
+        Rule(claude: "offsider logs --no-redact*", codex: ["offsider", "logs", "--no-redact"], decision: .ask, reason: "Prints passwords and tokens from the device's log."),
+        Rule(claude: "offsider permission*", codex: ["offsider", "permission"], decision: .ask, reason: "Grants or revokes app permissions that outlive the command."),
+        Rule(claude: "offsider record-video --unmasked*", codex: ["offsider", "record-video", "--unmasked"], decision: .ask, reason: "Records with no check for password fields or masked text."),
+        Rule(claude: "offsider rn logbox * --no-redact*", codex: [], decision: .ask, reason: "Prints passwords and tokens from LogBox messages."),
+        Rule(claude: "offsider screenshot --no-mask-secure*", codex: ["offsider", "screenshot", "--no-mask-secure"], decision: .ask, reason: "Captures password fields unmasked."),
+        Rule(claude: "offsider stream-video --unmasked*", codex: ["offsider", "stream-video", "--unmasked"], decision: .ask, reason: "Streams with no check for password fields or masked text."),
+        Rule(claude: "offsider type --file*", codex: ["offsider", "type", "--file"], decision: .ask, reason: "Types a file's contents, which may hold a secret."),
+        Rule(claude: "offsider unlock-code remove*", codex: ["offsider", "unlock-code", "remove"], decision: .ask, reason: "Removes a saved unlock code."),
     ]
 
     /// `offsider credential` for `Bash(offsider credential*)`, `Bash(offsider credential:*)` or `Bash(offsider credential *)`; nil for an exact command.
@@ -157,7 +155,7 @@ public enum AgentPermissionRules {
         public var pickerRow: [String] { ["Permission rules for \(name)", AgentPermissionRules.pickerDetail] }
     }
 
-    public static let pickerDetail = "ask before raw adb, permissions, saved login changes"
+    public static let pickerDetail = "Offsider runs unasked, raw adb asks"
     public static let maxFileBytes = 1 << 20
 
     /// The agents whose folder exists under `home`, in a stable order.
@@ -183,19 +181,22 @@ public enum AgentPermissionRules {
         public let added: Int
         /// Earlier Offsider rules taken out for the narrower ones that replaced them.
         public var replaced = 0
+        /// Claude Code's agent hook was added or brought up to date.
+        public var hook = false
     }
 
-    public static func merge(_ agent: Agent, existing: Data?) throws -> Merge {
+    /// `hookCommand` is the agent hook's command line for Claude Code; nil leaves its hooks as they are.
+    public static func merge(_ agent: Agent, existing: Data?, hookCommand: String? = nil) throws -> Merge {
         if let existing, existing.count > maxFileBytes { throw MergeError.tooLarge }
         switch agent {
-        case .claudeCode: return try mergeClaudeSettings(existing)
+        case .claudeCode: return try mergeClaudeSettings(existing, hookCommand: hookCommand)
         case .codex: return try mergeCodexRules(existing)
         }
     }
 
     /// Adds the missing patterns to `permissions.deny` and `permissions.ask`, keeping every other key and value in order.
     /// A pattern the person already placed in `allow`, `ask` or `deny` is their choice and is left where it is.
-    static func mergeClaudeSettings(_ existing: Data?) throws -> Merge {
+    static func mergeClaudeSettings(_ existing: Data?, hookCommand: String? = nil) throws -> Merge {
         var root: [(String, OrderedJSON)] = []
         if let existing, !isBlank(existing) {
             let parsed: OrderedJSON
@@ -237,13 +238,17 @@ public enum AgentPermissionRules {
                 permissions.append((decision.rawValue, .array(missing.map(OrderedJSON.string))))
             }
         }
-        guard added + replaced > 0 else { return Merge(content: nil, added: 0) }
-        if let permissionsIndex {
-            root[permissionsIndex].1 = .object(permissions)
-        } else {
-            root.append(("permissions", .object(permissions)))
+        let hooked = try hookCommand.flatMap { try ClaudeHookSettings.apply(root, command: $0) }
+        guard added + replaced > 0 || hooked != nil else { return Merge(content: nil, added: 0) }
+        if let hooked { root = hooked }
+        if added + replaced > 0 {
+            if let permissionsIndex {
+                root[permissionsIndex].1 = .object(permissions)
+            } else {
+                root.append(("permissions", .object(permissions)))
+            }
         }
-        return Merge(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), added: added, replaced: replaced)
+        return Merge(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), added: added, replaced: replaced, hook: hooked != nil)
     }
 
     // MARK: Removing
@@ -254,6 +259,8 @@ public enum AgentPermissionRules {
         public let removed: Int
         /// Only Offsider's header and rules were in the file, so it goes.
         public var deletesFile = false
+        /// Claude Code's agent hook came out too.
+        public var hook = false
     }
 
     /// `init --uninstall`: takes out every rule init adds or once added where init puts it; a moved rule and the rest stay.
@@ -275,9 +282,13 @@ public enum AgentPermissionRules {
             throw MergeError.malformed("is not valid JSON")
         }
         guard case .object(var root) = parsed else { throw MergeError.malformed("is not a JSON object") }
-        guard let permissionsIndex = root.firstIndex(where: { $0.0 == "permissions" }) else { return Removal(content: nil, removed: 0) }
-        guard case .object(var permissions) = root[permissionsIndex].1 else { throw MergeError.malformed("has a permissions value that is not an object") }
         var removed = 0
+        let unhooked = try ClaudeHookSettings.apply(root, command: nil)
+        if let unhooked { root = unhooked }
+        guard let permissionsIndex = root.firstIndex(where: { $0.0 == "permissions" }) else {
+            return unhooked == nil ? Removal(content: nil, removed: 0) : Removal(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), removed: 0, hook: true)
+        }
+        guard case .object(var permissions) = root[permissionsIndex].1 else { throw MergeError.malformed("has a permissions value that is not an object") }
         for decision in Decision.allCases {
             guard let index = permissions.firstIndex(where: { $0.0 == decision.rawValue }) else { continue }
             guard case .array(let entries) = permissions[index].1 else { throw MergeError.malformed("has a permissions.\(decision.rawValue) value that is not a list") }
@@ -290,13 +301,13 @@ public enum AgentPermissionRules {
                 permissions[index].1 = .array(kept)
             }
         }
-        guard removed > 0 else { return Removal(content: nil, removed: 0) }
+        guard removed > 0 || unhooked != nil else { return Removal(content: nil, removed: 0) }
         if permissions.isEmpty {
             root.remove(at: permissionsIndex)
         } else {
             root[permissionsIndex].1 = .object(permissions)
         }
-        return Removal(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), removed: removed)
+        return Removal(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), removed: removed, hook: unhooked != nil)
     }
 
     static func removeFromCodexRules(_ existing: Data) throws -> Removal {
@@ -386,12 +397,14 @@ public enum AgentPermissionRules {
     }
 
     /// `Rules added to ~/.claude/settings.json (15 new)`, `Rules updated in ...` or `Rules already present in ...`.
-    public static func resultLine(path: String, added: Int, replaced: Int = 0) -> String {
+    public static func resultLine(path: String, added: Int, replaced: Int = 0, hook: Bool = false) -> String {
         let note = replaced == 0 ? "" : ", \(replaced) older replaced"
+        let hooked = hook ? ", agent hook set" : ""
         if added == 0 {
-            return replaced == 0 ? "Rules already present in \(path)" : "Rules updated in \(path) (\(replaced) older replaced)"
+            if replaced == 0 { return hook ? "Rules updated in \(path) (agent hook set)" : "Rules already present in \(path)" }
+            return "Rules updated in \(path) (\(replaced) older replaced\(hooked))"
         }
-        return "Rules added to \(path) (\(added) new\(note))"
+        return "Rules added to \(path) (\(added) new\(note)\(hooked))"
     }
 
     public static func failureLine(path: String, error: MergeError, fix: String = "offsider init --rules-only") -> String {

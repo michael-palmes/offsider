@@ -143,6 +143,7 @@ struct DoctorReportTests {
             "install.bundle",
             "install.skill",
             "install.rules",
+            "install.hook",
             "install.deny-rules",
             "managed.policy",
             "harness.managed",

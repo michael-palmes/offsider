@@ -2,7 +2,7 @@
 
 Never put raw `adb`, `simctl` or `devicectl` anywhere in a line. `offsider init` writes ask rules for raw `adb` and `devicectl`, Claude Code checks ask rules against every part of a line (after `;`, `&&` or `|`, inside `( )` or a loop, past a `NAME=value`), and an ask rule prompts even in Auto mode: one raw read at the end of a long line stalls an unattended run until a person answers. Raw `simctl` skips Offsider's checks the same way. Use the Offsider command from the last table instead; when no row fits, note the read you needed in your report for the user rather than reaching for the raw tool.
 
-Auto mode also runs a plain `offsider` call without asking but may block a line that only looks like one, and after 3 blocks in a row or 20 in all it goes back to asking. So say each step as one plain call.
+Auto mode also runs a plain `offsider` call without asking but may block a line that only looks like one, and after 3 blocks in a row or 20 in all it goes back to asking. The hook `offsider init` adds for Claude Code lets a line of plain `offsider` calls through, but never a wrapper, a substitution or a variable it cannot fill in, and nothing where the hook is missing (`doctor`'s `install.hook`). So say each step as one plain call.
 
 This line stalled a run on a prompt, from the raw `adb` at its end:
 
