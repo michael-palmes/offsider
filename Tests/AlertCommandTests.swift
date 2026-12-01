@@ -356,12 +356,52 @@ struct AlertCommandTests {
         return UITree(platform: .android, device: "emulator-5554", roots: dialog.isEmpty ? [form] : [form, window])
     }
 
-    static func saveDialog(decline: String) -> [UINode] {
+    static func saveDialog(decline: String, y: Double = 2100) -> [UINode] {
         [
-            saveNode(.text, id: "android:id/autofill_save_title", label: "Save password to Example?", frame: FakeUI.frame(40, 1900, 900, 60)),
-            saveNode(.button, id: "android:id/autofill_save_no", label: decline, frame: FakeUI.frame(500, 2100, 200, 120)),
-            saveNode(.button, id: "android:id/autofill_save_yes", label: "Save", frame: FakeUI.frame(740, 2100, 200, 120)),
+            saveNode(.text, id: "android:id/autofill_save_title", label: "Save password to Example?", frame: FakeUI.frame(40, y - 200, 900, 60)),
+            saveNode(.button, id: "android:id/autofill_save_no", label: decline, frame: FakeUI.frame(500, y, 200, 120)),
+            saveNode(.button, id: "android:id/autofill_save_yes", label: "Save", frame: FakeUI.frame(740, y, 200, 120)),
         ]
+    }
+
+    static func keyboard() -> UINode {
+        UINode(role: .keyboard, frame: FakeUI.frame(0, 1500, 1080, 900), native: .android(AndroidNativeAttributes(package: "com.example.keyboard")), children: [
+            saveNode(.button, id: "key-q", label: "q", frame: FakeUI.frame(0, 1600, 100, 120), package: "com.example.keyboard"),
+        ])
+    }
+
+    @Test("the keyboard on screen beside the app does not stop the decline")
+    func saveDialogWithKeyboardUp() async {
+        var screen = Self.screen(dialog: Self.saveDialog(decline: "Not now"))
+        screen.roots.insert(Self.keyboard(), at: 1)
+        var after = Self.screen(dialog: [])
+        after.roots.append(Self.keyboard())
+        let result = await Self.run(.deny, on: Self.saveBackend([screen, after]))
+        #expect(result.failure == nil, "\(result.failure?.userFacingDescription ?? "")")
+        #expect(result.sent == [.perform(.tapAt(x: 600, y: 2160))])
+    }
+
+    @Test("a password manager's own save sheet over the app is declined by its Not now, never its Save")
+    func passwordManagerSheetDeclined() async {
+        let manager = "com.example.passwords"
+        let sheet = [
+            Self.saveNode(.header, id: "sheet-title", label: "Save password?", frame: FakeUI.frame(40, 1800, 900, 60), package: manager),
+            Self.saveNode(.button, id: "not-now", label: "Not now", frame: FakeUI.frame(40, 2100, 200, 120), package: manager),
+            Self.saveNode(.button, id: "save", label: "Save", frame: FakeUI.frame(740, 2100, 200, 120), package: manager),
+        ]
+        let result = await Self.run(.deny, on: Self.saveBackend([Self.screen(dialog: sheet), Self.screen(dialog: [])]))
+        #expect(result.failure == nil, "\(result.failure?.userFacingDescription ?? "")")
+        #expect(result.sent == [.perform(.tapAt(x: 140, y: 2160))])
+    }
+
+    @Test("a dialog still sliding up is tapped only once two reads agree, where it came to rest")
+    func saveDialogSettlesBeforeTap() async {
+        let screens = [2400.0, 2250, 2100, 2100].map { Self.screen(dialog: Self.saveDialog(decline: "Not now", y: $0)) } + [Self.screen(dialog: [])]
+        let backend = PromptBackend(platform: .android, trees: screens)
+        backend.answers = [.refusal(.notShown(front: Self.app))]
+        let result = await Self.run(.deny, on: backend)
+        #expect(result.failure == nil, "\(result.failure?.userFacingDescription ?? "")")
+        #expect(result.sent == [.perform(.tapAt(x: 600, y: 2160))])
     }
 
     static func saveBackend(_ screens: [UITree]) -> PromptBackend {

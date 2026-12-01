@@ -221,13 +221,28 @@ struct AlertCommand: AsyncParsableCommand {
         let token = try recorder.begin(device: device, kind: "alert")
         recorder.update(token) { $0.prompt = SelectorText.truncated(title, limit: 200) }
         let show = "offsider describe-ui --summary --device \(device.rawValue)"
-        guard let again = try await savePrompt(over: app, on: route, watchdog: watchdog), again.prompt == found.prompt else {
-            throw CLIError(
-                errorDescription: "The save-password prompt over \(app) left or changed on \(device.rawValue) before Offsider declined it, so nothing was sent. Run `\(show)` to see what is there now.",
-                reason: .foregroundChanged, hint: show
-            )
+        var latest = found
+        let started = clock.now()
+        while true {
+            try await clock.sleep(settlePoll)
+            guard let again = try await savePrompt(over: app, on: route, watchdog: watchdog), again.prompt.savesPassword == found.prompt.savesPassword, again.prompt.title == found.prompt.title,
+                  again.prompt.declineLabel == label, again.prompt.decline != nil else {
+                throw CLIError(
+                    errorDescription: "The save-password prompt over \(app) left or changed on \(device.rawValue) before Offsider declined it, so nothing was sent. Run `\(show)` to see what is there now.",
+                    reason: .foregroundChanged, hint: show
+                )
+            }
+            if again.prompt == latest.prompt { latest = again; break }
+            latest = again
+            guard clock.now() - started < settleWait else {
+                throw CLIError(
+                    errorDescription: "The save-password prompt over \(app) on \(device.rawValue) was still moving after \(WaitLoop.seconds(settleWait)), so nothing was sent. Run alert deny again once it is still.",
+                    reason: .screenNotIdle
+                )
+            }
         }
-        let physical = try await route.backend.deviceCoordinates(for: [(x: point.x, y: point.y)], tree: again.tree, on: device)[0]
+        let target = latest.prompt.decline ?? point
+        let physical = try await watchdog.inputPoints([(x: target.x, y: target.y)], tree: latest.tree, backend: route.backend, device: device)[0]
         try await route.backend.performTracked(.tapAt(x: physical.x, y: physical.y), on: device)
         recorder.update(token) { $0.button = SelectorText.truncated(label, limit: 80) }
         let tapped = clock.now()
@@ -252,12 +267,32 @@ struct AlertCommand: AsyncParsableCommand {
     static func savePrompt(over app: String, on route: DeviceRouter.Route, watchdog: DeviceWatchdog) async throws -> (prompt: SavePrompt, tree: UITree)? {
         let tree = try await watchdog.guardingRead(of: route.device) { try await route.backend.accessibilityTree(for: route.device) }
         guard let present = AppGuard.appsOnScreen(tree), present.contains(app) else { return nil }
-        if route.device.platform == .android, !present.subtracting(androidSystemPackages).subtracting([app]).isEmpty { return nil }
         let found = route.device.platform == .android
             ? SavePrompts.android(in: tree, app: app, lastingDecline: true)
             : await LoginCommand.savePrompt(in: tree, app: app, on: route)
         guard let found, found.savesPassword else { return nil }
+        if route.device.platform == .android, !appsBeside(app, in: tree, prompt: found).isEmpty { return nil }
         return (found, tree)
+    }
+
+    /// Android packages on screen besides `app`, as in split screen: System UI, the keyboard and the prompt's own window aside.
+    static func appsBeside(_ app: String, in tree: UITree, prompt: SavePrompt) -> Set<String> {
+        let all = tree.roots.flatMap { $0.flattened() }
+        let keyboards = Set(all.filter { $0.role == .keyboard }.flatMap { $0.flattened() }.compactMap(androidPackage))
+        var apps: Set<String> = []
+        for root in tree.roots {
+            let nodes = root.flattened()
+            let holdsPrompt = nodes.contains { node in
+                (prompt.declineFrame != nil && node.frame == prompt.declineFrame) || (prompt.title != nil && node.normalizedLabel == prompt.title)
+            }
+            if !holdsPrompt { apps.formUnion(nodes.compactMap(androidPackage)) }
+        }
+        return apps.subtracting(androidSystemPackages).subtracting(keyboards).subtracting([app])
+    }
+
+    private static func androidPackage(_ node: UINode) -> String? {
+        guard case .android(let attributes) = node.native, let package = attributes.package, !package.isEmpty else { return nil }
+        return package
     }
 
     /// The prompt, read once more after `lateWait` when none was up: one can take a moment to show, as on a screen just woken.
