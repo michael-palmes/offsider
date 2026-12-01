@@ -2,12 +2,20 @@ import Foundation
 import OffsiderCore
 
 extension IOSBackend: AppLifecycleControlling {
-    func appInfo(_ app: String, on id: DeviceID) async throws -> AppInfo {
+    func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         let bundleID = try ExpoDevClient.validate(appID: app)
         let result = try await Self.simctl(SimulatorApps.appInfoArguments(udid: id.rawValue, bundleID: bundleID))
         guard result.status == 0 else { throw Self.failure(result, bundleID: bundleID, on: id, doing: "read") }
-        guard let info = SimulatorApps.info(result.stdout, bundleID: bundleID) else {
+        guard var info = SimulatorApps.info(result.stdout, bundleID: bundleID) else {
             throw AppLifecycleError(.failed, "simctl appinfo printed nothing Offsider could read for \(bundleID) on simulator \(id.rawValue).")
+        }
+        guard process, let listed = await Self.listedPID(bundleID, on: id) else { return info }
+        info.running = listed != nil
+        info.pid = listed
+        if let pid = listed {
+            info.front = await frontApplicationPID(on: id).map { $0 == pid }
+        } else {
+            info.front = false
         }
         return info
     }
@@ -25,10 +33,15 @@ extension IOSBackend: AppLifecycleControlling {
     func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop {
         let bundleID = try ExpoDevClient.validate(appID: app)
         let result = try await Self.simctl(ExpoDevClient.iosTerminateArguments(udid: id.rawValue, bundleID: bundleID))
-        if result.status == 0 { return AppStop(app: bundleID, wasRunning: true) }
+        if result.status == 0 {
+            let left = try await AppStopConfirmation.wait(every: .milliseconds(200)) {
+                await Self.listedPID(bundleID, on: id).map { $0 != nil }
+            }
+            return AppStop(app: bundleID, wasRunning: true, stopped: left.map(!))
+        }
         if SimulatorApps.nothingToTerminate(status: result.status, stderr: result.stderr) {
             try await requireInstalled(bundleID, on: id)
-            return AppStop(app: bundleID, wasRunning: false)
+            return AppStop(app: bundleID, wasRunning: false, stopped: true)
         }
         throw Self.failure(result, bundleID: bundleID, on: id, doing: "stop")
     }
@@ -110,8 +123,13 @@ extension IOSBackend: AppLifecycleControlling {
     }
 
     private static func runningPID(_ bundleID: String, on id: DeviceID) async -> Int? {
+        await listedPID(bundleID, on: id) ?? nil
+    }
+
+    /// The app's pid in `launchctl list`: `.some(nil)` when it is not running, nil when the list could not be read.
+    private static func listedPID(_ bundleID: String, on id: DeviceID) async -> Int?? {
         guard let result = try? await simctl(SimulatorApps.launchctlListArguments(udid: id.rawValue)), result.status == 0 else { return nil }
-        return SimulatorApps.runningPID(result.stdout, bundleID: bundleID)
+        return .some(SimulatorApps.runningPID(result.stdout, bundleID: bundleID))
     }
 
     static func simctl(_ arguments: [String], timeout: TimeInterval = 15) async throws -> ProcessCaptureResult {

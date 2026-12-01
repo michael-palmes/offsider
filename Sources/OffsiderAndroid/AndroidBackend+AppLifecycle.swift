@@ -2,10 +2,10 @@ import Foundation
 import OffsiderCore
 
 extension AndroidBackend: AppLifecycleControlling {
-    public func appInfo(_ app: String, on id: DeviceID) async throws -> AppInfo {
+    public func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         let package = try ExpoDevClient.validate(appID: app)
         try await prepare()
-        let result = try await requireClient().shell(AndroidAppPackage.infoScript(package: package), on: id.rawValue, timeout: .seconds(20), label: "dumpsys package")
+        let result = try await requireClient().shell(AndroidAppPackage.infoScript(package: package, process: process), on: id.rawValue, timeout: .seconds(20), label: "dumpsys package")
         guard let info = AndroidAppPackage.info(result.stdoutText, package: package) else {
             throw AndroidError.appNotInstalled(package, serial: id.rawValue, adb: adbPath)
         }
@@ -31,7 +31,18 @@ extension AndroidBackend: AppLifecycleControlling {
     public func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop {
         let package = try ExpoDevClient.validate(appID: app)
         let output = try await lifecycleShell(AndroidAppPackage.stopScript(package: package), package: package, on: id, label: "am force-stop")
-        return AppStop(app: package, wasRunning: try requireInstalled(output, package: package, on: id))
+        let wasRunning = try requireInstalled(output, package: package, on: id)
+        var left = AndroidAppPackage.leftRunning(output)
+        if left != false {
+            left = try await AppStopConfirmation.wait(every: .milliseconds(100)) { (try? await self.isRunning(package, on: id)) ?? nil }
+        }
+        return AppStop(app: package, wasRunning: wasRunning, stopped: left.map(!))
+    }
+
+    /// One `pidof`; nil when it failed or its reply is not a list of ids.
+    func isRunning(_ package: String, on id: DeviceID) async throws -> Bool? {
+        let result = try await requireClient().shell("pidof \(ExpoDevClient.shellQuote(package))", on: id.rawValue, timeout: .seconds(5), label: "pidof")
+        return AndroidAppPackage.processIDs(status: result.status, Substring(result.stdoutText)).map { !$0.isEmpty }
     }
 
     public func openLink(_ url: String, in app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch {

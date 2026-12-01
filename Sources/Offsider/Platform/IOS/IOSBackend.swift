@@ -315,6 +315,14 @@ final class IOSBackend: DeviceBackend {
         return try await OrientationAwareCoordinates.translateBatch(points: points, applicationFrame: try await applicationFrame(on: id), for: id.rawValue, logger: logger)
     }
 
+    /// The process of the application in front, from one read; nil when it does not answer at once.
+    func frontApplicationPID(on id: DeviceID) async -> Int? {
+        guard let simulator = try? await simulator(for: id),
+              let data = try? await Timings.measure("accessibility-front", { try await AccessibilityFetcher.probeFrontmostProcessJSONData(from: simulator) }),
+              let roots = try? IOSAccessibilityMapping.roots(fromJSON: data) else { return nil }
+        return SimulatorAppLiveness.applicationPID(in: UITree(platform: .ios, device: id.rawValue, roots: roots))
+    }
+
     private func applicationFrame(on id: DeviceID) async throws -> UIFrame? {
         try await Self.placementFrame(
             guardHasRules: !GuardSources.current().isEmpty,

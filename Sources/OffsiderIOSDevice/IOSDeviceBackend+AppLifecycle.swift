@@ -3,8 +3,24 @@ import OffsiderCore
 
 /// Each call reaches the device through `devicectl` alone, so no runner or session broker starts; USB is checked first, as for input.
 extension IOSDeviceBackend: AppLifecycleControlling {
-    public func appInfo(_ app: String, on id: DeviceID) async throws -> AppInfo {
-        try await requireApp(app, on: id).info
+    /// The process list is read beside the app's row, so `running` costs no extra wait; which app is in front needs the runner, so `front` stays nil while it runs.
+    public func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
+        guard process else { return try await requireApp(app, on: id).info }
+        try await requireWired(id)
+        async let listing = try? devicectl(DevicectlAppProcess.processesArguments(udid: id.rawValue), label: "device info processes", on: id, app: app)
+        let installed = try await requireApp(app, on: id, wired: true)
+        var info = installed.info
+        guard let bundleURL = installed.bundleURL, let output = await listing else { return info }
+        let pid: Int?
+        do {
+            pid = try DevicectlAppProcess.pid(Data(output.utf8), bundleURL: bundleURL)
+        } catch {
+            return info
+        }
+        info.running = pid != nil
+        info.pid = pid
+        if pid == nil { info.front = false }
+        return info
     }
 
     public func launchApp(_ app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch {
@@ -17,10 +33,17 @@ extension IOSDeviceBackend: AppLifecycleControlling {
         case .unknown:
             throw AppLifecycleError(.failed, "`devicectl` did not say where \(app) is installed on \(id.rawValue), so Offsider cannot find its process and stopped nothing. Restart it with `offsider app launch --restart --app \(app) --device \(id.rawValue)`.")
         case .notRunning:
-            return AppStop(app: app, wasRunning: false)
+            return AppStop(app: app, wasRunning: false, stopped: true)
         case .pid(let pid):
             _ = try await devicectl(DevicectlAppProcess.terminateArguments(udid: id.rawValue, pid: pid), label: "device process terminate", on: id, app: app)
-            return AppStop(app: app, wasRunning: true)
+            let left = try await AppStopConfirmation.wait(every: .milliseconds(500)) {
+                switch try? await self.running(installed, on: id) {
+                case .pid?: return true
+                case .notRunning?: return false
+                case .unknown?, nil: return nil
+                }
+            }
+            return AppStop(app: app, wasRunning: true, stopped: left.map(!))
         }
     }
 
@@ -46,8 +69,8 @@ extension IOSDeviceBackend: AppLifecycleControlling {
         return AppLaunch(app: app, start: start, restarted: restart, pid: pid)
     }
 
-    private func requireApp(_ app: String, on id: DeviceID) async throws -> DevicectlAppProcess.App {
-        try await requireWired(id)
+    private func requireApp(_ app: String, on id: DeviceID, wired: Bool = false) async throws -> DevicectlAppProcess.App {
+        if !wired { try await requireWired(id) }
         let output = try await devicectl(DevicectlAppProcess.infoArguments(udid: id.rawValue, bundleID: app), label: "device info apps", on: id, app: app)
         let found: DevicectlAppProcess.App?
         do {

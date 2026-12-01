@@ -6,9 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `app info` says whether the app is running and in front: `running`, `pid` (null when it is not running, or when several Android processes share its name), `front` and, on Android, the resumed `activity` while the app is in front, never another app's. Android reads them in the same round trip as the package dump, and pays `dumpsys activity` only while the app runs; a simulator reads `launchctl list` and the front app once; an iPhone or iPad lists processes beside the app's row and leaves `front` null while the app runs. The activity is marked untrusted in JSON and never reaches the audit trail. An agent no longer needs raw `adb shell pidof` or `dumpsys activity`, which prompt.
+
 ### Changed
 
 - `biometric status` reads fingerprint enrolment on an allowed Android phone as on an emulator: one read-only shell, no device lock, an audit record that names the action (`biometric status`). `enrol`, `unenrol`, `match` and `no-match` stay emulator only and are refused on a phone before anything is sent. Enrolment is read for the user in front, enrolled when any sensor holds a print, and `enrolment unknown` (`enrolled: null`) for a dump it cannot read, where it used to take the first count it found. Every `biometric` action, on every platform, adds a line with no file to an active evidence run, with `enrolled` when it read or set it.
+- `app stop` confirms the stop: it waits up to 5 s for the app's process to go and reports `stopped` (`true` once none is left, `null` when the platform could not read it), and its line says so. A process still there is exit 1 `state_not_reached` with `offsider app info` as the hint, where it used to report success. On Android the first check rides the stop's own round trip.
 
 ## [0.18.0] - 2026-11-26
 

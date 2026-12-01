@@ -110,6 +110,15 @@ struct AccessibilityFetcher {
         }
     }
 
+    /// The front application's type and process from one read with no retry or recovery, so `app info` stays quick.
+    static func probeFrontmostProcessJSONData(from target: FBSimulator) async throws -> Data {
+        try await AccessibilityHold.reading(udid: target.udid) {
+            let accessibilityElement = try await target.accessibilityElementForFrontmostApplication()
+            defer { accessibilityElement.close() }
+            return try serializedAccessibilityData(from: accessibilityElement, keys: [.type, .pid])
+        }
+    }
+
     /// What names the application root, its frame and its process; each key costs one round trip per element.
     static let frameKeys: Set<FBAXKeys> = [.frameDict, .type, .pid]
 

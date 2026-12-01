@@ -124,7 +124,7 @@ A `--verify --json` report also carries `ignored` (`{node, reason}` entries left
 | `screen_off` | 1 | An Android phone's screen is off or shows its lock screen, so Android keeps system UI in front and no app can be reached | `offsider wake --device <ID>`, then retry |
 | `not_supported` | 1 | The device or platform does not support the command or option, such as a network adb device or an emulator-only feature on a phone | Use another device or option |
 | `posture_failed` | 1 | The posture could not be set | Check it with `offsider posture --device <ID>` |
-| `state_not_reached` | 1 | The posture or orientation did not take effect in time, or `keyboard hide` found no way out of the keyboard or left it up | Check the device, then retry; for a keyboard, tap outside the field or pass `--tap-outside` |
+| `state_not_reached` | 1 | The posture or orientation did not take effect in time, `keyboard hide` found no way out of the keyboard or left it up, or `app stop` left a process running 5 s on | Check the device, then retry; for a keyboard, tap outside the field or pass `--tap-outside`; for `app stop`, run the `app info` hint, then stop it again |
 | `orientation_unknown` | 1 | The device did not report its orientation | Check it with `describe-ui` |
 | `device_restarted` | 1 | The simulator restarted while Offsider connected | Retry |
 | `device_unresponsive` | 1 | The device stopped answering; a read or a `--screenshot-at` capture gives a simulator or emulator 30 s (longer with `--wait-lock`), and a `--verify` or selector read the same, with time for an emulator's helper to start, and a recording saves its frames first; a phone or tablet has limits of its own | `offsider doctor --device <ID>`, or restart the device |
