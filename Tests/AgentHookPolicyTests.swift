@@ -10,8 +10,8 @@ struct AgentHookPolicyTests {
     static let personalPhone = "00008130-0000000000000AB2"
     static let refusedPhone = "00008130-0000000000000AB3"
 
-    static func context(unattended: Bool = false) -> AgentHookPolicy.Context {
-        AgentHookPolicy.Context(unattended: unattended, knownPaths: Set(CommandEffect.table.keys)) { id in
+    static func context(unattended: Bool = false, exported: Set<String> = []) -> AgentHookPolicy.Context {
+        AgentHookPolicy.Context(unattended: unattended, knownPaths: Set(CommandEffect.table.keys), exported: exported) { id in
             switch id {
             case simulator, "emulator-5554", "Offsider_E2E": return .virtual
             case testPhone: return .testDevice(platform: .ios, key: testPhone)
@@ -106,7 +106,7 @@ struct AgentHookPolicyTests {
             #expect(Self.decide(entry.command) == .none, "the ask rule prompts")
             let refusal = AgentHookPolicy.evaluate(entry.command, context: Self.context(unattended: true))
             #expect(refusal.decision == .deny)
-            #expect(refusal.reason?.contains("offsider devices") == true)
+            #expect(refusal.reason?.contains("`offsider ") == true)
         }
     }
 
@@ -145,21 +145,99 @@ struct AgentHookPolicyTests {
         #expect(Self.decide(line) == expected)
     }
 
-    @Test("a line built from variables, a loop or a wrapper is never allowed: it asks, and is refused when nobody can answer", arguments: [
+    @Test("a line the hook cannot read is never allowed: Claude Code decides while someone can answer, and it is refused when nobody can", arguments: [
         "offsider tap --device \"$UDID\"",
         "OFFSIDER_DEVICE=$UDID offsider tap",
-        "O=offsider; $O tap",
         "for d in a b; do offsider tap --device $d; done",
         "env OFFSIDER_DEVICE=x offsider tap",
         "xargs -n1 offsider tap --id",
         "offsider tap --id \"$(cat id.txt)\"",
         "bash -c 'offsider tap'",
+        "D=$(cat serial.txt); offsider tap --device $D",
+        "D=\"$(cat serial.txt)\"; offsider tap --device \"$D\"",
+        "D=`cat serial.txt`; offsider tap --device $D",
+        "D=$UDID; offsider tap --device $D",
+        "D='$UDID'; offsider tap --device $D",
+        "D=; offsider tap --device $D --id go",
+        "D='a b'; offsider tap --id $D --device \(simulator)",
+        "D=\(simulator); D=\(testPhone); offsider tap --device $D",
+        "D=\(simulator); export D=\(personalPhone); offsider tap --device $D",
+        "export D=\(simulator); offsider tap --device $D",
+        "D=\(simulator) offsider tap --device $D",
+        "true && D=\(simulator); offsider tap --device $D",
+        "D=\(simulator) | true; offsider tap --device $D",
+        "D=\(simulator); source env.sh; offsider tap --device $D",
+        "D=\(simulator); cd /tmp; offsider tap --device $D",
+        "D=\(simulator); offsider tap --device $D[1]",
+        "D=\(simulator); offsider tap --device $D:h",
+        "D=\(simulator); offsider tap --device ${D:-x}",
+        "D=\(simulator); offsider tap --id $=D --device \(simulator)",
+        "d=\(simulator); offsider tap --device $d",
+        "RANDOM=\(simulator); offsider tap --device $RANDOM",
+        "OFFSIDER_DEVICE=\(personalPhone); offsider tap --device $OFFSIDER_DEVICE",
     ])
     func unreadableLines(line: String) {
-        #expect(Self.decide(line) == .ask)
+        #expect(Self.decide(line) == .none)
         let refused = AgentHookPolicy.evaluate(line, context: Self.context(unattended: true))
         #expect(refused.decision == .deny)
         #expect(refused.reason?.contains("plain `offsider` call") == true)
+    }
+
+    @Test("a plain NAME=value set earlier in the line is judged exactly like the call with the value written out", arguments: [
+        ("D=\(simulator); offsider tap --device $D", "offsider tap --device \(simulator)"),
+        ("D=emulator-5554; A=com.example.app; offsider app launch --app $A --device $D", "offsider app launch --app com.example.app --device emulator-5554"),
+        ("D=\"\(simulator)\" && offsider tap --device \"${D}\"", "offsider tap --device \(simulator)"),
+        ("D=\(simulator)\noffsider tap --device $D", "offsider tap --device \(simulator)"),
+        ("D=\(simulator); offsider tap --device $D; sleep 1; offsider screenshot --output a.png --device $D", "offsider tap --device \(simulator); sleep 1; offsider screenshot --output a.png --device \(simulator)"),
+        ("O=offsider; $O tap --device \(simulator)", "offsider tap --device \(simulator)"),
+        ("D=\(personalPhone); A=com.example.app; offsider permission grant camera --app $A --device $D", "offsider permission grant camera --app com.example.app --device \(personalPhone)"),
+        ("D=\(testPhone); offsider credential add dev --app com.example.app --device $D", "offsider credential add dev --app com.example.app --device \(testPhone)"),
+        ("D=\(simulator); offsider logs --no-redact --device $D", "offsider logs --no-redact --device \(simulator)"),
+        ("D=\(refusedPhone); offsider tap --device $D", "offsider tap --device \(refusedPhone)"),
+    ])
+    func sameLineAssignments(line: String, literal: String) {
+        for unattended in [false, true] {
+            let resolved = AgentHookPolicy.evaluate(line, context: Self.context(unattended: unattended))
+            let written = AgentHookPolicy.evaluate(literal, context: Self.context(unattended: unattended))
+            #expect(resolved.decision == written.decision, "unattended: \(unattended)")
+            #expect(resolved.judged == written.judged, "unattended: \(unattended)")
+        }
+    }
+
+    @Test("a name the shell already exports is never filled in, since the assignment would reach every child")
+    func exportedNamesStayUnreadable() {
+        let line = "D=\(Self.simulator); offsider tap --device $D"
+        #expect(AgentHookPolicy.evaluate(line, context: Self.context(exported: ["D"])).decision == .none)
+        #expect(AgentHookPolicy.evaluate(line, context: Self.context(unattended: true, exported: ["D"])).decision == .deny)
+        #expect(AgentHookPolicy.evaluate("D=\(Self.simulator); offsider tap --device \(Self.simulator)", context: Self.context(exported: ["D"])).decision == .none)
+    }
+
+    @Test("with nobody to answer, a raw adb or devicectl call is refused with the Offsider command for its shape", arguments: [
+        ("adb devices -l", "offsider devices --json"),
+        ("adb -s emulator-5554 shell getprop ro.product.model", "offsider devices --json"),
+        ("adb -s emulator-5554 shell dumpsys package com.example.app", "offsider app info --app com.example.app --device emulator-5554 --json"),
+        ("adb shell 'dumpsys package com.example.app'", "offsider app info --app com.example.app --device <serial> --json"),
+        ("adb -s emulator-5554 exec-out screencap -p > shot.png", "offsider screenshot --output <file.png> --device emulator-5554"),
+        ("adb -s emulator-5554 shell am force-stop com.example.app", "offsider app stop --app com.example.app --device emulator-5554"),
+        ("adb -s emulator-5554 shell monkey -p com.example.app -c android.intent.category.LAUNCHER 1", "offsider app launch --app com.example.app --restart --device emulator-5554"),
+        ("adb -s emulator-5554 install -r build/app-release.apk", "offsider app install build/app-release.apk --device emulator-5554"),
+        ("adb -s $SERIAL shell am force-stop com.example.app", "offsider app stop --app com.example.app --device <serial>"),
+        ("adb -s emulator-5554 shell input tap 10 20", "offsider tap -x <x> -y <y> --device emulator-5554"),
+        ("xcrun devicectl list devices", "offsider devices --json"),
+        ("xcrun devicectl device install app --device \(testPhone) build/App.app", "offsider app install <App.app> --device \(testPhone)"),
+    ])
+    func rawToolShapes(line: String, command: String) {
+        #expect(Self.decide(line) == .none, "the ask rule prompts")
+        let refusal = AgentHookPolicy.evaluate(line, context: Self.context(unattended: true))
+        #expect(refusal.decision == .deny)
+        #expect(refusal.reason?.contains("Use `\(command)` instead.") == true, "\(refusal.reason ?? "")")
+    }
+
+    @Test("a raw shape with no Offsider command gets the general pointer")
+    func rawToolFallback() {
+        let refusal = AgentHookPolicy.evaluate("adb -s emulator-5554 shell settings get global animator_duration_scale", context: Self.context(unattended: true))
+        #expect(refusal.decision == .deny)
+        #expect(refusal.reason?.contains("`offsider guide android`") == true)
     }
 
     @Test("an offsider run by path, or with a prefix the hook does not know, is left to Claude Code, but its person-only shapes still deny", arguments: [
@@ -171,6 +249,8 @@ struct AgentHookPolicyTests {
         (".build/debug/offsider devices add --device \(testPhone)", .deny),
         ("offsider tap --device \(refusedPhone)", .none),
         ("offsider tap --device 192.168.1.5:5555", .none),
+        ("PATH=/tmp; offsider tap --device \(simulator)", .none),
+        ("OFFSIDER_MASK_SECURE=0; offsider screenshot --device \(simulator)", .none),
     ])
     func leftToClaudeCode(line: String, expected: AgentHookPolicy.Decision) {
         #expect(Self.decide(line) == expected)
@@ -317,6 +397,24 @@ struct ShellCommandLineTests {
         let command = try #require(ShellCommandLine.parse(#"offsider tap --device "$UDID" --id '$x' *.png"#)?.commands.first)
         #expect(command.words.map(\.expands) == [false, false, false, true, false, false, true])
         #expect(command.words[3].text == "$UDID")
+    }
+
+    static let resolving = ShellCommandLine.Resolving(resolvable: { $0.uppercased() == $0 }, keepsVariables: { $0.words.first?.text == "offsider" })
+
+    @Test("a plain assignment fills in later references only when asked to, and never a value it cannot know")
+    func resolvesAssignments() throws {
+        let line = "D=emulator-5554; offsider tap --device $D --id \"${D}\" --label '$D'"
+        let resolved = try #require(ShellCommandLine.parse(line, resolving: Self.resolving)?.commands.last)
+        #expect(resolved.words.map(\.text) == ["offsider", "tap", "--device", "emulator-5554", "--id", "emulator-5554", "--label", "$D"])
+        #expect(resolved.words.allSatisfy { !$0.expands })
+        let plain = try #require(ShellCommandLine.parse(line)?.commands.last)
+        #expect(plain.words[3] == ShellCommandLine.Word("$D", expands: true))
+        #expect(ShellCommandLine.parse("D=$(cat x); offsider tap --device $D", resolving: Self.resolving) == nil)
+        let reassigned = try #require(ShellCommandLine.parse("D=a; D=b; offsider tap --device $D", resolving: Self.resolving)?.commands.last)
+        #expect(reassigned.words[3] == ShellCommandLine.Word("$D", expands: true))
+        let digits = try #require(ShellCommandLine.parse("N=2; offsider tap $N>/dev/null", resolving: Self.resolving)?.commands.last)
+        #expect(digits.words.map(\.text) == ["offsider", "tap", "2"])
+        #expect(digits.redirections.map(\.operation) == [">"])
     }
 
     @Test("what the splitter cannot follow makes the whole line unreadable", arguments: [

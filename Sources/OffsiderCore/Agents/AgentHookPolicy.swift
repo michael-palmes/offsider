@@ -50,11 +50,14 @@ public enum AgentHookPolicy {
         public var unattended: Bool
         /// Command paths Offsider has, such as `tap` or `app install`, for naming nested commands.
         public var knownPaths: Set<String>
+        /// Variables the shell inherits, so a plain `NAME=value` in the line would change what a child sees.
+        public var exported: Set<String>
         public var resolve: @Sendable (String) -> Target
 
-        public init(unattended: Bool, knownPaths: Set<String>, resolve: @escaping @Sendable (String) -> Target) {
+        public init(unattended: Bool, knownPaths: Set<String>, exported: Set<String> = Set(ProcessInfo.processInfo.environment.keys), resolve: @escaping @Sendable (String) -> Target) {
             self.unattended = unattended
             self.knownPaths = knownPaths
+            self.exported = exported
             self.resolve = resolve
         }
     }
@@ -70,8 +73,41 @@ public enum AgentHookPolicy {
 
     static let maskOff: Set<String> = ["0", "false", "no", "off"]
 
+    /// Names the shell sets, reads or exports itself, so a same-line value for one is never taken at its word.
+    static let shellNames: Set<String> = [
+        "ARGC", "BASHOPTS", "CDPATH", "COLUMNS", "CPUTYPE", "DEVELOPER_DIR", "DIRSTACK", "EGID", "ENV", "EPOCHREALTIME", "EPOCHSECONDS", "ERRNO", "EUID", "FIGNORE",
+        "FPATH", "FUNCNAME", "FUNCNEST", "GID", "GLOBIGNORE", "GROUPS", "HOME", "HOST", "HOSTNAME", "HOSTTYPE", "IFS", "JAVA_HOME", "KEYTIMEOUT", "LANG", "LANGUAGE",
+        "LINENO", "LINES", "LISTMAX", "LOGNAME", "MACHTYPE", "MAIL", "MAILCHECK", "MAILPATH", "MANPATH", "MODULE_PATH", "NULLCMD", "OLDPWD", "OPTARG", "OPTERR", "OPTIND",
+        "OSTYPE", "PATH", "PERIOD", "PIPESTATUS", "POSIXLY_CORRECT", "PPID", "PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "PROMPT_COMMAND", "PS1", "PS2", "PS3", "PS4",
+        "PSVAR", "PWD", "RANDOM", "READNULLCMD", "REPLY", "REPORTTIME", "RPROMPT", "RPS1", "RPS2", "SAVEHIST", "SECONDS", "SHELL", "SHELLOPTS", "SHLVL", "SPROMPT",
+        "SRANDOM", "TERM", "TIMEFORMAT", "TMOUT", "TMPDIR", "TMPPREFIX", "TTY", "TTYIDLE", "UID", "USER", "USERNAME", "VENDOR", "WORDCHARS", "ZDOTDIR",
+    ]
+
+    static let shellPrefixes = ["OFFSIDER_", "BASH", "ZSH", "HIST", "LC_", "COMP_", "READLINE_", "DYLD_", "LD_", "MALLOC", "ANDROID_", "ADB_", "CLAUDE", "AI_", "UI_"]
+
+    /// An upper-case name the line alone decides: lower-case names include zsh's special arrays, and an inherited one reaches every child.
+    static func lineLocal(_ name: String, context: Context) -> Bool {
+        guard let first = name.unicodeScalars.first, ("A"..."Z").contains(first),
+              name.unicodeScalars.allSatisfy({ ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" }) else { return false }
+        return !shellNames.contains(name) && !shellPrefixes.contains(where: name.hasPrefix) && !context.exported.contains(name)
+    }
+
+    static func resolving(_ context: Context) -> ShellCommandLine.Resolving {
+        ShellCommandLine.Resolving(resolvable: { lineLocal($0, context: context) }, keepsVariables: { command in
+            guard let name = command.words.first, !name.expands else { return false }
+            let tool = (name.text as NSString).lastPathComponent
+            return tool == "offsider" || tool == "adb" || tool == "devicectl" || tool == "xcrun" || benign.contains(tool) && tool != "cd"
+        })
+    }
+
+    /// A command that only sets line-local names to literal values, which no child sees.
+    static func setsOnlyLocals(_ command: ShellCommandLine.Command, context: Context) -> Bool {
+        command.words.isEmpty && command.redirections.isEmpty && !command.assignments.isEmpty
+            && command.assignments.allSatisfy { lineLocal($0.name, context: context) && ShellCommandLine.isLiteralValue($0.value) }
+    }
+
     public static func evaluate(_ line: String, context: Context) -> Verdict {
-        guard let parsed = ShellCommandLine.parse(line) else {
+        guard let parsed = ShellCommandLine.parse(line, resolving: resolving(context)) else {
             return mentionsWatchedTool(line) ? unreadable(context: context) : Verdict(.none)
         }
         var judged: [Judged] = []
@@ -80,14 +116,14 @@ public enum AgentHookPolicy {
         var allows = true
         for command in parsed.commands {
             guard let name = command.words.first else {
-                allows = false
+                if !setsOnlyLocals(command, context: context) { allows = false }
                 continue
             }
             let tool = name.expands ? nil : (name.text as NSString).lastPathComponent
             if name.expands || isWrapper(command) {
                 if mentionsWatchedTool(command.words.map(\.text).joined(separator: " ")) || name.expands && mentionsWatchedTool(line) {
                     let verdict = unreadable(context: context)
-                    if verdict.decision == .deny { denial = denial ?? verdict.reason } else { asking = asking ?? verdict.reason }
+                    if verdict.decision == .deny { denial = denial ?? verdict.reason }
                 }
                 allows = false
                 continue
@@ -104,10 +140,10 @@ public enum AgentHookPolicy {
                 }
             case "adb", "devicectl":
                 allows = false
-                if context.unattended { denial = denial ?? rawToolReason(tool ?? "adb") }
+                if context.unattended { denial = denial ?? rawToolReason(tool ?? "adb", Array(command.words.dropFirst())) }
             case "xcrun" where command.words.dropFirst().contains(where: { $0.text == "devicectl" }):
                 allows = false
-                if context.unattended { denial = denial ?? rawToolReason("devicectl") }
+                if context.unattended { denial = denial ?? rawToolReason("devicectl", Array(command.words.drop { $0.text != "devicectl" }.dropFirst())) }
             default:
                 if !(tool.map(benign.contains) ?? false) || !command.assignments.isEmpty || !safeRedirections(command) { allows = false }
             }
@@ -275,18 +311,91 @@ public enum AgentHookPolicy {
 
     static let unattendedNote = "Claude Code is set not to prompt here, so it was refused."
 
-    static func rawToolReason(_ tool: String) -> String {
+    /// The refusal for a raw adb or devicectl call when nobody can answer, naming the Offsider command for its shape.
+    static func rawToolReason(_ tool: String, _ args: [ShellCommandLine.Word] = []) -> String {
         if tool == "devicectl" {
-            return "Raw devicectl reaches any attached iPhone without Offsider's checks, and Claude Code is set not to prompt here. Use Offsider: `offsider devices --json` lists iPhones and iPads, and `offsider guide ios-device` covers the rest."
+            let lead = "Raw devicectl reaches any attached iPhone without Offsider's checks, and Claude Code is set not to prompt here."
+            guard let command = devicectlEquivalent(args) else {
+                return "\(lead) Use Offsider: `offsider devices --json` lists iPhones and iPads, and `offsider guide ios-device` covers the rest."
+            }
+            return "\(lead) Use `\(command)` instead."
         }
-        return "Raw adb reaches any attached phone without Offsider's checks, and Claude Code is set not to prompt here. Use Offsider: `offsider devices --booted --json` lists devices, and `offsider guide android` covers the rest."
+        let lead = "Raw adb reaches any attached phone without Offsider's checks, and Claude Code is set not to prompt here."
+        guard let command = adbEquivalent(args) else {
+            return "\(lead) Use Offsider: `offsider devices --json` lists devices, and `offsider guide android` covers the rest."
+        }
+        return "\(lead) Use `\(command)` instead."
     }
 
+    /// A word fit to put back in a suggested command, else the placeholder.
+    static func literal(_ word: String?, or placeholder: String) -> String {
+        guard let word, !word.isEmpty, !word.hasPrefix("-"),
+              word.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || "._-:/@".unicodeScalars.contains($0)) }) else { return placeholder }
+        return word
+    }
+
+    /// The Offsider command for an adb call's shape, with its serial and app id filled in when the call names them plainly.
+    static func adbEquivalent(_ args: [ShellCommandLine.Word]) -> String? {
+        var serial: String?
+        var rest = args[...]
+        while let word = rest.first, word.text.hasPrefix("-") {
+            rest = rest.dropFirst()
+            if ["-s", "-t", "-H", "-P", "-L"].contains(word.text), let value = rest.first {
+                if word.text == "-s", !value.expands { serial = value.text }
+                rest = rest.dropFirst()
+            }
+        }
+        guard let verb = rest.first?.text else { return nil }
+        let device = "--device \(literal(serial, or: "<serial>"))"
+        let tail = rest.dropFirst().flatMap { $0.text.split(whereSeparator: \.isWhitespace).map(String.init) }
+        let shell = verb == "shell" || verb == "exec-out" ? tail : []
+        let program = shell.first ?? ""
+        let words = Array(shell.dropFirst())
+        let app = { (value: String?) in "--app \(literal(value, or: "<app id>"))" }
+        switch verb {
+        case "devices": return "offsider devices --json"
+        case "install", "install-multiple": return "offsider app install \(literal(tail.last { $0.hasSuffix(".apk") }, or: "<apk>")) \(device)"
+        case "uninstall": return "offsider app uninstall \(app(tail.last)) \(device)"
+        case "logcat": return "offsider logs \(device)"
+        default: break
+        }
+        switch program {
+        case "getprop" where words.first == "ro.product.model": return "offsider devices --json"
+        case "dumpsys" where words.first == "package" && words.count > 1: return "offsider app info \(app(words[1])) \(device) --json"
+        case "screencap": return "offsider screenshot --output <file.png> \(device)"
+        case "am" where words.first == "force-stop": return "offsider app stop \(app(words.dropFirst().first)) \(device)"
+        case "am" where words.first == "start": return "offsider app launch --app <app id> \(device)"
+        case "monkey": return "offsider app launch \(app(words.firstIndex(of: "-p").flatMap { words.indices.contains($0 + 1) ? words[$0 + 1] : nil })) --restart \(device)"
+        case "input" where words.first == "tap": return "offsider tap -x <x> -y <y> \(device)"
+        case "input" where words.first == "text": return "offsider type --text <text> \(device)"
+        case "input" where words.first == "swipe": return "offsider swipe --start-x <x> --start-y <y> --end-x <x> --end-y <y> \(device)"
+        case "input" where words.first == "keyevent": return "offsider button back \(device)"
+        case "uiautomator" where words.first == "dump": return "offsider describe-ui --json \(device)"
+        default: return nil
+        }
+    }
+
+    /// The Offsider command for a devicectl call's shape.
+    static func devicectlEquivalent(_ args: [ShellCommandLine.Word]) -> String? {
+        let words = args.map(\.text).filter { !$0.hasPrefix("-") }
+        let device = zip(args, args.dropFirst()).first { ["--device", "-d"].contains($0.0.text) && !$0.1.expands }?.1.text
+        let target = "--device \(literal(device, or: "<udid>"))"
+        switch Array(words.prefix(3)) {
+        case ["device", "install", "app"]: return "offsider app install <App.app> \(target)"
+        case ["device", "uninstall", "app"]: return "offsider app uninstall --app <bundle id> \(target)"
+        case ["device", "process", "launch"]: return "offsider app launch --app <bundle id> \(target)"
+        case ["device", "process", "terminate"], ["device", "process", "signal"]: return "offsider app stop --app <bundle id> \(target)"
+        case ["device", "info", "apps"]: return "offsider app info --app <bundle id> \(target) --json"
+        default: return words.prefix(2) == ["list", "devices"] ? "offsider devices --json" : nil
+        }
+    }
+
+    /// Attended, no answer: Claude Code decides as if there were no hook. Unattended, refused with the plain call to make instead.
     static func unreadable(context: Context) -> Verdict {
-        let why = "The hook cannot read this command line with confidence (a variable, substitution, loop or wrapper around Offsider, adb or devicectl)."
+        guard context.unattended else { return Verdict(.none) }
+        let why = "The hook cannot read this command line with confidence (a variable it cannot fill in, a substitution, a loop or a wrapper around Offsider, adb or devicectl)."
         let instead = "Run each Offsider step as its own plain `offsider` call."
-        if context.unattended { return Verdict(.deny, reason: "\(why) \(instead) \(unattendedNote)", judged: [Judged(path: "", target: .unplaced, decision: .deny, code: "unreadable")]) }
-        return Verdict(.ask, reason: "\(why) \(instead)")
+        return Verdict(.deny, reason: "\(why) \(instead) \(unattendedNote)", judged: [Judged(path: "", target: .unplaced, decision: .deny, code: "unreadable")])
     }
 
     static let wrappers: Set<String> = ["env", "command", "exec", "nohup", "sudo", "xargs", "timeout", "gtimeout", "nice", "caffeinate", "script", "eval", "sh", "bash", "zsh", "perl", "python", "python3", "ruby", "osascript"]
