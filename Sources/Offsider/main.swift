@@ -15,7 +15,7 @@ struct OffsiderCommand: AsyncParsableCommand {
         commandName: "offsider",
         abstract: "A hand for your agent on iOS and Android, simulated or real: read and drive iOS Simulators, Android Emulators and USB iPhones, iPads and Android phones.",
         version: VERSION,
-        subcommands: [HIDBrokerCommand.self, DeviceSessionCommand.self, AndroidSessionCommand.self, ListDevicesAlias.self],
+        subcommands: [HIDBrokerCommand.self, DeviceSessionCommand.self, AndroidSessionCommand.self, AgentHookCommand.self, ListDevicesAlias.self],
         groupedSubcommands: [
             CommandGroup(name: "Start", subcommands: [ListDevices.self, Doctor.self, Init.self, Guide.self, Boot.self, Shutdown.self]),
             CommandGroup(name: "Read", subcommands: [
