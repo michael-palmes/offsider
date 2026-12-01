@@ -47,6 +47,10 @@ public struct AuditRecord: Equatable, Sendable {
         case sessionStopped = "session_stopped"
         case registration
         case unlockCodeSaved = "unlock_code_saved"
+        /// Offsider's agent hook let an agent's command run without a prompt, asked a person, or refused it.
+        case hookAllowed = "hook_allowed"
+        case hookAsked = "hook_asked"
+        case hookDenied = "hook_denied"
     }
 
     /// The agent or terminal session the command ran in: its pid and the kernel's short process name.
@@ -253,7 +257,7 @@ public struct AuditRecord: Equatable, Sendable {
         /// What the gate, an app pin or a broker's recheck can refuse with.
         public static let refusals: Set<String> = [
             "managed_off", "managed_unreadable", "managed_unknown_key", "managed_not_listed", "not_allowed", "expired", "list_unreadable", "list_changed", "newer_entry",
-            "app_not_allowed", "device_not_named", "not_wired", other,
+            "app_not_allowed", "device_not_named", "not_wired", "person_only", "personal_phone", "unreadable", "raw_tool", other,
         ]
         /// A code this build has no name for, so a refusal is never written as if it had no cause.
         public static let other = "other"
