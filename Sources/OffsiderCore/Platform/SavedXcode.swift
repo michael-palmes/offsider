@@ -144,6 +144,14 @@ public struct XcodeChoice: Equatable, Sendable {
         return (plist?["CFBundleShortVersionString"] as? String, plist?["ProductBuildVersion"] as? String)
     }
 
+    /// `environment` as the shell set it: the `DEVELOPER_DIR` this process took from the saved Xcode is not the shell's.
+    public static func shell(_ environment: [String: String], applied: String? = SavedXcode.applied) -> [String: String] {
+        guard let applied, environment[SavedXcode.variable] == applied else { return environment }
+        var shell = environment
+        shell[SavedXcode.variable] = nil
+        return shell
+    }
+
     /// What later commands use once `saved` is written: `DEVELOPER_DIR` when this shell sets it, else the saved Xcode.
     public static func after(saving saved: String, environment: [String: String]) -> XcodeChoice {
         let variable = environment[SavedXcode.variable].flatMap { $0.isEmpty ? nil : $0 }

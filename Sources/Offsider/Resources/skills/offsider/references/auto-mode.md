@@ -1,8 +1,10 @@
 # Auto mode and unattended runs
 
-Claude Code's Auto mode runs a plain `offsider` call without asking, but may block a line that only looks like one, and after 3 blocks in a row or 20 in all it goes back to asking, which stalls an unattended run. So say each step as one plain call.
+Never put raw `adb`, `simctl` or `devicectl` anywhere in a line. `offsider init` writes ask rules for raw `adb` and `devicectl`, Claude Code checks ask rules against every part of a line (after `;`, `&&` or `|`, inside `( )` or a loop, past a `NAME=value`), and an ask rule prompts even in Auto mode: one raw read at the end of a long line stalls an unattended run until a person answers. Raw `simctl` skips Offsider's checks the same way. Use the Offsider command from the last table instead; when no row fits, note the read you needed in your report for the user rather than reaching for the raw tool.
 
-Never chain commands. This line stalled a run on a prompt:
+Auto mode also runs a plain `offsider` call without asking but may block a line that only looks like one, and after 3 blocks in a row or 20 in all it goes back to asking. So say each step as one plain call.
+
+This line stalled a run on a prompt, from the raw `adb` at its end:
 
 ```text
 O=.build/debug/offsider; $O lease set --device Offsider_E2E --label review | head -1; timeout 400 $O boot Offsider_E2E | tail -2; adb devices | grep emulator
@@ -56,9 +58,13 @@ It stops the device's sessions, shuts it down only if this session booted it wit
 | To | Run |
 | --- | --- |
 | list booted devices and AVD names | `offsider devices --booted --json` (`avd` names each emulator) |
+| list phones and their models | `offsider devices --json` (`name` is an Android phone's model, `deviceType` an iPhone's) |
 | boot or stop a simulator or emulator | `offsider boot <name>`; at the end of a check `offsider session stop --device <ID> --shutdown --release-lease` |
-| install, launch, stop or link to an app | `offsider app install <path>`, `offsider app launch --app <id>`, `offsider app stop --app <id>`, `offsider app open <link> --app <id>` |
+| install, launch or link to an app | `offsider app install <path>`, `offsider app launch --app <id>`, `offsider app open <link> --app <id>` |
+| stop or relaunch an app | `offsider app stop --app <id>`, `offsider app launch --app <id> --restart` |
+| read an installed app's version and install time | `offsider app info --app <id> --json` (install and update times on Android) |
 | tap, type, swipe or press | `offsider tap`, `offsider type`, `offsider swipe`, `offsider key`, `offsider button` |
 | capture the screen or read logs | `offsider screenshot`, `offsider logs --app <id>` |
+| crop a screenshot to a named file | `offsider screenshot --output <path> --region x,y,w,h` (points, as `describe-ui` prints them) |
 | set permissions, appearance or the status bar | `offsider permission`, `offsider appearance`, `offsider status-bar` |
 | check the setup | `offsider doctor --device <DEVICE_ID> --json` |

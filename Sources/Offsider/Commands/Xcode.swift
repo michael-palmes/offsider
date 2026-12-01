@@ -100,7 +100,7 @@ struct XcodeUse: AsyncParsableCommand {
     func run() async throws {
         let developerDirectory = try Self.check(path)
         try Self.store().save(developerDirectory: developerDirectory)
-        let environment = ProcessInfo.processInfo.environment
+        let environment = XcodeChoice.shell(ProcessInfo.processInfo.environment)
         if !(environment[SavedXcode.variable] ?? "").isEmpty {
             Console.current.notice(Notice.warning("DEVELOPER_DIR is set in this shell and wins over the saved Xcode."))
         }

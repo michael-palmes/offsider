@@ -24,6 +24,7 @@ struct GlobalOptionTests {
     @Test("a valued option with no value keeps nothing that is not its own", arguments: [
         (["tap", "--lease"], ["--lease"], ["tap"]),
         (["tap", "--lease", "--deadline", "5"], ["--lease", "--deadline", "5"], ["tap"]),
+        (["tap", "--lease", "-x", "10"], ["--lease"], ["tap", "-x", "10"]),
     ] as [([String], [String], [String])])
     func missingValue(line: [String], global: [String], rest: [String]) {
         let split = GlobalArguments.split(line)

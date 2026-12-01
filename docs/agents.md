@@ -77,6 +77,12 @@ Offsider enforces, whatever the agent does:
 - On an Android phone, `permission ... all` is refused, `permission --app`, `app`, `notifications` and `logs` reach only allowed apps, and browsers, system apps or the notification shade in front stop screen reads and input. A system window owned by `android` over the allowed app, with that app still holding focus, stops input and every read but `describe-ui` and `screenshot`, which name it; a managed `allowedBundleIDs` list without `android`, or a `deniedBundleIDs` naming it, keeps it unread. `screenshot --widget` reads the launcher's tree to find the allowed app's own widget, never prints or caches that tree, and writes only the widget.
 - Its brokers serve only an Offsider build that passes their code signature check (a release, any Offsider of the same team and identifier; a development build, only itself), and the iPhone session broker stops within 30 s of an allowance lapsing.
 
+## Unattended runs
+
+`OFFSIDER_UNATTENDED=1` (also `true`, `yes` or `on`; any value but `0`, `false`, `no` or `off` counts as on) is for a Mac nobody sits at. Every person gate then refuses at once instead of showing a sheet or waiting: Touch ID and password confirms, terminal steps, an `ask` guard rule, `wake --unlock` on a phone that is not a test device, `login`'s wait for a Keychain prompt and `--wait-turnstile`, and `turnstile --wait`. Each exits 1 with `person_required` (or `turnstile_required`) and an `ask` naming the step, with the filled-in command when it holds no masked selector; in an [evidence run](capture.md#evidence-runs) it also writes a manifest line with that `ask`, and `run status` counts them. Keychain items this build may not read fail at once rather than raise a prompt. The variable only tightens, so an agent may set it; unset, nothing changes.
+
+A locked login Keychain is named, with or without the variable: a saved login or unlock code that cannot be read exits 1 with `keychain_locked` and asks the person to unlock it, and a seal that cannot be read refuses every phone with `seal_unreadable`, never as a list changed outside Offsider, so nobody has to allow the device again. `doctor` reports an unlock code it cannot check as unknown, never as not saved.
+
 ## Managed harnesses
 
 An administrator can lock Claude Code or Codex so that only managed settings count. Two Claude Code locks undo what `offsider init` installs: `allowManagedPermissionRulesOnly` ignores every permission rule outside managed settings, the `ask` rules above included, and `strictPluginOnlyCustomization` (set to `true`, or naming `skills`) stops the skill loading from `~/.claude/skills`. Codex's managed requirements drop nothing, but only what they hold applies to everyone.
@@ -94,7 +100,9 @@ These rules slow a misled agent; Offsider's own checks, and the [managed keys](m
 
 ## Auto mode
 
-Claude Code's Auto mode lets a plain `offsider` call run without asking, but may block a line that only looks like one (`cd` first, an `export` or `NAME=value` prefix, a shell variable, a pipe into `jq` or `python3`, or a `timeout` or `perl` wrapper), and after 3 blocks in a row or 20 in all it goes back to asking, which stalls an unattended run. Everything those shapes did has a flag or a command, so each step is one call:
+Raw `adb` or `devicectl` anywhere in a line prompts, even in Auto mode: `init` writes them as ask rules, Claude Code checks ask rules against every part of a line (after `;`, `&&` or `|`, inside a subshell or loop, past a `NAME=value`), and an ask rule always asks, so one raw read at the end of a long line stalls an unattended run until a person answers. Use the Offsider command instead (the last row below; `offsider guide auto-mode` lists one per raw call).
+
+Auto mode also lets a plain `offsider` call run without asking, but may block a line that only looks like one (`cd` first, an `export` or `NAME=value` prefix, a shell variable, a pipe into `jq` or `python3`, or a `timeout` or `perl` wrapper), and after 3 blocks in a row or 20 in all it goes back to asking, which stalls an unattended run. Everything those shapes did has a flag or a command, so each step is one call:
 
 | Instead of | Use |
 | --- | --- |
@@ -105,7 +113,7 @@ Claude Code's Auto mode lets a plain `offsider` call run without asking, but may
 | `OFFSIDER_TIMINGS=1` | `--timings` (every command) |
 | `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>`, once |
 | a pipe that picks or cuts output | `--json`, `describe-ui --summary` or `--diff` |
-| raw `adb`, `simctl` or `devicectl` | `offsider devices --booted --json`, `boot`, `app`, `screenshot` and the rest |
+| raw `adb`, `simctl` or `devicectl` | `offsider devices --json`, `boot`, `app info`, `app stop`, `app launch --restart`, `screenshot --output <path> --region x,y,w,h` and the rest |
 | `session stop`, `shutdown`, `lease release` and a listing in a row | `offsider session stop --device <id> --shutdown --release-lease --json` |
 
 The bundled skill tells agents the same (`offsider guide auto-mode`), and Offsider's own hints never suggest an export, a prefix or a chained command. `OFFSIDER_RUN=<dir>` has no flag yet; `offsider run start <dir>` starts a run instead.
