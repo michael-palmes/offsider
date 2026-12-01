@@ -192,9 +192,9 @@ public enum AgentHookPolicy {
         return result(.allow)
     }
 
-    /// A word the shell fills in from a variable, so the hook cannot know what Offsider will see.
+    /// A word the shell changes beyond a leading `~` (a variable, a glob or a brace), so the hook cannot know what Offsider will see.
     static func isVariable(_ word: ShellCommandLine.Word) -> Bool {
-        word.expands && word.text.contains("$")
+        word.expands && word.text.unicodeScalars.contains { "$*?[{}".unicodeScalars.contains($0) }
     }
 
     /// `tap`, `app install` or `rn logbox`: the first word, and the second when Offsider has that nested command.
@@ -354,7 +354,8 @@ public enum AgentHookPolicy {
         let app = { (value: String?) in "--app \(literal(value, or: "<app id>"))" }
         switch verb {
         case "devices": return "offsider devices --json"
-        case "install", "install-multiple": return "offsider app install \(literal(tail.last { $0.hasSuffix(".apk") }, or: "<apk>")) \(device)"
+        case "install": return "offsider app install \(literal(tail.last { $0.hasSuffix(".apk") }, or: "<apk>")) \(device)"
+        case "install-multiple": return "offsider app install <apk> \(device)"
         case "uninstall": return "offsider app uninstall \(app(tail.last)) \(device)"
         case "logcat": return "offsider logs \(device)"
         default: break
@@ -380,14 +381,18 @@ public enum AgentHookPolicy {
         let words = args.map(\.text).filter { !$0.hasPrefix("-") }
         let device = zip(args, args.dropFirst()).first { ["--device", "-d"].contains($0.0.text) && !$0.1.expands }?.1.text
         let target = "--device \(literal(device, or: "<udid>"))"
-        switch Array(words.prefix(3)) {
-        case ["device", "install", "app"]: return "offsider app install <App.app> \(target)"
-        case ["device", "uninstall", "app"]: return "offsider app uninstall --app <bundle id> \(target)"
-        case ["device", "process", "launch"]: return "offsider app launch --app <bundle id> \(target)"
-        case ["device", "process", "terminate"], ["device", "process", "signal"]: return "offsider app stop --app <bundle id> \(target)"
-        case ["device", "info", "apps"]: return "offsider app info --app <bundle id> \(target) --json"
-        default: return words.prefix(2) == ["list", "devices"] ? "offsider devices --json" : nil
-        }
+        let shapes: [([String], String)] = [
+            (["list", "devices"], "offsider devices --json"),
+            (["device", "install", "app"], "offsider app install <App.app> \(target)"),
+            (["device", "uninstall", "app"], "offsider app uninstall --app <bundle id> \(target)"),
+            (["device", "process", "launch"], "offsider app launch --app <bundle id> \(target)"),
+            (["device", "process", "terminate"], "offsider app stop --app <bundle id> \(target)"),
+            (["device", "process", "signal"], "offsider app stop --app <bundle id> \(target)"),
+            (["device", "info", "apps"], "offsider app info --app <bundle id> \(target) --json"),
+        ]
+        return shapes.first { shape in
+            words.indices.contains { start in words[start...].starts(with: shape.0) }
+        }?.1
     }
 
     /// Attended, no answer: Claude Code decides as if there were no hook. Unattended, refused with the plain call to make instead.

@@ -125,6 +125,7 @@ struct AgentHookPolicyTests {
         "offsider type --text 'it''s fine' --device \(simulator)",
         "offsider tap --device \(simulator) --id go 2>&1",
         "offsider logs --device \(simulator) > /dev/null",
+        "offsider screenshot --output ~/shot.png --device \(simulator)",
     ])
     func plainCallsPass(line: String) {
         #expect(Self.decide(line) == .allow)
@@ -175,6 +176,9 @@ struct AgentHookPolicyTests {
         "d=\(simulator); offsider tap --device $d",
         "RANDOM=\(simulator); offsider tap --device $RANDOM",
         "OFFSIDER_DEVICE=\(personalPhone); offsider tap --device $OFFSIDER_DEVICE",
+        "offsider screenshot {--no-mask-secure,--device=\(simulator)}",
+        "offsider screenshot --no-mask-secur* --device \(simulator)",
+        "offsider app install build/*.apk --device \(simulator)",
     ])
     func unreadableLines(line: String) {
         #expect(Self.decide(line) == .none)
@@ -225,6 +229,8 @@ struct AgentHookPolicyTests {
         ("adb -s emulator-5554 shell input tap 10 20", "offsider tap -x <x> -y <y> --device emulator-5554"),
         ("xcrun devicectl list devices", "offsider devices --json"),
         ("xcrun devicectl device install app --device \(testPhone) build/App.app", "offsider app install <App.app> --device \(testPhone)"),
+        ("xcrun devicectl --timeout 30 device process launch --device \(testPhone) com.example.app", "offsider app launch --app <bundle id> --device \(testPhone)"),
+        ("adb -s emulator-5554 install-multiple base.apk split_config.arm64_v8a.apk", "offsider app install <apk> --device emulator-5554"),
     ])
     func rawToolShapes(line: String, command: String) {
         #expect(Self.decide(line) == .none, "the ask rule prompts")
