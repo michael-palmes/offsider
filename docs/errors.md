@@ -15,6 +15,7 @@
 | 8 | The device is busy: another Offsider command holds it (see [Device lock and leases](agents.md#device-lock-and-leases)), or another UiAutomation client holds an Android emulator |
 | 9 | Xcode, adb or the Android SDK is missing or unusable |
 | 64 | Invalid arguments or options, including the renamed `--udid` and `list-simulators`, an option the command lacks but a sibling has (`assert --timeout`, `tap --timeout`; the message names the right one and nothing is run), `--x` or `--y` for the one-dash `-x` and `-y` of `tap` and `touch` (the message says `Use -x, not --x.`), a malformed device ID, an unknown display, a key or `button` the device's platform lacks and `boot`'s emulator options with a simulator |
+| 124 | The command ran past its `--deadline` and was stopped, after the same clean-up as Ctrl+C |
 
 ## JSON errors
 
@@ -74,8 +75,8 @@ A `--verify --json` report also carries `ignored` (`{node, reason}` entries left
 | `device_busy` | 8 | Another Offsider command holds the device, `record-video` or `stream-video` met `login`, `wake` or `type` holding it, or `login`, `wake --unlock` or `type --stdin` with a password field on screen found a recording running; the message names each pid | Wait and retry, or follow the `hint`: add `--wait-lock 30` to the same command, or for a recording `kill -INT <pid>`, which saves it. A video refused for `login`, `wake` or `type` says only to retry, as waiting would not end it |
 | `device_leased` | 8 | `lease set` or `lease check` found another session's live lease on the device | Choose another device; `offsider lease show`, or `--force` when that lease is stale |
 | `uiautomation_busy` | 8 | Another UiAutomation client holds the emulator | Stop that client, or run the `hint`, then retry |
-| `xcode_missing` | 9 | No usable Xcode is selected | Run the `hint`, `sudo xcode-select -s` with the newest Apple-signed Xcode in `/Applications` other than the one refused; without sudo, `export DEVELOPER_DIR=` that developer folder (an agent is told to run each command as `DEVELOPER_DIR=<dir> offsider …`). With none left, install Xcode 26 or later |
-| `xcode_unusable` | 9 | The selected Xcode cannot load simulator support, `DEVELOPER_DIR` points outside an Apple-signed Xcode, or a private method Offsider calls has changed | Select an Apple-signed Xcode 26 or later as for `xcode_missing`, or update Offsider |
+| `xcode_missing` | 9 | No usable Xcode is selected | Run the `hint`, `sudo xcode-select -s` with the newest Apple-signed Xcode in `/Applications` other than the one refused; without sudo, `offsider xcode use <Xcode.app>`, which a person or an agent can run once for every later command. With none left, install Xcode 26 or later |
+| `xcode_unusable` | 9 | The selected Xcode cannot load simulator support, `DEVELOPER_DIR` or the Xcode `offsider xcode use` saved points outside an Apple-signed Xcode, or a private method Offsider calls has changed | Select an Apple-signed Xcode 26 or later as for `xcode_missing`, or update Offsider |
 | `android_sdk_missing` | 9 | No Android SDK or adb was found | Install Platform-Tools or set `ANDROID_HOME` |
 | `adb_server_unavailable` | 9 | The adb server is not running or not answering | Run the command again: Offsider starts one with `ADB_MDNS=0`. When one runs but does not answer, stop it first with the `hint` (the SDK's `adb kill-server`) |
 | `adb_server_misconfigured` | 9 | The adb server settings point off this Mac or cannot be read, or its Unix socket or TCP port belongs to another user | Fix or unset the adb server variables, or stop the other user's server |
@@ -94,6 +95,7 @@ A `--verify --json` report also carries `ignored` (`{node, reason}` entries left
 | `legacy_argument` | 64 | A renamed option or command, such as `--udid` | Use the new name in the message |
 | `secure_field_argument` | 64 | `type`, `key-sequence` or a batch step of either aimed text from the command line at a password field, or `--has-value` in `wait`, `assert` or a batch step named one, shown or revealed, whose text Offsider never compares | Sign in with `login` and a saved test user, fill a sign-up form with `login --fill password`, or pass the text with `--stdin`; check what a sign-in leads to rather than the field |
 | `input_file_refused` | 64 | `type --file` or `batch --file` named a file Offsider will not read: not a regular file, over 64 KiB, or under a credentials folder such as `~/.ssh` | Pass a regular text file; `--allow-path` reads a refused location once a person confirms it |
+| `deadline_exceeded` | 124 | The command ran past its `--deadline` and was stopped; a recording was saved, sessions and locks released | Check the screen before retrying, as input may have landed; give a slow step a longer deadline |
 | `not_verified` | 5 | `--verify` saw no change after the input (reports only), or a `batch` tap step changed nothing while a later tap on the same screen did | Check the screen before sending again |
 | `condition_not_met` | 5 | A `wait`, `assert`, `login`, `notifications --wait`, `turnstile --wait` or `screenshot --compare` condition was not met | Read the message. For `login`, the submit button stayed disabled |
 | `command_failed` | 1 | Any failure without a more specific reason | Read `message` |

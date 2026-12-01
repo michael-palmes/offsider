@@ -27,7 +27,7 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
 
         Examples:
           offsider boot Pixel_9
-          DEVICE=$(offsider boot Pixel_9 --headless)
+          offsider boot Pixel_9 --headless
           offsider boot Pixel_9 --memory 4096 --no-snapshot-load --emulator-arg -gpu --emulator-arg host
           offsider boot "iPhone 17 Pro"
         """

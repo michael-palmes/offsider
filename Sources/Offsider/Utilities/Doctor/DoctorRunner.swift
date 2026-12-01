@@ -97,7 +97,7 @@ struct DoctorRunner {
             run.checks.append(DoctorCheckResult(id: .simulatorApp, verdict: DoctorRules.simulatorApp(
                 simulatorAppState,
                 selectedDeveloperDirectory: DoctorProbes.resolvedPath(developerDirectory),
-                xcodeMajor: xcodeMajor
+                xcodeMajor: xcodeMajor, source: DeveloperDirectorySource.of(environment: environment)
             )))
 
             let appPath = DoctorProbes.deviceHubAppPath(developerDirectory: developerDirectory)

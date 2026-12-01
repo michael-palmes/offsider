@@ -106,17 +106,18 @@ public enum DoctorRules {
     ) -> Verdict {
         switch result {
         case .failure(let problem):
-            let hint = XcodeSuggestion(bundles: installed(), rejecting: path).select
+            let hint = XcodeSuggestion(bundles: installed(), rejecting: path).select(for: source)
             return (.fail, "\(path) (\(source.rawValue)) \(problem.summary), so Offsider will not use it", hint)
         case .success(let trusted) where source == .environment:
-            let hint = XcodeSuggestion(bundles: installed()).or(trusted.resolved).select
-            return (.warn, "\(trusted.app) is signed by Apple, and was chosen through DEVELOPER_DIR, which any process can set", "Unset DEVELOPER_DIR and select Xcode with \(hint).")
+            let suggestion = XcodeSuggestion(bundles: installed()).or(trusted.resolved)
+            let choice = suggestion.saved.map { "run `\($0)`, or `\(suggestion.select)`" } ?? suggestion.select
+            return (.warn, "\(trusted.app) is signed by Apple, and was chosen through DEVELOPER_DIR, which any process can set", "Unset DEVELOPER_DIR, then \(choice).")
         case .success(let trusted) where !trusted.inApplications:
             let moved = "/Applications/\((trusted.app as NSString).lastPathComponent)/Contents/Developer"
-            let hint = XcodeSuggestion(bundles: installed()).or(moved).select
+            let hint = source == .saved ? "offsider xcode use \(SavedXcode.app(of: moved))" : XcodeSuggestion(bundles: installed()).or(moved).select
             return (.warn, "\(trusted.app) is signed by Apple, outside /Applications", "Move Xcode into /Applications, then run \(hint).")
         case .success(let trusted):
-            return (.pass, "\(trusted.app) is signed by Apple", nil)
+            return (.pass, "\(trusted.app) is signed by Apple" + (source == .saved ? ", chosen with offsider xcode use" : ""), nil)
         }
     }
 
@@ -148,7 +149,7 @@ public enum DoctorRules {
     }
 
     /// `xcodePath` is the Xcode bundle hosting Simulator.app and `selectedDeveloperDirectory` the one Offsider uses, both with symlinks resolved.
-    public static func simulatorApp(_ state: SimulatorAppState, selectedDeveloperDirectory: String?, xcodeMajor: Int?) -> Verdict {
+    public static func simulatorApp(_ state: SimulatorAppState, selectedDeveloperDirectory: String?, xcodeMajor: Int?, source: DeveloperDirectorySource = .xcodeSelect) -> Verdict {
         guard isDeviceHubEra(xcodeMajor: xcodeMajor) else {
             return (.skip, "Only checked with Xcode 27 or later", nil)
         }
@@ -167,7 +168,7 @@ public enum DoctorRules {
         return (
             .fail,
             "Simulator.app from \(owner) is running.",
-            "If this project uses that Xcode, run Offsider with DEVELOPER_DIR=\(owner)/Contents/Developer. Otherwise quit Simulator.app; Xcode 27 runs simulators under Device Hub."
+            "If this project uses that Xcode, " + (source == .environment ? "unset DEVELOPER_DIR, then " : "") + "run `offsider xcode use \(owner)`. Otherwise quit Simulator.app; Xcode 27 runs simulators under Device Hub."
         )
     }
 
@@ -316,7 +317,7 @@ public enum DoctorRules {
         case (true, true):
             return (.pass, "DTUHID transport; the legacy keyboard and buttons are off for this boot, as expected", nil)
         case (true, false):
-            let hint = "Open the device window (offsider doctor --device \(udid) --fix) or reboot the simulator: xcrun simctl shutdown \(udid) && xcrun simctl boot \(udid)."
+            let hint = "Open the device window (offsider doctor --device \(udid) --fix) or reboot the simulator: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
             switch selectedTransport {
             case "dtuhid":
                 return (.pass, "dtuhidd is idle and starts on demand", nil)
@@ -345,7 +346,7 @@ public enum DoctorRules {
     /// `unresponsive` means dtuhidd never answered the liveness probe; `timedOut` means the connect overran doctor's own limit.
     public static func hidTransportHint(unresponsive: Bool, timedOut: Bool, udid: String) -> String? {
         if unresponsive {
-            return "dtuhidd did not answer. Wait for the simulator to finish booting, open the device window (offsider doctor --device \(udid) --fix), or reboot it: xcrun simctl shutdown \(udid) && xcrun simctl boot \(udid)."
+            return "dtuhidd did not answer. Wait for the simulator to finish booting, open the device window (offsider doctor --device \(udid) --fix), or reboot it: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
         }
         if timedOut {
             return "Connecting to the simulator HID service timed out; reboot the simulator and run doctor again."
@@ -373,7 +374,7 @@ public enum DoctorRules {
 
     /// No simulator service restart reliably brings the tree back, so the fix is a relaunch, then a reboot.
     public static func emptyTreeHint(_ app: SimLaunchctl.App, udid: String) -> String {
-        "Relaunch the app: \(relaunchCommand(app, udid: udid)). If the tree stays empty, reboot the simulator: xcrun simctl shutdown \(udid) && xcrun simctl boot \(udid)."
+        "Relaunch the app: \(relaunchCommand(app, udid: udid)). If the tree stays empty, reboot the simulator: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
     }
 
     public static func relaunchCommand(_ app: SimLaunchctl.App, udid: String) -> String {

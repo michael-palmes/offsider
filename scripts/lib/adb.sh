@@ -42,7 +42,7 @@ adb_limited() {
     [[ "$code" -eq 124 ]] || return "$code"
     avd="$(_adb_avd_of "$serial")"
     if [[ -n "$avd" ]]; then
-        printf '%s (%s) did not answer in %s s, so it may be frozen. Start it again: %s shutdown %s && %s boot %s\n' \
+        printf '%s (%s) did not answer in %s s, so it may be frozen. Start it again: %s shutdown %s, then %s boot %s\n' \
             "$avd" "$serial" "$seconds" "$offsider" "$serial" "$offsider" "$avd" >&2
     else
         printf '%s did not answer in %s s. Check it is running, unlocked and connected, then run this again.\n' "${serial:-The device}" "$seconds" >&2
