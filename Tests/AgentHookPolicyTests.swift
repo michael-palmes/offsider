@@ -328,7 +328,7 @@ struct AgentHookPolicyTests {
     }
 
     @Test("lines with no watched tool, or only a mention of one, get no answer", arguments: [
-        "git status", "grep -rn offsider Sources", "echo adb", "cat docs/devicectl.md", "ls ~/.android/avd",
+        "git status", "grep -rn offsider Sources", "echo adb", "cat notes/devicectl.md", "ls ~/.android/avd",
     ])
     func unrelatedLines(line: String) {
         #expect(Self.decide(line) == .none)
