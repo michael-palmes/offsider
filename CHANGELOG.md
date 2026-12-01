@@ -6,9 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `app install --reinstall` on Android: when the device refuses to replace the installed copy because this build is older (`INSTALL_FAILED_VERSION_DOWNGRADE`) or signed with another key (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), it removes the app and its data, installs this build and says the data was deleted (`reinstalled` and `deviceCode` in `--json`). An install Android takes removes nothing. It runs on emulators and test devices only, with no person gate (a phone's audit record reads `app install reinstall`), and is refused before anything is sent on a phone in personal use and on iOS. It never removes a copy an app store installed (Google Play, Galaxy Store, the Amazon Appstore or AppGallery), on any device.
+
 ### Changed
 
 - `biometric status` reads fingerprint enrolment on an allowed Android phone as on an emulator: one read-only shell, no device lock, an audit record that names the action (`biometric status`). `enrol`, `unenrol`, `match` and `no-match` stay emulator only and are refused on a phone before anything is sent. Enrolment is read for the user in front, enrolled when any sensor holds a print, and `enrolment unknown` (`enrolled: null`) for a dump it cannot read, where it used to take the first count it found. Every `biometric` action, on every platform, adds a line with no file to an active evidence run, with `enrolled` when it read or set it.
+- `install_failed` from Android carries the device's own code in a new `deviceCode` field of the JSON error (listed in `untrusted`), as well as in the message, and the message names the fix for each code Offsider knows. An older build and another signing key, told apart where both read "signed differently or newer", say nothing changed and give the `--reinstall` command in `hint` on an emulator or a test device; on a phone in personal use, and over an app store's copy, they offer no removal.
 
 ## [0.18.0] - 2026-11-26
 
