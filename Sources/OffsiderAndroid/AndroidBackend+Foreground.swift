@@ -91,6 +91,8 @@ extension AndroidBackend {
 
     /// One window's owner must be drivable; a system_server window is named as what it is.
     private func requireDrivableWindow(_ package: String, title: String?, on serial: String) throws {
+        // A window, never an activity: the chooser, which android owns as an activity, stays refused.
+        if PhoneInput.declinesSystemSheet, package == AndroidWindowFocus.systemOwner, appScopes[serial]?.wholeDevice == true { return }
         do {
             try requireDrivable(package, on: serial)
         } catch let error as AndroidError where package == AndroidWindowFocus.systemOwner {

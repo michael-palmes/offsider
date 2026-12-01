@@ -49,7 +49,7 @@ extension LoginFlow {
                 case .password:
                     let length = credential.password.count
                     try await InputSecrecy.$isSecret.withValue(true) {
-                        try await services.typeText(credential.password, field)
+                        _ = try await type(credential.password, into: field, services: services)
                     }
                     tree = try await readUntil({ LoginForm.match(field, in: $0).map { masked($0.value, length: length) } == true }, services: services)
                     guard let now = LoginForm.match(field, in: tree) else {
@@ -59,7 +59,7 @@ extension LoginFlow {
                         throw CLIError(errorDescription: "\(LoginFill.name(field)) did not show one bullet per character.", reason: .textNotAccepted)
                     }
                 case .identity:
-                    try await services.typeText(credential.username, field)
+                    try await type(credential.username, into: field, services: services)
                     tree = try await readUntil({ LoginForm.match(field, in: $0)?.value == credential.username }, services: services)
                     guard LoginForm.match(field, in: tree)?.value == credential.username else {
                         throw CLIError(errorDescription: "\(LoginFill.name(field)) did not keep the email or username that was typed.", reason: .textNotAccepted)

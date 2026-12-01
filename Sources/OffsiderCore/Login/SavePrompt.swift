@@ -1,9 +1,17 @@
 import Foundation
 
-/// A system prompt that offers to save the password after a sign-in. Offsider only ever declines it, and only where no person's saved passwords are at stake.
+/// A system prompt that offers to save the password after a sign-in, or a saved one before it. Offsider only ever declines it, and only where no person's saved passwords are at stake.
 public struct SavePrompt: Equatable, Sendable {
-    /// False for a system window Offsider could not tell to be a save-password prompt.
+    public enum Kind: Equatable, Sendable {
+        /// Offers to save the password just typed.
+        case save
+        /// Offers a saved password before typing, as Android's autofill sheet does over a sign-in form.
+        case fill
+    }
+
+    /// False for a system window Offsider could not tell to be a password prompt.
     public var savesPassword: Bool
+    public var kind: Kind = .save
     /// The prompt's own title, such as `Save Password?`; nil when nothing on it could be read.
     public var title: String?
     /// The decline control's label, such as `Not Now`; nil when none was found.
@@ -22,13 +30,19 @@ public struct SavePrompt: Equatable, Sendable {
 
     /// `the "Save Password?" prompt`, for a sentence.
     public var summary: String {
+        if kind == .fill {
+            return title.map { "the \(TerminalText.quoted(SelectorText.truncated($0))) sheet" } ?? (savesPassword ? "the saved-password sheet" : "a Google Play services sheet")
+        }
         if let title { return "the \(TerminalText.quoted(SelectorText.truncated(title))) prompt" }
         return savesPassword ? "the system's save-password prompt" : "a system prompt"
     }
 
     /// The request for the person holding the device.
     public var ask: String {
-        savesPassword
+        if kind == .fill {
+            return declineLabel.map { "Can you tap \($0) on \(summary) on \(PersonAsk.devicePlaceholder)?" } ?? "Can you close \(summary) on \(PersonAsk.devicePlaceholder)?"
+        }
+        return savesPassword
             ? "Can you tap \(declineLabel ?? "Not Now") on \(summary) on \(PersonAsk.devicePlaceholder)?"
             : "Can you answer \(summary) on \(PersonAsk.devicePlaceholder)?"
     }
@@ -95,6 +109,64 @@ public enum SavePrompts {
             if let offer, saves, let no = nodes.first(where: isDecline) {
                 return prompt(title: offer.normalizedLabel, decline: no)
             }
+        }
+        return nil
+    }
+
+    static let fillDialogPrefix = "android:id/autofill_dialog_"
+    static let fillDeclineID = "android:id/autofill_dialog_no"
+    static let fillListID = "android:id/autofill_dialog_list"
+    static let systemPackages: Set<String> = ["android", "com.android.systemui"]
+
+    /// Android's autofill sheet offering a saved password over an app's window, its header drawn by the autofill service (Google's, say): the system's own ids in a window android owns. Its decline is the system's no button; a saved login, Continue and a decline that lasts are never offered.
+    public static func fillDialog(in tree: UITree) -> SavePrompt? {
+        guard tree.platform == .android else { return nil }
+        for (index, root) in tree.roots.enumerated() {
+            let all = root.flattened()
+            guard all.contains(where: { resourceID(of: $0)?.hasPrefix(fillDialogPrefix) == true && package(of: $0) == "android" }) else { continue }
+            let beneath = tree.roots.enumerated().contains { other in
+                other.offset != index && other.element.role != .keyboard
+                    && other.element.flattened().contains { package(of: $0).map { !systemPackages.contains($0) } ?? false }
+            }
+            guard beneath else { return nil }
+            let no = all.first { resourceID(of: $0) == fillDeclineID && package(of: $0) == "android" }
+            let decline = no.flatMap { node in node.enabled != false && node.normalizedLabel.map { !isLasting($0) } != false && node.frame != nil ? node : nil }
+            let list = all.first { resourceID(of: $0) == fillListID }?.frame
+            let title = all.first { node in
+                guard node.role == .text || node.role == .header, node.normalizedLabel?.isEmpty == false, let centre = node.frame?.center else { return false }
+                if let list { return !list.contains(centre) }
+                return resourceID(of: node)?.hasSuffix(":id/title") == true
+            }?.normalizedLabel.flatMap(shownTitle)
+            var prompt = SavePrompt(title: title, declineLabel: decline?.normalizedLabel, decline: decline?.frame?.center, declineFrame: decline?.frame)
+            prompt.kind = .fill
+            return prompt
+        }
+        return nil
+    }
+
+    static let playServices = "com.google.android.gms"
+
+    /// A sheet's header as output shows it, masked and redacted as a system window's title is: an autofill service may name the account.
+    static func shownTitle(_ title: String) -> String? {
+        UITreeContext.HiddenBranch.shown(id: nil, label: title, className: nil, frame: nil).label
+    }
+
+    /// A Google Play services window over an app's window, for naming only: Offsider never taps one it cannot tell to be the autofill sheet.
+    public static func playServicesSheet(in tree: UITree) -> SavePrompt? {
+        guard tree.platform == .android else { return nil }
+        let owned = { (node: UINode) in package(of: node) == playServices || resourceID(of: node)?.hasPrefix(playServices + ":id/") == true }
+        for (index, root) in tree.roots.enumerated() where root.role != .keyboard {
+            let all = root.flattened()
+            guard all.contains(where: owned) else { continue }
+            let beneath = tree.roots.enumerated().contains { other in
+                other.offset != index && other.element.role != .keyboard
+                    && other.element.flattened().contains { package(of: $0).map { !systemPackages.contains($0) && $0 != playServices } ?? false }
+            }
+            guard beneath else { continue }
+            let title = all.first { ($0.role == .text || $0.role == .header) && resourceID(of: $0)?.hasSuffix(":id/title") == true }?.normalizedLabel.flatMap(shownTitle)
+            var prompt = SavePrompt(savesPassword: false, title: title)
+            prompt.kind = .fill
+            return prompt
         }
         return nil
     }

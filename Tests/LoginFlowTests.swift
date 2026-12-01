@@ -1203,6 +1203,10 @@ final class LoginScript {
     /// With `typedAtPhase`, how many Turnstile reads came before the first type call.
     var typedAtPhase = false
     var phaseAtFirstType = 0
+    /// Thrown by the next type calls in turn, each moving the screen on one tree, as a sheet that opens when a field takes focus.
+    var typeErrors: [any Error] = []
+    /// Taps sent as a system prompt's decline, also listed in `taps`; one on a sheet moves the screen on one tree.
+    var declineTaps: [UIPoint] = []
 
     init(trees: [UITree]) {
         self.trees = trees
@@ -1237,7 +1241,13 @@ final class LoginScript {
                 if self.promptUp, let error = self.promptStopsReads { throw error }
                 return self.read()
             },
-            typeText: { text, field in self.type(text, field) },
+            typeText: { text, field in
+                if !self.typeErrors.isEmpty {
+                    if self.index + 1 < self.trees.count { self.index += 1 }
+                    throw self.typeErrors.removeFirst()
+                }
+                self.type(text, field)
+            },
             tap: { point, _ in
                 if self.promptUp, let error = self.tapError { throw error }
                 self.taps.append(point)
@@ -1273,6 +1283,17 @@ final class LoginScript {
             savePrompt: { _ in self.promptUp ? self.prompt : nil },
             promptBehind: { _ in self.promptUp ? self.prompt : nil },
             declinesPrompts: declinesPrompts,
+            readBehindSheet: { self.read() },
+            declineTap: { point, _ in
+                if self.promptUp, let error = self.tapError { throw error }
+                self.declineTaps.append(point)
+                self.taps.append(point)
+                if self.promptUp, point == self.prompt?.decline {
+                    self.promptClosesAt = self.time
+                } else if self.index + 1 < self.trees.count {
+                    self.index += 1
+                }
+            },
             step: { what, shown in
                 self.steps.append(what)
                 if shown { self.shownSteps.append(what) }

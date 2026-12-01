@@ -9,10 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `alert deny --app <id>` declines a save-password prompt over that app on a simulator, an emulator or a test device, as `login` does after a sign-in: one tap on its decline, never Save. On Android's own dialog it also takes Never, which stops the device offering to save for that app, and says so; `login` still declines only Not now and No thanks.
+- `alert deny --app <id>` also declines Android's saved-password sheet over that app (Use your saved password for …?), by the system's no button, never Continue or a saved login.
 
 ### Changed
 
 - `biometric status` reads fingerprint enrolment on an allowed Android phone as on an emulator: one read-only shell, no device lock, an audit record that names the action (`biometric status`). `enrol`, `unenrol`, `match` and `no-match` stay emulator only and are refused on a phone before anything is sent. Enrolment is read for the user in front, enrolled when any sensor holds a print, and `enrolment unknown` (`enrolled: null`) for a dump it cannot read, where it used to take the first count it found. Every `biometric` action, on every platform, adds a line with no file to an active evidence run, with `enrolled` when it read or set it.
+
+### Fixed
+
+- `login` gets past Android's saved-password sheet, which an autofill service such as Google's can open over a sign-in form after a fresh install and which took the field's focus, so `login` failed `no_focused_field` without naming it. On a simulator, an emulator or a test device it now declines the sheet before typing, by its own decline once two reads agree, then types (once more into a field the sheet took the focus from), and `--json` adds `passwordSheet: "declined"`. A sheet it cannot decline, or another Play services window over the form, exits 7 `system_prompt_in_front` naming it, with the ask. It never picks a saved login. A phone in personal use is unchanged.
+- On a test device held to the app, `login` now declines a save-password prompt after submit, as on an emulator: the prompt stopped every read there, so it used to end with the ask. It reads the prompt once more as `describe-ui` would, and only that one decline tap may reach a window `android` owns.
 
 ## [0.18.0] - 2026-11-26
 

@@ -370,6 +370,23 @@ struct AlertCommandTests {
         ])
     }
 
+    @Test("deny declines the saved-password sheet over the app by the system's no button, never Continue or a saved login")
+    func declinesPasswordSheet() async {
+        let sheet = [
+            Self.saveNode(.text, id: "com.google.android.gms:id/title", label: "Use your saved password for Playground?", frame: FakeUI.frame(40, 1800, 900, 60)),
+            UINode(role: .list, id: "android:id/autofill_dialog_list", frame: FakeUI.frame(40, 1880, 1000, 160), native: .android(AndroidNativeAttributes(resourceId: "android:id/autofill_dialog_list", package: "android")), children: [
+                Self.saveNode(.text, id: "row", label: "tester@example.com", frame: FakeUI.frame(40, 1900, 1000, 100)),
+            ]),
+            Self.saveNode(.button, id: "android:id/autofill_dialog_no", label: "Cancel", frame: FakeUI.frame(40, 2100, 400, 120)),
+            Self.saveNode(.button, id: "android:id/autofill_dialog_yes", label: "Continue", frame: FakeUI.frame(640, 2100, 400, 120)),
+        ]
+        let result = await Self.run(.deny, on: Self.saveBackend([Self.screen(dialog: sheet), Self.screen(dialog: [])]))
+        #expect(result.failure == nil, "\(result.failure?.userFacingDescription ?? "")")
+        #expect(result.sent == [.perform(.tapAt(x: 240, y: 2160))])
+        #expect(result.report?.chosen?.label == "Cancel")
+        #expect(result.report?.prompt.title == "Use your saved password for Playground?")
+    }
+
     @Test("the keyboard on screen beside the app does not stop the decline")
     func saveDialogWithKeyboardUp() async {
         var screen = Self.screen(dialog: Self.saveDialog(decline: "Not now"))

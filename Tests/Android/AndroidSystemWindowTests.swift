@@ -359,6 +359,45 @@ struct AndroidSystemWindowTests {
         #expect(refusal?.message.contains("me@example.com") == false)
     }
 
+    @Test("on a test device held to the app, only a password sheet's decline tap reaches a window android owns")
+    func sheetDeclineOnTestDevice() async throws {
+        let (backend, server) = try await Self.backend(focus: Self.focus(), scope: AndroidAppScope(permitted: [], managedCeiling: nil, wholeDevice: true))
+        backend.holdToApp(Self.app, on: Self.phone.rawValue)
+        let session = try await backend.openInputSession(for: Self.phone)
+        await #expect(throws: AndroidError.self) { try await session.perform(.tapAt(x: 10, y: 10)) }
+        #expect(!server.services.contains { $0.contains("input ") })
+        try await PhoneInput.$declinesSystemSheet.withValue(true) { try await session.perform(.tapAt(x: 10, y: 10)) }
+        #expect(server.services.contains { $0.contains("input ") })
+    }
+
+    @Test("the decline scope opens nothing else: the shade on a test device, or any system window on a phone in personal use", arguments: [true, false])
+    func sheetDeclineOpensNothingElse(testDevice: Bool) async throws {
+        let scope = testDevice ? AndroidAppScope(permitted: [], managedCeiling: nil, wholeDevice: true) : AndroidAppScope(permitted: [Self.app], managedCeiling: nil)
+        let focus = testDevice ? Self.focus(title: "NotificationShade", owner: "com.android.systemui") : Self.focus()
+        let (backend, server) = try await Self.backend(focus: focus, scope: scope)
+        backend.holdToApp(Self.app, on: Self.phone.rawValue)
+        _ = backend.selectApp(Self.app, on: Self.phone.rawValue)
+        let session = try await backend.openInputSession(for: Self.phone)
+        await #expect(throws: AndroidError.self) {
+            try await PhoneInput.$declinesSystemSheet.withValue(true) { try await session.perform(.tapAt(x: 10, y: 10)) }
+        }
+        #expect(!server.services.contains { $0.contains("input ") })
+    }
+
+    @Test("the decline scope never reaches the chooser, an activity android owns")
+    func sheetDeclineNotTheChooser() async throws {
+        let (backend, server) = try await Self.backend(
+            focus: Self.focus(focusedApp: "android"), top: "android/com.android.internal.app.ResolverActivity",
+            scope: AndroidAppScope(permitted: [], managedCeiling: nil, wholeDevice: true)
+        )
+        backend.holdToApp(Self.app, on: Self.phone.rawValue)
+        let session = try await backend.openInputSession(for: Self.phone)
+        await #expect(throws: AndroidError.self) {
+            try await PhoneInput.$declinesSystemSheet.withValue(true) { try await session.perform(.tapAt(x: 10, y: 10)) }
+        }
+        #expect(!server.services.contains { $0.contains("input ") })
+    }
+
     @Test("a test device's input asks nobody who has focus")
     func testDeviceInput() async throws {
         let (backend, server) = try await Self.backend(focus: Self.focus(), scope: AndroidAppScope(permitted: [], managedCeiling: nil, wholeDevice: true))

@@ -208,13 +208,16 @@ struct AlertCommand: AsyncParsableCommand {
     static func declineSavePrompt(app: String, on route: DeviceRouter.Route, watchdog: DeviceWatchdog, clock: PollClock) async throws -> AlertReport? {
         let device = route.device
         guard let found = try await savePrompt(over: app, on: route, watchdog: watchdog) else { return nil }
-        guard let point = found.prompt.decline, let label = found.prompt.declineLabel else {
+        let named = InputPersonView.sentence(found.prompt.summary)
+        guard let point = found.prompt.decline else {
+            let never = found.prompt.kind == .fill ? "never picks a saved login" : "never taps Save"
             throw CLIError(
-                errorDescription: "\(InputPersonView.sentence(found.prompt.summary)) is over \(app) on \(device.rawValue), and Offsider found no decline control on it, and never taps Save. Nothing was sent.",
+                errorDescription: "\(named) is over \(app) on \(device.rawValue), and Offsider found no decline control on it, and \(never). Nothing was sent.",
                 reason: .systemPromptInFront, ask: found.prompt.ask
             )
         }
-        let title = found.prompt.title ?? "Save password"
+        let label = found.prompt.declineLabel ?? "its decline control"
+        let title = found.prompt.title ?? (found.prompt.kind == .fill ? "Saved password" : "Save password")
         let button = AppPrompt.Button(label: label, role: .deny, frame: found.prompt.declineFrame ?? UIFrame(x: point.x, y: point.y, width: 0, height: 0))
         let prompt = AppPrompt(app: app, title: title, buttons: [button], frame: found.tree.viewport ?? button.frame, source: device.platform == .android ? "android" : nil)
         let recorder = EvidenceRecorder.current
@@ -225,10 +228,10 @@ struct AlertCommand: AsyncParsableCommand {
         let started = clock.now()
         while true {
             try await clock.sleep(settlePoll)
-            guard let again = try await savePrompt(over: app, on: route, watchdog: watchdog), again.prompt.savesPassword == found.prompt.savesPassword, again.prompt.title == found.prompt.title,
-                  again.prompt.declineLabel == label, again.prompt.decline != nil else {
+            guard let again = try await savePrompt(over: app, on: route, watchdog: watchdog), again.prompt.kind == found.prompt.kind, again.prompt.title == found.prompt.title,
+                  again.prompt.declineLabel == found.prompt.declineLabel, again.prompt.decline != nil else {
                 throw CLIError(
-                    errorDescription: "The save-password prompt over \(app) left or changed on \(device.rawValue) before Offsider declined it, so nothing was sent. Run `\(show)` to see what is there now.",
+                    errorDescription: "\(named) over \(app) left or changed on \(device.rawValue) before Offsider declined it, so nothing was sent. Run `\(show)` to see what is there now.",
                     reason: .foregroundChanged, hint: show
                 )
             }
@@ -236,7 +239,7 @@ struct AlertCommand: AsyncParsableCommand {
             latest = again
             guard clock.now() - started < settleWait else {
                 throw CLIError(
-                    errorDescription: "The save-password prompt over \(app) on \(device.rawValue) was still moving after \(WaitLoop.seconds(settleWait)), so nothing was sent. Run alert deny again once it is still.",
+                    errorDescription: "\(named) over \(app) on \(device.rawValue) was still moving after \(WaitLoop.seconds(settleWait)), so nothing was sent. Run alert deny again once it is still.",
                     reason: .screenNotIdle
                 )
             }
@@ -257,18 +260,18 @@ struct AlertCommand: AsyncParsableCommand {
             } catch {}
         } while clock.now() - tapped < leaveWait
         throw CLIError(
-            errorDescription: "Offsider tapped \(TerminalText.quoted(label)), but the save-password prompt over \(app) is still on \(device.rawValue) after \(WaitLoop.seconds(leaveWait)). Check it with `\(show)`.",
+            errorDescription: "Offsider tapped \(TerminalText.quoted(label)), but \(found.prompt.summary) over \(app) is still on \(device.rawValue) after \(WaitLoop.seconds(leaveWait)). Check it with `\(show)`.",
             reason: .notVerified, hint: show
         )
     }
 
-    /// A save-password prompt over `app`, which must have an element on screen beneath it; Android's own dialog may offer its lasting Never here, as `deny` runs only where no person's saved passwords are at stake.
+    /// A save-password prompt or saved-password sheet over `app`, which must have an element on screen beneath it; Android's own save dialog may offer its lasting Never here, as `deny` runs only where no person's saved passwords are at stake.
     @MainActor
     static func savePrompt(over app: String, on route: DeviceRouter.Route, watchdog: DeviceWatchdog) async throws -> (prompt: SavePrompt, tree: UITree)? {
         let tree = try await watchdog.guardingRead(of: route.device) { try await route.backend.accessibilityTree(for: route.device) }
         guard let present = AppGuard.appsOnScreen(tree), present.contains(app) else { return nil }
         let found = route.device.platform == .android
-            ? SavePrompts.android(in: tree, app: app, lastingDecline: true)
+            ? SavePrompts.android(in: tree, app: app, lastingDecline: true) ?? SavePrompts.fillDialog(in: tree)
             : await LoginCommand.savePrompt(in: tree, app: app, on: route)
         guard let found, found.savesPassword else { return nil }
         if route.device.platform == .android, !appsBeside(app, in: tree, prompt: found).isEmpty { return nil }

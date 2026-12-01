@@ -32,6 +32,10 @@ enum LoginFlow {
         var promptBehind: (_ error: any Error) async -> SavePrompt? = { _ in nil }
         /// False on a phone in personal use, where a system prompt is the person's to answer.
         var declinesPrompts = true
+        /// The screen now; on a phone held to one app, a read that only looks behind the system window that stops an ordinary one. Nil when neither can read it.
+        var readBehindSheet: () async -> UITree? = { nil }
+        /// The one tap that may reach a system window: a password prompt's own decline control; nil taps as `tap` does.
+        var declineTap: ((_ point: UIPoint, _ tree: UITree) async throws -> Void)?
         /// What the login is doing now, for a run that is stopped from outside; `shown` when it is a wait worth a line.
         var step: (_ what: String, _ shown: Bool) -> Void = { _, _ in }
         /// Passes a request on to the person while the login waits for them.
@@ -101,6 +105,11 @@ enum LoginFlow {
             )
         }
         var tree = try await services.readTree()
+        var sheetDeclined = false
+        if let past = try await pastFillSheet(SavePrompts.fillDialog(in: tree).map { ($0, tree) }, services: services) {
+            tree = past
+            sheetDeclined = true
+        }
         var hits: HitTests
         (tree, hits) = try await revealSubmit(in: tree, profile: profile, services: services)
         let origin = LoginForm.Origin(foreground: app, bundleForPID: services.bundleForPID)
@@ -126,7 +135,7 @@ enum LoginFlow {
         let tapped: UITree
         do {
             services.step("typing the email or username", false)
-            try await type(credential.username, into: form.identity, services: services)
+            if try await type(credential.username, into: form.identity, services: services) { sheetDeclined = true }
             tree = try await readUntil({ LoginForm.match(form.identity, in: $0)?.value == credential.username }, services: services)
             guard let identity = LoginForm.match(form.identity, in: tree) else {
                 throw CLIError(
@@ -144,9 +153,7 @@ enum LoginFlow {
             try requireForeground(app, in: tree, services: services, stopped: "the password was not typed")
             tree = try await hideKeysForFocusProof(in: tree, fields: [form.identity, form.password], services: services)
             services.step("typing the password", false)
-            try await InputSecrecy.$isSecret.withValue(true) {
-                try await type(credential.password, into: form.password, services: services)
-            }
+            if try await InputSecrecy.$isSecret.withValue(true, operation: { try await type(credential.password, into: form.password, services: services) }) { sheetDeclined = true }
             tree = try await readUntil({ LoginForm.match(form.password, in: $0).map { masked($0.value, length: credential.password.count) } == true }, services: services)
             guard let password = LoginForm.match(form.password, in: tree) else {
                 throw CLIError(
@@ -185,6 +192,7 @@ enum LoginFlow {
             throw LoginFailure(report: stopped, underlying: error)
         }
         report.waitedForTurnstile = turnstileWait?.waited ?? false
+        if sheetDeclined { report.passwordSheet = .declined }
         services.step("watching the screen after submit", false)
         return try await watchAfterSubmit(report, form: form, profile: profile, reachable: reachable, tapped: tapped, timeout: timeout, services: services)
     }
@@ -210,7 +218,12 @@ enum LoginFlow {
             } catch {
                 // A phone held to one app refuses the read under a system window, which is how a save prompt shows there.
                 guard let prompt = await services.promptBehind(error) else { return report }
-                report.savePrompt = try await settle(prompt, in: nil, report: report, timeout: timeout, services: services)
+                // On a test device the prompt is read once more behind the window, so its decline can be tapped where it sits.
+                if services.declinesPrompts, let behind = await services.readBehindSheet(), let seen = await services.savePrompt(behind) {
+                    report.savePrompt = try await settle(seen, in: behind, report: report, timeout: timeout, services: services)
+                } else {
+                    report.savePrompt = try await settle(prompt, in: nil, report: report, timeout: timeout, services: services)
+                }
                 return report
             }
             if first {
@@ -261,7 +274,7 @@ enum LoginFlow {
             if await promptClosed(within: timeout, interval: .seconds(1), services: services) { return .closed }
         } else if prompt.savesPassword, let point = prompt.decline, let tree {
             do {
-                try await services.tap(point, tree)
+                try await (services.declineTap ?? services.tap)(point, tree)
                 if await promptClosed(within: promptLeaves, interval: afterSubmitInterval, services: services) { return .declined }
                 why = "Offsider tapped \(prompt.declineLabel ?? "its decline control") and the prompt stayed."
             } catch {
@@ -614,8 +627,77 @@ enum LoginFlow {
         }
     }
 
-    private static func type(_ text: String, into field: UINode, services: Services) async throws {
-        try await services.typeText(text, field)
+    /// True when a saved-password sheet took the field's focus and was declined before the text went in.
+    @discardableResult
+    static func type(_ text: String, into field: UINode, services: Services) async throws -> Bool {
+        do {
+            try await services.typeText(text, field)
+            return false
+        } catch let error where (error as? any OffsiderFailure)?.reason == .noFocusedField {
+            // Android opens the sheet as a field takes focus, and the sheet keeps the focus.
+            guard services.declinesPrompts, let screen = await services.readBehindSheet() else { throw error }
+            let found = SavePrompts.fillDialog(in: screen) ?? SavePrompts.playServicesSheet(in: screen)
+            guard try await pastFillSheet(found.map { ($0, screen) }, services: services) != nil else { throw error }
+            try await services.typeText(text, field)
+            return true
+        }
+    }
+
+    /// How long a password sheet may take to stop moving, read this far apart.
+    static let sheetSettle: TimeInterval = 3
+    static let sheetPoll: Duration = .milliseconds(200)
+
+    /// Declines Android's saved-password sheet over the form where no person's saved passwords are at stake: one tap on the sheet's own decline once two reads agree, never a saved login or Continue. Returns the screen once it has gone; nil when none was up, and always on a phone in personal use.
+    static func pastFillSheet(_ found: (sheet: SavePrompt, tree: UITree)?, services: Services) async throws -> UITree? {
+        guard services.declinesPrompts, let found else { return nil }
+        services.step("declining \(found.sheet.summary)", false)
+        var latest = found
+        var why = found.sheet.savesPassword
+            ? "Offsider found no decline control on it, and never picks a saved login."
+            : "Offsider declines only the autofill sheet it knows, by its own decline control."
+        if found.sheet.savesPassword, found.sheet.decline != nil {
+            let started = services.clock.now()
+            var settled = false
+            why = "It was still moving after \(seconds(sheetSettle)), so Offsider tapped nothing."
+            while !settled, services.clock.now() - started < sheetSettle {
+                try await services.clock.sleep(sheetPoll)
+                guard let screen = await services.readBehindSheet() else {
+                    why = "Offsider could not read it again before the tap, so it tapped nothing."
+                    break
+                }
+                guard let sheet = SavePrompts.fillDialog(in: screen) else { return try await services.readTree() }
+                settled = sheet == latest.sheet
+                latest = (sheet, screen)
+            }
+            if settled, latest.sheet.decline == nil {
+                why = "Offsider found no decline control on it, and never picks a saved login."
+            } else if settled, let point = latest.sheet.decline {
+                do {
+                    try await (services.declineTap ?? services.tap)(point, latest.tree)
+                    if await sheetClosed(services: services) { return try await services.readTree() }
+                    why = "Offsider tapped \(latest.sheet.declineLabel ?? "its decline control") and the sheet stayed."
+                } catch {
+                    why = "Offsider could not decline it: \(OffsiderCommand.message(for: error))"
+                }
+            }
+        }
+        await services.noteDevice()
+        throw CLIError(
+            errorDescription: "\(InputPersonView.sentence(latest.sheet.summary)) is over the app and holds the focus, so nothing more was typed. \(why) Close it, then run login again.",
+            reason: .systemPromptInFront,
+            hint: CommandScope.current.describeHint(device: services.device),
+            ask: latest.sheet.ask
+        )
+    }
+
+    /// True once a read shows no saved-password sheet; a read that fails counts as still up.
+    private static func sheetClosed(services: Services) async -> Bool {
+        let deadline = services.clock.now() + promptLeaves
+        while true {
+            try? await services.clock.sleep(afterSubmitInterval)
+            if let screen = await services.readBehindSheet(), SavePrompts.fillDialog(in: screen) == nil { return true }
+            if services.clock.now() >= deadline { return false }
+        }
     }
 
     static func masked(_ value: String?, length: Int) -> Bool {

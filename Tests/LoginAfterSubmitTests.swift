@@ -138,6 +138,17 @@ struct LoginAfterSubmitTests {
         #expect(script.taps.count == 1)
     }
 
+    @Test("on a test device whose reads the prompt stops, the prompt is read behind the window and declined by one tap")
+    func testDeviceDeclinesBehindWindow() async throws {
+        let script = script()
+        script.prompt = notNow
+        script.promptStopsReads = CLIError(errorDescription: "A system window covers the app.", reason: .commandFailed)
+        let report = try await run(script)
+        #expect(report.savePrompt == .declined)
+        #expect(script.declineTaps == [try #require(notNow.decline)])
+        #expect(script.asks.isEmpty)
+    }
+
     @Test("--wait-turnstile asks for the tick, types nothing until it passes, never taps the box, then signs in")
     func waitsForTickBeforeTyping() async throws {
         let script = script()

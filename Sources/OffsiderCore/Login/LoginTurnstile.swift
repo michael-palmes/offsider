@@ -32,6 +32,8 @@ public struct LoginReport: Equatable, Sendable {
     public var formStillInFront: Bool?
     /// What became of a save-password prompt after submit; nil when none showed.
     public var savePrompt: SavePromptOutcome?
+    /// `declined` when a saved-password sheet covered the form and Offsider declined it before typing; nil when none showed.
+    public var passwordSheet: SavePromptOutcome?
     /// True when `--wait-turnstile` waited for a person before the login went on.
     public var waitedForTurnstile = false
 
@@ -64,7 +66,8 @@ public struct LoginReport: Equatable, Sendable {
     public func textLine() -> String {
         let button = submitLabel.map { "tapped \($0)" } ?? "tapped the submit button"
         let chosen = filter.isEmpty ? "" : " (chosen by --where \(filter.map(\.rawValue).joined(separator: " ")))"
-        return "\(app) as \(LoginCredential.displayKey(key))\(chosen): filled the email or username field, filled the password field, \(button). The submit button was tapped. \(serverNote)\(savePromptNote.map { " \($0)" } ?? "")"
+        let sheet = passwordSheet == .declined ? "declined the saved-password sheet, " : ""
+        return "\(app) as \(LoginCredential.displayKey(key))\(chosen): \(sheet)filled the email or username field, filled the password field, \(button). The submit button was tapped. \(serverNote)\(savePromptNote.map { " \($0)" } ?? "")"
     }
 
     /// The sentence a refused sign-in is told by: the form staying up is the only sign `login` has.
@@ -100,6 +103,7 @@ public struct LoginReport: Equatable, Sendable {
         fields.append(("turnstile", .optional(turnstile) { .string($0.rawValue) }))
         fields.append(("formStillInFront", .optional(formStillInFront) { .bool($0) }))
         fields.append(("savePrompt", .optional(savePrompt) { .string($0.rawValue) }))
+        if let passwordSheet { fields.append(("passwordSheet", .string(passwordSheet.rawValue))) }
         fields.append(("waitedForTurnstile", .bool(waitedForTurnstile)))
         fields.append(("exitCode", .integer(Int(exitCode.rawValue))))
         fields.append(("error", .optional(error) { $0.jsonValue }))
