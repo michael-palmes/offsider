@@ -251,15 +251,18 @@ struct PasswordOnlyLoginTests {
         #expect((signedIn.error as? CLIError)?.reason == .selectorNotFound, "past every gate, at the form check")
     }
 
-    @Test("--identity on a login with its own saved email exits 64 and never replaces it, nor names the value given")
+    @Test("--identity on a login with its own saved email exits 64 and never replaces it, nor names the value given, before the password is read when the attributes say so")
     func identityNeverOverrides() async throws {
-        let store = try Self.store(StoredLogin(credential: try Self.named()))
-        let attempt = await Self.signIn(store, identity: Self.identity)
-        let error = try #require(attempt.error as? CLIError)
-        #expect(error.exitCode == .usage)
-        #expect(error.failureMessage.contains("has its own email or username, so --identity cannot replace it"))
-        #expect(!error.failureMessage.contains(Self.identity) && !(error.hint ?? "").contains(Self.identity))
-        #expect(attempt.backend.session.calls.isEmpty)
+        for mirror in [true, false] {
+            let store = try Self.store(StoredLogin(credential: try Self.named()), mirror: mirror)
+            let attempt = await Self.signIn(store, identity: Self.identity)
+            let error = try #require(attempt.error as? CLIError)
+            #expect(error.exitCode == .usage)
+            #expect(error.failureMessage.contains("has its own email or username, so --identity cannot replace it"))
+            #expect(!error.failureMessage.contains(Self.identity) && !(error.hint ?? "").contains(Self.identity))
+            #expect(store.decrypts == 0, "a named login's attributes never say password-only, so the refusal needs no read")
+            #expect(attempt.backend.session.calls.isEmpty)
+        }
     }
 
     @Test("the gate hands the flow the password with --identity as its email, and the saved login keeps none")

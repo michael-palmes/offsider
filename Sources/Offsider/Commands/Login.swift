@@ -452,7 +452,10 @@ struct LoginCommand: AsyncParsableCommand {
             entry = try resolveLogin(requestedKey, where: filter, app: app, entries: try store.entries(app: canonical), device: route.device)
         }
         // The attributes say a login is password-only, so a missing --identity costs no Touch ID; the encrypted data still decides below.
-        if needsIdentity, identity == nil, entry.context.passwordOnly { throw identityNeeded(key: entry.key, app: app, device: route.device, fill: filling) }
+        if needsIdentity, identity == nil, entry.context.passwordOnly {
+            throw identityNeeded(key: entry.key, app: app, device: route.device, fill: filling, appArgument: route.appArgument)
+        }
+        if identity != nil, case .saved(let context) = entry.stored, !context.passwordOnly { throw identityReplaces(key: entry.key, app: app) }
         let turnstileWait = waitTurnstile.map(LoginFlow.TurnstileWait.init(seconds:))
         step("reading Turnstile", false)
         try await LoginFlow.preflight(tree, wait: turnstileWait, services: services)
@@ -471,7 +474,9 @@ struct LoginCommand: AsyncParsableCommand {
         }
         try requireConfirmedLink(saved, app: app, canonical: canonical, device: route.device)
         try requireDeviceScope(saved, key: entry.key, app: canonical, device: route.device, wholeDevice: nothingPersonal)
-        let credential = try typedCredential(saved.credential, identity: identity, needsIdentity: needsIdentity, key: entry.key, app: app, device: route.device, fill: filling)
+        let credential = try typedCredential(
+            saved.credential, identity: identity, needsIdentity: needsIdentity, key: entry.key, app: app, device: route.device, fill: filling, appArgument: route.appArgument
+        )
         return Gated(app: app, canonical: canonical, entry: entry, saved: saved, credential: credential, services: services, turnstileWait: turnstileWait)
     }
 
@@ -486,31 +491,34 @@ struct LoginCommand: AsyncParsableCommand {
 
     /// What is typed: the saved login, or a password-only login's password with `--identity`, which never replaces a saved email or username.
     static func typedCredential(
-        _ saved: LoginCredential, identity: String?, needsIdentity: Bool, key: String, app: String, device: DeviceID, fill: Bool
+        _ saved: LoginCredential, identity: String?, needsIdentity: Bool, key: String, app: String, device: DeviceID, fill: Bool, appArgument: String = ""
     ) throws -> LoginCredential {
         guard saved.isPasswordOnly else {
-            guard identity == nil else {
-                throw CLIError(
-                    errorDescription: "The saved login \(LoginCredential.displayKey(key)) for \(app) has its own email or username, so --identity cannot replace it. Leave --identity out. Nothing was typed.",
-                    reason: .usage
-                )
-            }
+            guard identity == nil else { throw identityReplaces(key: key, app: app) }
             return saved
         }
         guard needsIdentity else { return saved }
-        guard let identity else { throw identityNeeded(key: key, app: app, device: device, fill: fill) }
+        guard let identity else { throw identityNeeded(key: key, app: app, device: device, fill: fill, appArgument: appArgument) }
         guard let credential = saved.signingIn(as: identity) else { throw CLIError(errorDescription: "\(identityRule) Nothing was typed.", reason: .usage) }
         return credential
     }
 
     /// A password-only login saved no email or username, so the agent names the account; the hint never holds a real one.
-    static func identityNeeded(key: String, app: String, device: DeviceID, fill: Bool) -> CLIError {
+    static func identityNeeded(key: String, app: String, device: DeviceID, fill: Bool, appArgument: String = "") -> CLIError {
         let name = key == LoginCredential.defaultAccountKey ? "" : " \(key)"
         let step = fill ? " --fill identity" : ""
         return CLIError(
             errorDescription: "The saved login \(LoginCredential.displayKey(key)) for \(app) is password-only, so it has no email or username to type. Pass --identity with the account's email. Nothing was typed.",
             reason: .usage,
-            hint: "offsider login\(name)\(step) --identity '<email>' --device \(device.rawValue)"
+            hint: "offsider login\(name)\(step) --identity '<email>'\(appArgument) --device \(device.rawValue)"
+        )
+    }
+
+    /// `--identity` on a login with its own email or username, refused before the password is read when the attributes say so.
+    static func identityReplaces(key: String, app: String) -> CLIError {
+        CLIError(
+            errorDescription: "The saved login \(LoginCredential.displayKey(key)) for \(app) has its own email or username, so --identity cannot replace it. Leave --identity out. Nothing was typed.",
+            reason: .usage
         )
     }
 
