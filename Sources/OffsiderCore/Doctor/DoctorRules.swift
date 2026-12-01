@@ -109,8 +109,9 @@ public enum DoctorRules {
             let hint = XcodeSuggestion(bundles: installed(), rejecting: path).select(for: source)
             return (.fail, "\(path) (\(source.rawValue)) \(problem.summary), so Offsider will not use it", hint)
         case .success(let trusted) where source == .environment:
-            let hint = XcodeSuggestion(bundles: installed()).or(trusted.resolved).select
-            return (.warn, "\(trusted.app) is signed by Apple, and was chosen through DEVELOPER_DIR, which any process can set", "Unset DEVELOPER_DIR and select Xcode with \(hint).")
+            let suggestion = XcodeSuggestion(bundles: installed()).or(trusted.resolved)
+            let choice = suggestion.saved.map { "run `\($0)`, or `\(suggestion.select)`" } ?? suggestion.select
+            return (.warn, "\(trusted.app) is signed by Apple, and was chosen through DEVELOPER_DIR, which any process can set", "Unset DEVELOPER_DIR, then \(choice).")
         case .success(let trusted) where !trusted.inApplications:
             let moved = "/Applications/\((trusted.app as NSString).lastPathComponent)/Contents/Developer"
             let hint = source == .saved ? "offsider xcode use \(SavedXcode.app(of: moved))" : XcodeSuggestion(bundles: installed()).or(moved).select

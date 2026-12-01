@@ -256,7 +256,7 @@ struct XcodeTrustDoctorRuleTests {
     @Test("with no Xcode in /Applications, the warnings name the trusted one itself")
     func warningsWithNothingInstalled() {
         let environment = DoctorRules.xcodeTrust(.success(Self.elsewhere), path: Self.elsewhere.resolved, source: .environment, installed: [])
-        #expect(environment.hint == "Unset DEVELOPER_DIR and select Xcode with sudo xcode-select -s /Users/me/Xcode.app/Contents/Developer.")
+        #expect(environment.hint == "Unset DEVELOPER_DIR, then run `offsider xcode use /Users/me/Xcode.app`, or `sudo xcode-select -s /Users/me/Xcode.app/Contents/Developer`.")
         let outside = DoctorRules.xcodeTrust(.success(Self.elsewhere), path: Self.elsewhere.resolved, source: .xcodeSelect, installed: [])
         #expect(outside.hint == "Move Xcode into /Applications, then run sudo xcode-select -s /Applications/Xcode.app/Contents/Developer.")
     }

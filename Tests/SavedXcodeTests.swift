@@ -117,6 +117,17 @@ struct SavedXcodeTests {
         #expect(overridden.text.contains("Saved but not in use, as DEVELOPER_DIR wins: /Applications/Xcode-beta.app."))
     }
 
+    @Test("saving another Xcode over a saved one is not mistaken for a DEVELOPER_DIR the shell set")
+    func replacingASavedChoice() {
+        let old = "/Applications/Xcode.app/Contents/Developer"
+        let new = "/Applications/Xcode-beta.app/Contents/Developer"
+        let replaced = XcodeChoice.after(saving: new, environment: XcodeChoice.shell(["DEVELOPER_DIR": old], applied: old))
+        #expect(replaced.source == .saved)
+        #expect(replaced.developerDirectory == new)
+        let shellSet = XcodeChoice.after(saving: new, environment: XcodeChoice.shell(["DEVELOPER_DIR": old], applied: nil))
+        #expect(shellSet.source == .environment)
+    }
+
     @Test("doctor's fix for a refused or misplaced saved Xcode is a new saved choice, never xcode-select, which it beats")
     func doctorFixesASavedChoiceWithXcodeUse() {
         let refused = DoctorRules.xcodeTrust(.failure(.modified), path: "/Applications/Xcode-beta.app/Contents/Developer", source: .saved, installed: [

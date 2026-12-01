@@ -7,7 +7,7 @@ public enum GlobalArguments {
 
     public static var names: [String] { (valued.union(flags)).sorted() }
 
-    /// The global words and the rest, each in its order; a valued option with no value after it is kept alone, so its parse names what is missing.
+    /// The global words and the rest, each in its order; a valued option followed by nothing or by another option is kept alone, so its parse names what is missing.
     public static func split(_ arguments: [String]) -> (global: [String], rest: [String]) {
         var global: [String] = []
         var rest: [String] = []
@@ -22,7 +22,7 @@ public enum GlobalArguments {
             if valued.contains(word) {
                 global.append(word)
                 let next = index + 1
-                if next < arguments.endIndex, !arguments[next].hasPrefix("--") {
+                if next < arguments.endIndex, !arguments[next].hasPrefix("-") {
                     global.append(arguments[next])
                     index = next
                 }

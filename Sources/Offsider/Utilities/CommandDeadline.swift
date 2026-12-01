@@ -88,7 +88,7 @@ final class CommandDeadline: @unchecked Sendable {
             kill(getpid(), SIGTERM)
             return true
         case .handler:
-            report()
+            reportAndRecord()
             kill(getpid(), SIGTERM)
             return true
         }
