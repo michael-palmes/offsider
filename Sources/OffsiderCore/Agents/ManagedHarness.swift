@@ -165,13 +165,17 @@ public struct ManagedHarness: Equatable, Sendable {
 
     // MARK: Fragments
 
-    /// The `permissions` an administrator deploys for Claude Code: the rules `init` adds, as a whole settings document.
+    /// Where an administrator's fragment expects Offsider: Homebrew's link on Apple silicon.
+    public static let managedExecutable = "/opt/homebrew/bin/offsider"
+
+    /// The `permissions` and agent hook an administrator deploys for Claude Code: what `init` adds, as a whole settings document.
     public static func claudeFragment() -> String {
         let lists = AgentPermissionRules.Decision.allCases.compactMap { decision -> (String, OrderedJSON)? in
             let patterns = AgentPermissionRules.patterns(decision)
             return patterns.isEmpty ? nil : (decision.rawValue, .array(patterns.map(OrderedJSON.string)))
         }
-        return OrderedJSON.object([("permissions", .object(lists))]).rendered() + "\n"
+        let hooks = OrderedJSON.object([("PreToolUse", .array([ClaudeHookSettings.group(command: ClaudeHookSettings.command(executable: managedExecutable))]))])
+        return OrderedJSON.object([("permissions", .object(lists)), ("hooks", hooks)]).rendered() + "\n"
     }
 
     /// The `[rules]` table an administrator adds to Codex's `requirements.toml`, where a rule may only prompt or forbid.
