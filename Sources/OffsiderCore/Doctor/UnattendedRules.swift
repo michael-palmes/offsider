@@ -131,21 +131,40 @@ public struct UnattendedFacts: Equatable, Sendable {
         }
     }
 
-    /// Claude Code's settings, read for three keys only, never an env block.
+    /// An ask rule and the allow rules it hides: Claude Code checks ask before allow, so those lines still prompt.
+    public struct Shadow: Equatable, Sendable {
+        public var ask: PlanBlockingRules.Finding
+        public var allows: [PlanBlockingRules.Finding]
+
+        public init(ask: PlanBlockingRules.Finding, allows: [PlanBlockingRules.Finding]) {
+            self.ask = ask
+            self.allows = allows
+        }
+    }
+
+    /// Claude Code's settings, read for four keys only, never an env block.
     public struct Harness: Equatable, Sendable {
-        /// Nil when no settings file was found.
+        /// Nil when no settings file was found; true only from user or managed settings.
         public var denyInsteadOfPrompting: Bool?
+        /// Project files that set `denyInsteadOfPrompting`, which Claude Code ignores there.
+        public var denyIgnoredIn: [String]
         /// Ask rules that match a command an unattended run uses, with the file each is in.
         public var asks: [PlanBlockingRules.Finding]
         /// Ask rules on raw `adb`, `devicectl` or `simctl`, which a lane should not need.
         public var rawAsks: [PlanBlockingRules.Finding]
+        public var shadowed: [Shadow]
         public var autoModeNamesOffsider: Bool?
         public var filesRead: Int
 
-        public init(denyInsteadOfPrompting: Bool?, asks: [PlanBlockingRules.Finding], rawAsks: [PlanBlockingRules.Finding] = [], autoModeNamesOffsider: Bool?, filesRead: Int) {
+        public init(
+            denyInsteadOfPrompting: Bool?, denyIgnoredIn: [String] = [], asks: [PlanBlockingRules.Finding], rawAsks: [PlanBlockingRules.Finding] = [], shadowed: [Shadow] = [],
+            autoModeNamesOffsider: Bool?, filesRead: Int
+        ) {
             self.denyInsteadOfPrompting = denyInsteadOfPrompting
+            self.denyIgnoredIn = denyIgnoredIn
             self.asks = asks
             self.rawAsks = rawAsks
+            self.shadowed = shadowed
             self.autoModeNamesOffsider = autoModeNamesOffsider
             self.filesRead = filesRead
         }
@@ -334,13 +353,35 @@ public enum UnattendedRules {
             add(.unattendedPrompts, .skip, "No Claude Code settings found", nil, nil)
             return
         }
-        if harness.denyInsteadOfPrompting != true {
-            add(.unattendedPrompts, .warn, "permissions.denyInsteadOfPrompting is off in ~/.claude/settings.json, so one approval prompt can stall the run", nil, #""permissions": { "denyInsteadOfPrompting": true }"#)
+        let denyLine = #""permissions": { "denyInsteadOfPrompting": true }"#
+        if harness.denyInsteadOfPrompting != true, let file = harness.denyIgnoredIn.first {
+            add(
+                .unattendedPrompts, .warn,
+                "permissions.denyInsteadOfPrompting is set only in \(TerminalText.line(file, cap: 200, keepsTab: false)), a project file Claude Code ignores for this key, so one approval prompt can stall the run",
+                "Set it in ~/.claude/settings.json; Claude Code reads it from user or managed settings only.", denyLine
+            )
+        } else if harness.denyInsteadOfPrompting != true {
+            add(.unattendedPrompts, .warn, "permissions.denyInsteadOfPrompting is off in ~/.claude/settings.json, so one approval prompt can stall the run", nil, denyLine)
         }
-        for ask in harness.rawAsks {
+        let shadows = harness.shadowed.filter { !harness.asks.contains($0.ask) }
+        for ask in harness.rawAsks where !shadows.contains(where: { $0.ask == ask }) {
             add(.unattendedPrompts, .warn, "\(TerminalText.line(ask.file, cap: 200, keepsTab: false)) asks before \(TerminalText.quoted(ask.rule, cap: 200)), so a lane that calls it raw stalls; keep the rule and have lanes use `offsider devices --booted --json` and `offsider doctor --device <id>`", nil, nil)
         }
         let initOwn = Set((AgentPermissionRules.rules + AgentPermissionRules.replacedRules).map(\.claudePattern))
+        for shadow in shadows {
+            let file = TerminalText.line(shadow.ask.file, cap: 200, keepsTab: false)
+            let rule = TerminalText.quoted(shadow.ask.rule, cap: 200)
+            let first = shadow.allows[0]
+            let more = shadow.allows.count > 1 ? " and \(shadow.allows.count - 1) more" : ""
+            let detail = "\(file) asks before \(rule), and ask beats allow, so \(TerminalText.line(first.file, cap: 200, keepsTab: false))'s allow \(TerminalText.quoted(first.rule, cap: 200))\(more) never fires and the line still prompts"
+            if isRaw(shadow.ask.rule) {
+                add(.unattendedPrompts, .warn, detail, "Keep the ask rule and swap the raw call for Offsider's read, such as `offsider devices --booted --json` or `offsider doctor --device <id>`.", nil)
+            } else if initOwn.contains(shadow.ask.rule) {
+                add(.unattendedPrompts, .warn, detail, "Keep the ask rule: `offsider init` adds it and puts it back, so keep that command out of unattended lanes.", nil)
+            } else {
+                add(.unattendedPrompts, .warn, detail, nil, "Remove \(rule) from permissions.ask in \(shadow.ask.file)")
+            }
+        }
         for ask in harness.asks {
             let file = TerminalText.line(ask.file, cap: 200, keepsTab: false)
             let rule = TerminalText.quoted(ask.rule, cap: 200)
@@ -350,7 +391,7 @@ public enum UnattendedRules {
                 add(.unattendedPrompts, .warn, "\(file) asks before \(rule), a command the run uses", nil, "Remove \(rule) from permissions.ask in \(ask.file)")
             }
         }
-        if harness.denyInsteadOfPrompting == true, harness.asks.isEmpty, harness.rawAsks.isEmpty {
+        if harness.denyInsteadOfPrompting == true, harness.asks.isEmpty, harness.rawAsks.isEmpty, shadows.isEmpty {
             add(.unattendedPrompts, .pass, "No approval prompt waits on the commands the run uses", nil, nil)
         }
         if harness.autoModeNamesOffsider == true {
@@ -358,6 +399,12 @@ public enum UnattendedRules {
         } else {
             add(.unattendedAutoMode, .warn, "autoMode.environment does not describe Offsider, so auto mode may stop on its commands", nil, #""autoMode": { "environment": [""# + autoModeLine + #""] }"#)
         }
+    }
+
+    /// An ask rule on raw `adb`, `devicectl` or `simctl`, which Offsider's own reads replace.
+    static func isRaw(_ rule: String) -> Bool {
+        rawCommands.contains { PlanBlockingRules.claudeMatches(rule, command: $0) }
+            || ["adb", "devicectl", "simctl"].contains { tool in rule.split(whereSeparator: { $0 == " " || $0 == "(" || $0 == "/" || $0 == ":" }).contains { $0 == tool } }
     }
 }
 

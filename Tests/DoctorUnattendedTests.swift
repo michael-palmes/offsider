@@ -155,11 +155,11 @@ struct DoctorUnattendedTests {
         #expect(UnattendedPower.parse(settings: "", assertions: "") == nil)
     }
 
-    @Test("settings are read for three keys only: an env block's token never reaches the report")
+    @Test("settings are read for their permission and auto mode keys only: an env block's token never reaches the report")
     func harness() throws {
         let user = Data(#"{"env":{"API_TOKEN":"sk-secret-value"},"permissions":{"ask":["Bash(adb:*)","Bash(offsider permission:*)","Bash(offsider screenshot * --no-mask-secure*)"],"denyInsteadOfPrompting":false},"autoMode":{"environment":["Trusted repo: offsider drives test devices"]}}"#.utf8)
         let managed = Data(#"{"permissions":{"denyInsteadOfPrompting":true}}"#.utf8)
-        let read = UnattendedHarness.read([("~/.claude/settings.json", user), ("/Library/managed-settings.json", managed)])
+        let read = UnattendedHarness.read([.init(shown: "~/.claude/settings.json", data: user, scope: .user), .init(shown: "/Library/managed-settings.json", data: managed, scope: .managed)])
         #expect(read.denyInsteadOfPrompting == true)
         #expect(read.asks == [PlanBlockingRules.Finding(file: "~/.claude/settings.json", rule: "Bash(offsider permission:*)")])
         #expect(read.rawAsks == [PlanBlockingRules.Finding(file: "~/.claude/settings.json", rule: "Bash(adb:*)")])
@@ -169,7 +169,81 @@ struct DoctorUnattendedTests {
         #expect(outcome.checks.contains { $0.id == .unattendedPrompts && $0.detail.contains("Bash(adb:*)") && $0.detail.contains("offsider devices --booted --json") })
         #expect(!outcome.steps.contains { $0.contains("adb") })
         #expect(UnattendedHarness.read([]).filesRead == 0)
-        #expect(UnattendedHarness.read([("x", Data("not json".utf8))]).denyInsteadOfPrompting == nil)
+        #expect(UnattendedHarness.read([.init(shown: "x", data: Data("not json".utf8), scope: .user)]).denyInsteadOfPrompting == nil)
+    }
+
+    static func file(_ shown: String, _ json: String, _ scope: UnattendedHarness.Scope) -> UnattendedHarness.File {
+        UnattendedHarness.File(shown: shown, data: Data(json.utf8), scope: scope)
+    }
+
+    @Test("denyInsteadOfPrompting counts from user or managed settings only, and a project copy is named with where it belongs")
+    func denyScope() {
+        let on = #"{"permissions":{"denyInsteadOfPrompting":true}}"#
+        let off = #"{"permissions":{"denyInsteadOfPrompting":false}}"#
+        let projectOnly = UnattendedHarness.read([Self.file("~/.claude/settings.json", "{}", .user), Self.file("~/repo/.claude/settings.json", on, .project)])
+        #expect(projectOnly.denyInsteadOfPrompting == false)
+        #expect(projectOnly.denyIgnoredIn == ["~/repo/.claude/settings.json"])
+        let outcome = UnattendedRules.outcome(Self.facts(harness: projectOnly))
+        let check = outcome.checks.first { $0.id == .unattendedPrompts }
+        #expect(check?.status == .warn)
+        #expect(check?.detail.contains("set only in ~/repo/.claude/settings.json") == true)
+        #expect(check?.hint?.contains("~/.claude/settings.json") == true)
+        #expect(outcome.steps.filter { !$0.hasPrefix(#""autoMode""#) } == [#""permissions": { "denyInsteadOfPrompting": true }"#])
+
+        #expect(UnattendedHarness.read([Self.file("~/.claude/settings.json", on, .user), Self.file("/Library/managed-settings.json", off, .managed)]).denyInsteadOfPrompting == true)
+        let both = UnattendedHarness.read([Self.file("~/.claude/settings.json", on, .user), Self.file("~/repo/.claude/settings.local.json", on, .project)])
+        #expect(both.denyInsteadOfPrompting == true)
+        #expect(both.denyIgnoredIn.isEmpty)
+        #expect(UnattendedRules.outcome(Self.facts(harness: both)).checks.contains { $0.id == .unattendedPrompts && $0.status == .pass })
+    }
+
+    @Test("an allow rule an ask rule hides is flagged by both rules, with the one-line fix that fits the ask")
+    func shadowedAllows() {
+        let user = #"{"permissions":{"ask":["Bash(adb *)","Bash(gradle publish *)"],"denyInsteadOfPrompting":true}}"#
+        let project = #"{"permissions":{"allow":["Bash(adb -s <SERIAL> shell dumpsys:*)","Bash(adb devices)","Bash(gradle publish --dry-run)","Bash(gradle build *)","Read(*)"]}}"#
+        let read = UnattendedHarness.read([Self.file("~/.claude/settings.json", user, .user), Self.file(".claude/settings.json", project, .project)])
+        #expect(read.shadowed.map(\.ask.rule) == ["Bash(adb *)", "Bash(gradle publish *)"])
+        #expect(read.shadowed.first?.allows.map(\.rule) == ["Bash(adb -s <SERIAL> shell dumpsys:*)", "Bash(adb devices)"])
+        #expect(read.shadowed.last?.allows.map(\.rule) == ["Bash(gradle publish --dry-run)"])
+
+        let outcome = UnattendedRules.outcome(Self.facts(harness: read))
+        let prompts = outcome.checks.filter { $0.id == .unattendedPrompts }
+        #expect(prompts.allSatisfy { $0.status == .warn })
+        let raw = prompts.first { $0.detail.contains("Bash(adb *)") }
+        #expect(raw?.detail.contains("Bash(adb -s <SERIAL> shell dumpsys:*)") == true)
+        #expect(raw?.detail.contains("and 1 more") == true)
+        #expect(raw?.hint?.contains("offsider devices --booted --json") == true)
+        #expect(prompts.filter { $0.detail.contains("Bash(adb *)") }.count == 1)
+        #expect(outcome.steps.filter { !$0.hasPrefix(#""autoMode""#) } == [#"Remove "Bash(gradle publish *)" from permissions.ask in ~/.claude/settings.json"#])
+    }
+
+    @Test("a narrower ask inside a broad allow, and allow rules that match everything or nothing, are not shadows")
+    func notShadows() {
+        let asks = [PlanBlockingRules.Finding(file: "a", rule: "Bash(adb install *)")]
+        let allows = ["Bash(adb *)", "Bash(*)", "Read(*)", "Bash()"].map { PlanBlockingRules.Finding(file: "b", rule: $0) }
+        #expect(UnattendedHarness.shadows(allows: allows, asks: asks).isEmpty)
+        let initAsk = AgentPermissionRules.rules.first { $0.decision == .ask && $0.claude.hasPrefix("offsider permission") }?.claudePattern ?? "Bash(offsider permission*)"
+        let hidden = UnattendedHarness.shadows(allows: [PlanBlockingRules.Finding(file: "b", rule: "Bash(offsider permission show *)")], asks: [PlanBlockingRules.Finding(file: "a", rule: initAsk)])
+        let outcome = UnattendedRules.outcome(Self.facts(harness: UnattendedFacts.Harness(denyInsteadOfPrompting: true, asks: [], shadowed: hidden, autoModeNamesOffsider: true, filesRead: 1)))
+        #expect(outcome.checks.contains { $0.id == .unattendedPrompts && $0.hint?.contains("`offsider init` adds it") == true })
+        #expect(outcome.steps.isEmpty)
+    }
+
+    @Test("the live reader tags the user file, project files and managed settings by scope")
+    func liveScopes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("offsider-unattended-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let home = root + "/home"
+        let project = root + "/project"
+        let managed = root + "/managed-settings.json"
+        for folder in [home + "/.claude", project + "/.claude"] {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        }
+        for file in [home + "/.claude/settings.json", project + "/.claude/settings.json", project + "/.claude/settings.local.json", managed] {
+            try Data("{}".utf8).write(to: URL(fileURLWithPath: file))
+        }
+        let files = Doctor.liveSettings(home: home, directory: project, managed: managed)
+        #expect(files.map(\.scope) == [.user, .project, .project, .managed])
     }
 
     @Test("a confirm login is flagged on each allowed phone that is not a test device it may reach, never on a test device, and never with its values")

@@ -14,7 +14,7 @@ extension Doctor {
         var seals: @Sendable () -> [UnattendedFacts.Seal]
         var logins: @Sendable () -> [(app: String, name: String, confirm: Bool, always: Bool, phones: Bool)]
         var guards: @Sendable () -> [UnattendedFacts.Guard]
-        var settings: @Sendable () -> [(shown: String, data: Data)]
+        var settings: @Sendable () -> [UnattendedHarness.File]
         var device: @Sendable (DeviceAllowance, PhysicalDevicePolicy) async -> UnattendedFacts.Device
         var environment: [String: String]
         /// Checks another part of Offsider adds to the preflight; each must be listed in `DoctorCheckID.unattendedPreflight`.
@@ -132,14 +132,16 @@ extension Doctor {
         }.filter { $0.state != "unapproved" || loaded.file?.config.apps.contains($0.app) == true }
     }
 
-    /// Claude Code's user and project settings, as `install.deny-rules` finds them, then its managed settings; only the three keys `UnattendedHarness` reads are looked at.
-    private static func liveSettings(home: String, directory: String = FileManager.default.currentDirectoryPath) -> [(shown: String, data: Data)] {
+    /// Claude Code's user and project settings, as `install.deny-rules` finds them, then its managed settings; only the keys `UnattendedHarness` reads are looked at.
+    static func liveSettings(home: String, directory: String = FileManager.default.currentDirectoryPath, managed: String = ManagedHarness.claudeFile) -> [UnattendedHarness.File] {
         let claude = PlanBlockingRules.files(home: home, directory: directory, gitEntry: Init.gitEntry).filter { $0.source == .claudeSettings }.map(\.path)
+        let user = ((home + "/.claude/settings.json") as NSString).standardizingPath
         var seen = Set<String>()
-        return (claude + [ManagedHarness.claudeFile]).compactMap { path in
+        return (claude + [managed]).compactMap { path in
             let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
             guard seen.insert(resolved).inserted, let data = UntrustedRead.contents(atPath: resolved, maxBytes: AgentPermissionRules.maxFileBytes) else { return nil }
-            return (TerminalText.homePath(path, home: home), data)
+            let scope: UnattendedHarness.Scope = path == managed ? .managed : path == user ? .user : .project
+            return UnattendedHarness.File(shown: TerminalText.homePath(path, home: home), data: data, scope: scope)
         }
     }
 
