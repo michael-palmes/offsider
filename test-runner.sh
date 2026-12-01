@@ -639,7 +639,7 @@ fi
 check_prerequisites() {
     # Check if we're in the right directory
     if [[ ! -f "Package.swift" ]]; then
-        die "Run this from the Offsider checkout." "cd \"$(dirname "$0")\" && ./test-runner.sh"
+        die "Run ./test-runner.sh from the Offsider checkout." "cd \"$(dirname "$(realpath "$0")")\""
     fi
 
     # Check if Xcode is available
@@ -1139,7 +1139,7 @@ select_foldable_simulator() {
         if [[ "$FOLDABLE_SIMULATOR_NAME" == "Offsider Duo" ]]; then
             die "There is no Offsider Duo simulator yet." "scripts/e2e-devices.sh create"
         fi
-        die "No simulator is named $FOLDABLE_SIMULATOR_NAME." "scripts/e2e-devices.sh create && OFFSIDER_FOLDABLE_SIMULATOR_NAME= $0 --foldable"
+        die "No simulator is named $FOLDABLE_SIMULATOR_NAME. Fix OFFSIDER_FOLDABLE_SIMULATOR_NAME in .env, or remove it and create the Offsider Duo simulator." "scripts/e2e-devices.sh create"
     fi
 }
 

@@ -19,17 +19,16 @@ public enum DeviceListOrder {
     }
 
     /// One line for a person: the one booted simulator or emulator to use, or one to boot; never a physical device.
-    public static func nextStep(_ devices: [DeviceSummary], currentDefault: String?) -> String? {
-        nextCommand(devices, currentDefault: currentDefault).map { "Next: " + $0 }
+    public static func nextStep(_ devices: [DeviceSummary]) -> String? {
+        nextCommand(devices).map { "Next: " + $0 }
     }
 
-    /// The command `nextStep` names, for a person only: it may `export`, which an agent's next shell would not keep.
-    public static func nextCommand(_ devices: [DeviceSummary], currentDefault: String?) -> String? {
+    /// The command `nextStep` names, for a person only: one plain call, never an `export`.
+    public static func nextCommand(_ devices: [DeviceSummary]) -> String? {
         let virtual = devices.filter { $0.kind != .physical }
         let booted = virtual.filter { $0.state == "Booted" }
         if booted.count == 1 {
-            let id = booted[0].id
-            return currentDefault == id ? "offsider doctor --device \(id)" : "export OFFSIDER_DEVICE=\(id)"
+            return "offsider doctor --device \(booted[0].id)"
         }
         guard booted.isEmpty, let first = virtual.first(where: { rank($0) == 2 && ($0.kind == .avd || $0.kind == .simulator) }) else { return nil }
         return "offsider boot \(first.kind == .avd ? (first.avd ?? first.name) : first.id)"

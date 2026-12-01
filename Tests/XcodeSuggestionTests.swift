@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Xcode suggestion")
 struct XcodeSuggestionTests {
-    @Test("the newest Apple-signed Xcode is suggested with sudo, and DEVELOPER_DIR is the no-sudo choice")
+    @Test("the newest Apple-signed Xcode is suggested with sudo, and offsider xcode use is the no-sudo choice")
     func newestSigned() {
         let suggestion = XcodeSuggestion(bundles: [
             XcodeBundle(path: "/Applications/Xcode.app", version: "26.4", appleSigned: true),
@@ -12,20 +12,33 @@ struct XcodeSuggestionTests {
             XcodeBundle(path: "/Applications/Xcode-patched.app", version: "28.0", appleSigned: false),
         ])
         #expect(suggestion.select == "sudo xcode-select -s /Applications/Xcode-beta.app/Contents/Developer")
-        #expect(suggestion.environment(for: .person) == "export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer")
+        #expect(suggestion.saved == "offsider xcode use /Applications/Xcode-beta.app")
         #expect(suggestion.advice.contains("`sudo xcode-select -s /Applications/Xcode-beta.app/Contents/Developer`"))
     }
 
-    @Test("an agent, whose shell forgets an export, is told to put DEVELOPER_DIR before each command; a person may export it")
-    func perAudience() {
+    @Test("person and agent get the same one plain call, never an export or a DEVELOPER_DIR prefix")
+    func onePlainCall() {
         let suggestion = XcodeSuggestion(developerDirectory: "/Applications/Xcode.app/Contents/Developer")
-        #expect(suggestion.environment == "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer offsider …")
-        #expect(suggestion.adding(to: "No Xcode.") == "No Xcode. Without sudo, run each command as `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer offsider …` instead.")
-        #expect(suggestion.advice == "Select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, or without sudo run each command as `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer offsider …`.")
-        for text in [suggestion.environment ?? "", suggestion.adding(to: "No Xcode."), suggestion.advice] {
+        #expect(suggestion.adding(to: "No Xcode.") == "No Xcode. Without sudo, run `offsider xcode use /Applications/Xcode.app` instead.")
+        #expect(suggestion.advice == "Select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, or without sudo: `offsider xcode use /Applications/Xcode.app`.")
+        for text in [suggestion.saved ?? "", suggestion.adding(to: "No Xcode."), suggestion.advice, suggestion.firstLaunch] {
             #expect(!text.contains("export"))
+            #expect(!text.contains("DEVELOPER_DIR="))
+            #expect(!text.contains("&&"))
         }
-        #expect(suggestion.advice(for: .person) == "Select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, or without sudo: `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.")
+    }
+
+    @Test("each fix is one that works where the Xcode came from, since DEVELOPER_DIR beats a saved choice, which beats xcode-select")
+    func fixFollowsTheWinningSource() {
+        let suggestion = XcodeSuggestion(developerDirectory: "/Applications/Xcode.app/Contents/Developer")
+        #expect(suggestion.select(for: .xcodeSelect) == "sudo xcode-select -s /Applications/Xcode.app/Contents/Developer")
+        #expect(suggestion.select(for: .saved) == "offsider xcode use /Applications/Xcode.app")
+        #expect(suggestion.select(for: .environment) == "unset DEVELOPER_DIR")
+        #expect(XcodeSuggestion(developerDirectory: nil).select(for: .saved) == "offsider xcode reset")
+        #expect(!suggestion.adding(to: "Bad.", source: .environment).contains("offsider xcode use /Applications"))
+        #expect(!suggestion.adding(to: "Bad.", source: .saved).contains("xcode-select -s"))
+        #expect(suggestion.adding(to: "Bad.", source: .saved).contains("`offsider xcode reset`"))
+        #expect(suggestion.adding(to: "Bad.", source: .xcodeSelect) == suggestion.adding(to: "Bad."))
     }
 
     @Test("versions compare by number, Xcode.app wins a tie, and an unsigned bundle is never named")
@@ -40,14 +53,13 @@ struct XcodeSuggestionTests {
         #expect(ordered.map(\.path) == ["/Applications/Xcode.app", "/Applications/Xcode-26.app", "/Applications/Xcode-26.2.app", "/Applications/Xcode-9.app"])
     }
 
-    @Test("with no signed Xcode the fix is to install one, and the message offers no DEVELOPER_DIR")
+    @Test("with no signed Xcode the fix is to install one, and the message offers nothing to save")
     func nothingToSelect() {
         let suggestion = XcodeSuggestion(bundles: [XcodeBundle(path: "/Applications/Xcode-fake.app", version: "27.0", appleSigned: false)])
         #expect(suggestion.select == "Install Xcode 26 or later from the Mac App Store or developer.apple.com.")
         #expect(suggestion.advice == suggestion.select)
         #expect(suggestion.adding(to: "No Xcode.") == "No Xcode.")
-        #expect(XcodeSuggestion(developerDirectory: "/Applications/Xcode.app/Contents/Developer").adding(to: "No Xcode.", audience: .person)
-            == "No Xcode. Without sudo, run `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` instead.")
+        #expect(suggestion.saved == nil)
     }
 
     @Test("a version floor skips older Xcodes, and a too-old CoreDevice gets the first launch or the install at that floor")
@@ -57,7 +69,7 @@ struct XcodeSuggestionTests {
             XcodeBundle(path: "/Applications/Xcode-27.1.app", version: "27.1", appleSigned: true),
         ]
         #expect(XcodeSuggestion(bundles: bundles, minimumMajor: 27).firstLaunch
-            == "sudo xcode-select -s /Applications/Xcode-27.1.app/Contents/Developer && sudo xcodebuild -runFirstLaunch")
+            == "sudo /Applications/Xcode-27.1.app/Contents/Developer/usr/bin/xcodebuild -runFirstLaunch")
         let older = XcodeSuggestion(bundles: Array(bundles.prefix(1)), minimumMajor: 27)
         #expect(older.firstLaunch == "Install Xcode 27 or later from the Mac App Store or developer.apple.com.")
         #expect(older.select == older.firstLaunch)

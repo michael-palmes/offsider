@@ -18,6 +18,7 @@ enum GuideTopic: String, CaseIterable, ExpressibleByArgument {
     case deviceState = "device-state"
     case apps
     case migrate
+    case autoMode = "auto-mode"
 
     var readItWhen: String {
         switch self {
@@ -38,6 +39,7 @@ enum GuideTopic: String, CaseIterable, ExpressibleByArgument {
         case .deviceState: "You change appearance, text size, orientation, permissions, the status bar or biometrics, or keep an Android screen awake and unlocked"
         case .apps: "You read, launch, stop, link to, install or message an app"
         case .migrate: "You know idb, Maestro or agent-device and want the Offsider equivalent"
+        case .autoMode: "You run under Auto mode or unattended, or a call was blocked"
         }
     }
 }

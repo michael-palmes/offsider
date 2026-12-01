@@ -3,11 +3,23 @@ import Foundation
 /// `device.lease`, on every device report: an advisory lease another session holds is a warning, never a failure.
 public enum DeviceLeaseRules {
     public static let sessionVariable = "OFFSIDER_LEASE"
+    public static let option = "--lease"
+
+    /// `--lease`, set once from the command line before the command runs.
+    nonisolated(unsafe) public static var optionLabel: String?
+
+    /// `--lease` wins over `OFFSIDER_LEASE`, as `--device` does over `OFFSIDER_DEVICE`; blank counts as unset.
+    public static func sessionLabel(option: String? = optionLabel, environment: [String: String]) -> String? {
+        for value in [option, environment[sessionVariable]] {
+            if let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty { return value }
+        }
+        return nil
+    }
 
     /// Whose a lease is, seen from the command reading it.
     public enum Ownership: Equatable, Sendable {
         case thisSession
-        /// `OFFSIDER_LEASE` names another label.
+        /// `--lease` or `OFFSIDER_LEASE` names another label.
         case otherLabel
         /// The lease file records no owner, as an older Offsider wrote it.
         case unrecorded
@@ -17,7 +29,7 @@ public enum DeviceLeaseRules {
         case other(ProcessIdentity)
     }
 
-    /// `OFFSIDER_LEASE` decides when set, so two agents in one harness can tell their leases apart; otherwise the lease is this session's when its owner is among `ancestors` (the reader and its parents).
+    /// `--lease` or `OFFSIDER_LEASE` decides when set, so two agents in one harness can tell their leases apart; otherwise the lease is this session's when its owner is among `ancestors` (the reader and its parents).
     public static func ownership(of lease: DeviceLease, sessionLabel: String?, ancestors: [ProcessIdentity], processes: ProcessTable) -> Ownership {
         if let sessionLabel = sessionLabel?.trimmingCharacters(in: .whitespaces), !sessionLabel.isEmpty {
             return sessionLabel == lease.label ? .thisSession : .otherLabel
@@ -43,7 +55,7 @@ public enum DeviceLeaseRules {
             return (
                 .warn,
                 "Leased to another session: \(label) \(span)" + held,
-                "Choose another device from `offsider devices`, or set OFFSIDER_LEASE to the lease's label if it is yours."
+                "Choose another device from `offsider devices`, or pass --lease with the lease's label if it is yours."
             )
         case .ended(let owner):
             return (
@@ -55,7 +67,7 @@ public enum DeviceLeaseRules {
             return (
                 .warn,
                 "Leased to \(label) by another session (\(owner.name), pid \(owner.pid)) \(span)" + held,
-                "If you set this lease, add OFFSIDER_LEASE=\(shellQuoted(lease.label)) to this command; otherwise choose another device from `offsider devices`."
+                "If you set this lease, add --lease \(shellQuoted(lease.label)) to this command; otherwise choose another device from `offsider devices`."
             )
         }
     }

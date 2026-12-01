@@ -32,8 +32,13 @@ public struct PhaseTimings: Sendable {
         self.now = now
     }
 
-    public static func isEnabled(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
-        environment[environmentKey] == "1"
+    public static let option = "--timings"
+
+    /// `--timings`, set once from the command line before any phase is measured.
+    nonisolated(unsafe) public static var optionSet = false
+
+    public static func isEnabled(option: Bool = optionSet, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        option || environment[environmentKey] == "1"
     }
 
     public static let monotonicNanoseconds: Clock = {
