@@ -30,17 +30,21 @@ extension IOSDeviceBackend: DeviceSettingsControlling {
 
     /// One `devicectl device info appearance` answers both the style and the text size.
     func readAppearance(_ id: DeviceID) async throws -> IOSDeviceAppearance {
-        let output = try await directory.run(
-            IOSDeviceSettings.readAppearance(udid: id.rawValue),
-            label: "device info appearance",
-            udid: id.rawValue,
-            timeout: IOSDeviceDirectory.infoTimeout
-        )
+        let output = try await readAppearanceOutput(id)
         do {
             return try IOSDeviceSettings.parseAppearance(Data(output.utf8))
         } catch let error as IOSDeviceSettings.ParseError {
             throw IOSDeviceError.devicectlFailed("device info appearance", udid: id.rawValue, detail: error.detail)
         }
+    }
+
+    func readAppearanceOutput(_ id: DeviceID) async throws -> String {
+        try await directory.run(
+            IOSDeviceSettings.readAppearance(udid: id.rawValue),
+            label: "device info appearance",
+            udid: id.rawValue,
+            timeout: IOSDeviceDirectory.infoTimeout
+        )
     }
 }
 

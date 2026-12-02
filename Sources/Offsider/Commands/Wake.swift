@@ -205,7 +205,8 @@ struct Wake: AsyncParsableCommand {
                 throw CLIError(
                     errorDescription: "The screen of \(name) is on, but its \(current.credentialName) lock screen is showing. \(step.text)",
                     reason: .deviceLocked,
-                    hint: step.hint
+                    hint: step.hint,
+                    asksPerson: !step.typesSavedCode || ManagedGate.refusal(.allowUnlockCodes) != nil
                 )
             }
             let attempt = try await enterSavedCode(

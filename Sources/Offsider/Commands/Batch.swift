@@ -9,7 +9,10 @@ struct Batch: AsyncParsableCommand {
         Batch runs a whole case (tap, wait, check, capture, read the tree) in one command. Steps run in order \
         and are written like the standalone commands without --device. A read step that starts within 100 ms of input, from \
         an earlier step or the command just before the batch (unless OFFSIDER_TREE_CACHE=off), waits out the rest of those \
-        100 ms first, so it sees what the input drew; wait --settled, --region and --seconds steps start at once.
+        100 ms first, so it sees what the input drew; wait --settled, --region and --seconds steps start at once. A selector \
+        tap step whose target neither the batch's last read nor the cached tree from before it showed on screen waits \
+        until the target has held still 500 ms. After each selector tap step the batch reads for up to 500 ms until the \
+        screen changes; nothing is ever sent again.
 
         Input steps:
           tap, swipe, drag, gesture, touch, type, button, key, key-sequence, key-combo
@@ -29,13 +32,16 @@ struct Batch: AsyncParsableCommand {
         With --json, stdout is NDJSON: one line per finished step, in this key order: step, kind, line, ok, ms (a read step's includes that 100 ms wait); \
         a type step's line shows its text as <N characters>, never the text; \
         a failure adds exitCode and error; wait and assert add met, reason, match; screenshot adds its --json keys; \
-        describe-ui adds tree (json format) or output (ndjson or text). A last line follows: \
+        describe-ui adds tree (json format) or output (ndjson or text); a selector tap step adds changed last (none for \
+        coordinate, --hold or --no-settle taps). A last line follows: \
         {"step":null,"kind":"batch","ok":...,"ms":...,"steps":...,"failed":...,"dispatched":...}, where steps counts \
         every step in the batch, run or not, and dispatched (yes, no or unknown) says whether any step sent input. \
         Human text goes to stderr.
 
         Without --continue-on-error the first failure stops the batch. Exit codes: the first failed step's code when \
-        a step failed to run, else 5 when a wait, assert or screenshot --compare condition was not met, else 0. \
+        a step failed to run, else 5 when a wait, assert or screenshot --compare condition was not met, or a selector \
+        tap changed nothing while a later tap on a like control on the same screen did (not_verified, on the later step, naming the \
+        missed one), else 0. \
         Earlier steps may have sent input whatever the code: check dispatched before resending the batch.
 
         Examples:
@@ -91,7 +97,7 @@ struct Batch: AsyncParsableCommand {
     @Flag(name: .customLong("mask-secure"), inversion: .prefixedNo, help: "Whether screenshot steps paint password fields, keyboard text (Android: beside the keys; iOS: the bar above them) and Android's copy preview black, reusing the cached tree when it is fresh (the default; OFFSIDER_MASK_SECURE=0 turns it off). A step's own flag wins.")
     var maskSecure: Bool?
 
-    @Flag(name: .customLong("no-settle"), help: "Steps act at once: tap steps do not wait out a transition an earlier input may have started, and read steps do not give an input 100 ms to draw.")
+    @Flag(name: .customLong("no-settle"), help: "Steps act at once: tap steps do not wait out a transition or a target that just appeared, nor read for their change after, and read steps do not give an input 100 ms to draw.")
     var noSettle = false
 
     @Flag(name: .customLong("json"), help: "Print one NDJSON line per step to stdout, then a summary line; human text goes to stderr.")
@@ -275,6 +281,7 @@ struct Batch: AsyncParsableCommand {
         var parsedTokens: [String]?
         var readResult: BatchReadResult?
         var sendsInput = true
+        var changed: Bool?
         DispatchTracker.current.reset()
         do {
             let tokens = try ShellTokenizer.tokenize(line)
@@ -283,7 +290,7 @@ struct Batch: AsyncParsableCommand {
             // Also after a failure: a step can send input before it fails.
             defer {
                 if let kind = BatchStepKind(rawValue: stepName), kind.mayChangeScreen {
-                    context.invalidateTree(sentInput: DispatchTracker.current.state != .no)
+                    context.endInputStep(sentInput: DispatchTracker.current.state != .no)
                 }
             }
             switch try await BatchStepParser.parseStep(tokens, deviceID: context.device.rawValue, context: context, logger: logger) {
@@ -310,8 +317,16 @@ struct Batch: AsyncParsableCommand {
             }
             failure = .init(error: payload)
         }
+        let shownLine = BatchStepRedaction.redactedLine(line, tokens: parsedTokens)
+        if let check = context.takeTapCheck() {
+            changed = check.changed
+            let missed = context.misses.note(step: number, line: shownLine, check: check)
+            if failure == nil, !missed.isEmpty {
+                failure = .init(error: TapMissLedger.failure(missed, provedBy: number))
+            }
+        }
         let record = BatchStepRecord(
-            step: number, kind: stepName, line: BatchStepRedaction.redactedLine(line, tokens: parsedTokens), elapsed: seconds(clock.now - start), failure: failure, detail: detail
+            step: number, kind: stepName, line: shownLine, elapsed: seconds(clock.now - start), failure: failure, detail: detail, changed: changed
         )
         EvidenceRecorder.current.finishPending(step: number, line: record.line, exit: failure?.exitCode ?? 0, reason: failure?.error.reason.rawValue)
         return (record, sendsInput ? DispatchTracker.current.state : .no, readResult)

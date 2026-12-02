@@ -100,6 +100,7 @@ enum LoginFlow {
                 reason: .commandFailed
             )
         }
+        guard let username = credential.username else { throw identityMissing }
         var tree = try await services.readTree()
         var hits: HitTests
         (tree, hits) = try await revealSubmit(in: tree, profile: profile, services: services)
@@ -126,15 +127,15 @@ enum LoginFlow {
         let tapped: UITree
         do {
             services.step("typing the email or username", false)
-            try await type(credential.username, into: form.identity, services: services)
-            tree = try await readUntil({ LoginForm.match(form.identity, in: $0)?.value == credential.username }, services: services)
+            try await type(username, into: form.identity, services: services)
+            tree = try await readUntil({ LoginForm.match(form.identity, in: $0)?.value == username }, services: services)
             guard let identity = LoginForm.match(form.identity, in: tree) else {
                 throw CLIError(
                     errorDescription: "The email or username field left the screen. The password was not typed.",
                     reason: .selectorNotFound
                 )
             }
-            guard identity.value == credential.username else {
+            guard identity.value == username else {
                 throw CLIError(
                     errorDescription: "The email or username field did not keep the username that was typed. The password was not typed.",
                     reason: .textNotAccepted
@@ -188,6 +189,9 @@ enum LoginFlow {
         services.step("watching the screen after submit", false)
         return try await watchAfterSubmit(report, form: form, profile: profile, reachable: reachable, tapped: tapped, timeout: timeout, services: services)
     }
+
+    /// A password-only login reached a step that types the email with no `--identity`; `login` refuses this before the password is read.
+    static let identityMissing = CLIError(errorDescription: "The saved login is password-only, so it has no email or username to type. Pass --identity. Nothing was typed.", reason: .usage)
 
     /// The Turnstile check `login` makes before it reads the saved login, so a box nobody ticked never costs a Touch ID approval.
     static func preflight(_ tree: UITree, wait: TurnstileWait?, services: Services) async throws {

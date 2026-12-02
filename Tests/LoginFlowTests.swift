@@ -183,6 +183,31 @@ struct LoginFlowTests {
         #expect(script.taps.isEmpty)
     }
 
+    @Test("a password-only login with --identity types the given email, reads it back, then the password, then taps submit once")
+    func identityGivenSignsIn() async throws {
+        let given = "ada+7@example.com"
+        let typedEmail = SignInFixture.tree(emailValue: given)
+        let filled = SignInFixture.tree(emailValue: given, passwordValue: String(repeating: String(SecureText.bullet), count: password.count), submitEnabled: true)
+        let script = LoginScript(trees: [SignInFixture.tree(), typedEmail, filled])
+        let shared = try #require(LoginCredential(passwordOnly: password))
+        let report = try await run(script, credential: try #require(shared.signingIn(as: given)))
+        #expect(script.typed == [given, password])
+        #expect(script.secrecy == [false, true])
+        #expect(script.taps.count == 1)
+        #expect(report.jsonLine().contains(#""identity":"filled""#) && report.jsonLine().contains(#""password":"filled""#))
+        #expect(!report.jsonLine().contains(given) && !report.textLine().contains(given))
+
+        let kept = LoginScript(trees: [SignInFixture.tree(), SignInFixture.tree(emailValue: "ada@example.com")])
+        let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(kept, credential: try #require(shared.signingIn(as: given))) })
+        #expect(stopped.reason == .textNotAccepted)
+        #expect(kept.typed == [given], "the password waits for the email to read back")
+
+        let none = LoginScript(trees: [SignInFixture.tree()])
+        let refused = try #require(await #expect(throws: CLIError.self) { try await self.run(none, credential: shared) })
+        #expect(refused.exitCode == .usage)
+        #expect(none.typed.isEmpty)
+    }
+
     @Test("only the password is typed as a secret")
     func passwordIsSecret() async throws {
         let script = script(buttonEnabled: true)
@@ -1139,9 +1164,9 @@ struct LoginFlowTests {
 
     private func run(
         _ script: LoginScript, profile: LoginProfile? = nil, webLogin: Bool = false, timeout: TimeInterval = 15, waitTurnstile: TimeInterval? = nil,
-        lastSignIn: () -> LoginFlow.LastSignIn? = { nil }
+        credential given: LoginCredential? = nil, lastSignIn: () -> LoginFlow.LastSignIn? = { nil }
     ) async throws -> LoginReport {
-        let credential = try #require(LoginCredential(username: username, password: password))
+        let credential = try given ?? #require(LoginCredential(username: username, password: password))
         return try await LoginFlow.run(
             app: "com.example.app",
             key: "dev",

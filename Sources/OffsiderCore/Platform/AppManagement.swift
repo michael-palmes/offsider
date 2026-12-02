@@ -15,12 +15,18 @@ public struct AppInstall: Equatable, Sendable {
     public var replaced: Bool
     public var bytes: Int
     public var milliseconds: Int
+    /// The device's refusal that made `--reinstall` remove the installed copy and its data first; nil when nothing was removed.
+    public var reinstalledFor: String?
 
-    public init(app: String, replaced: Bool, bytes: Int, milliseconds: Int) {
+    /// The two refusals a test loop meets (an older build, another signing key), which only removing the installed copy gets past.
+    public static let replaceRefusals: Set<String> = ["INSTALL_FAILED_VERSION_DOWNGRADE", "INSTALL_FAILED_UPDATE_INCOMPATIBLE"]
+
+    public init(app: String, replaced: Bool, bytes: Int, milliseconds: Int, reinstalledFor: String? = nil) {
         self.app = app
         self.replaced = replaced
         self.bytes = bytes
         self.milliseconds = milliseconds
+        self.reinstalledFor = reinstalledFor
     }
 }
 
@@ -164,7 +170,10 @@ public enum AppManagementReport {
             ("replaced", .bool(install.replaced)),
             ("bytes", .integer(install.bytes)),
             ("milliseconds", .integer(install.milliseconds)),
-        ]).rendered(compact: true)
+        ] + (device.platform == .android ? [
+            ("reinstalled", .bool(install.reinstalledFor != nil)),
+            ("deviceCode", .optional(install.reinstalledFor, OrderedJSON.string)),
+        ] : [])).rendered(compact: true)
     }
 
     public static func uninstall(_ uninstall: AppUninstall, on device: DeviceID) -> String {

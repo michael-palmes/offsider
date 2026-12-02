@@ -279,8 +279,8 @@ struct AndroidAppLifecycleTests {
 
     @Test("stop says whether the app was running")
     func stop() async throws {
-        let (backend, server) = try Self.setUp { _ in FakeAdbServer.shell(stdout: "offsider: stopped\n") }
-        #expect(try await backend.terminateApp(Self.package, on: Self.device) == AppStop(app: Self.package, wasRunning: false))
+        let (backend, server) = try Self.setUp { _ in FakeAdbServer.shell(stdout: "offsider: stopped\noffsider: after 1 \n") }
+        #expect(try await backend.terminateApp(Self.package, on: Self.device) == AppStop(app: Self.package, wasRunning: false, stopped: true))
         #expect(try #require(Self.shellCommands(server).last).contains("am force-stop \"$p\""))
     }
 

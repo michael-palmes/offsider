@@ -15,9 +15,9 @@ extension CredentialReport {
             }
             return style.bold("🔗 \(app) already shares logins with \(linked)")
         case "set":
-            var details = ["👤 \(username ?? "")", "🔑 hidden", "🔒 Keychain"]
+            var details = (username.map { ["👤 \($0)"] } ?? []) + ["🔑 hidden", "🔒 Keychain"]
             if isDefault, key != nil, key != LoginCredential.defaultAccountKey { details.append("⭐ default") }
-            let nameArgument = key == nil || key == LoginCredential.defaultAccountKey ? "" : " \(shown)"
+            let nameArgument = (key == nil || key == LoginCredential.defaultAccountKey ? "" : " \(shown)") + (username == nil ? Self.identityArgument : "")
             return ([
                 style.green(style.bold("✅ Saved the \(named) for \(app)")),
                 "   " + style.dim((details + shared).joined(separator: "  ")),
@@ -75,14 +75,17 @@ extension CredentialReport {
         guard reports.count > 1, let first = reports.first else { return reports.first?.styledText(style: style, device: device) ?? "" }
         let shown = first.key.map(LoginCredential.displayKey) ?? "default"
         let named = shown == "default" ? "default login" : "\(shown) login"
-        let nameArgument = shown == "default" ? "" : " \(shown)"
+        let nameArgument = (shown == "default" ? "" : " \(shown)") + (first.username == nil ? identityArgument : "")
         return ([
             style.green(style.bold("✅ Saved the \(named) for \(LoginDirectory.list(reports.map(\.app)))")),
-            "   " + style.dim(["👤 \(first.username ?? "")", "🔑 hidden", "🔒 Keychain"].joined(separator: "  ")),
+            "   " + style.dim(((first.username.map { ["👤 \($0)"] } ?? []) + ["🔑 hidden", "🔒 Keychain"]).joined(separator: "  ")),
         ] + styledDetails(first.context ?? .empty, signIns: [], indent: "   ", style: style) + [
             PromptScreen.nextStep("Next", command: "offsider login\(nameArgument)" + (device.isEmpty ? "" : " \(device)"), style: style),
         ]).joined(separator: "\n")
     }
+
+    /// The next step after saving a password-only login names the account to sign in to.
+    static let identityArgument = " --identity <email>"
 
     private var here: [String] {
         signedInHere.map { ["📱 signed in here: \(LoginCredential.displayKey($0))" + (signedInHereStale ? " (stale: installed again since)" : "")] } ?? []
@@ -91,6 +94,7 @@ extension CredentialReport {
     /// Dim rows for tags, notes, the stamp and each sign-in. Every emoji draws as one without a variation selector.
     static func styledDetails(_ context: LoginContext, signIns: [LoginSignIn], indent: String, style: TerminalStyle) -> [String] {
         var rows: [String] = []
+        if context.passwordOnly { rows.append("👥 " + passwordOnlyText) }
         if !context.tags.isEmpty { rows.append("🔖 " + context.tags.map(\.rawValue).joined(separator: " ")) }
         let marks: [LoginNote: String] = [.about: "💬", .avoid: "🚫", .state: "📊"]
         for note in LoginNote.allCases {

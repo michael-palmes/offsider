@@ -27,7 +27,7 @@ struct OffsiderCommand: AsyncParsableCommand {
                 Button.self, Slider.self, Shake.self, Keyboard.self, Turnstile.self, LoginCommand.self, CredentialCommand.self, GuardCommand.self, Batch.self, RN.self,
             ]),
             CommandGroup(name: "Device state", subcommands: [
-                AppCommand.self, OrientationCommand.self, PostureCommand.self, AppearanceCommand.self, ContentSizeCommand.self, PermissionCommand.self, AlertCommand.self,
+                AppCommand.self, DeviceSettingsCommand.self, OrientationCommand.self, PostureCommand.self, AppearanceCommand.self, ContentSizeCommand.self, PermissionCommand.self, AlertCommand.self,
                 StatusBarCommand.self, BiometricCommand.self, StayAwakeCommand.self, AirplaneCommand.self, ScreenReaderCommand.self, Wake.self, SleepCommand.self, UnlockCodeCommand.self,
             ]),
             CommandGroup(name: "Physical devices", subcommands: [RunnerCommand.self]),
@@ -72,7 +72,7 @@ struct OffsiderCommand: AsyncParsableCommand {
             Console.current.show(StartScreen.page(version: VERSION))
             Darwin.exit(0)
         }
-        if let hint = ArgumentHints.hint(for: arguments) {
+        if let hint = CommandHints.hint(for: arguments) {
             let reason: FailureReason = hint.isLegacy ? .legacyArgument : .usage
             ErrorReporter.prepare(command: nil, arguments: arguments)
             ErrorReporter.writeEnvelopeIfWanted(ErrorPayload(reason: reason, message: hint.message))

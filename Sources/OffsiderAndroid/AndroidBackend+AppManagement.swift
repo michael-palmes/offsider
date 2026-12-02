@@ -13,7 +13,7 @@ extension AndroidBackend: AppManaging {
             let replaced: Bool = if case .installed = installed { true } else { false }
             return AppInstall(app: package, replaced: replaced, bytes: file.size, milliseconds: Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
         case .failure(let code):
-            throw AndroidAppPackage.installFailure(code: code, package: package, device: id.rawValue)
+            throw AndroidAppPackage.installFailure(code: code, package: package, device: id.rawValue, reply: output)
         case .unknown:
             throw AppLifecycleError(.installFailed, "\(id.rawValue) took the whole file but gave no answer, so \(package) may or may not have changed. Check with `offsider app info --app \(package) --device \(id.rawValue)`.")
         }
@@ -27,7 +27,7 @@ extension AndroidBackend: AppManaging {
         case .success:
             return AppUninstall(app: package, wasInstalled: true)
         case .failure(let code):
-            throw AppLifecycleError(.failed, "Android refused to remove \(package) from \(id.rawValue) (\(code)). A system app cannot be removed.")
+            throw AppLifecycleError(.failed, "Android refused to remove \(package) from \(id.rawValue) (\(code)). A system app cannot be removed.", deviceCode: code)
         case .unknown:
             throw AndroidError.adbCommandFailed(serial: id.rawValue, command: "pm uninstall \(package)", detail: "it did not say whether the app was removed")
         }

@@ -103,7 +103,7 @@ public enum KeyboardDismiss {
     }
 
     /// A screen-sized keyboard window is not a tap target: the form behind it is.
-    private static func chain(in nodes: [UINode], at point: UIPoint, viewport: UIFrame) -> [UINode] {
+    static func chain(in nodes: [UINode], at point: UIPoint, viewport: UIFrame) -> [UINode] {
         for node in nodes.reversed() {
             if isBackdropKeyboard(node, in: viewport) { continue }
             if let found = chain(from: node, at: point, viewport: viewport) {
@@ -159,7 +159,7 @@ public enum KeyboardDismiss {
     /// How far above the keys an input accessory bar reaches.
     static let accessoryHeight: Double = 64
 
-    private static func isHideControl(_ node: UINode) -> Bool {
+    static func isHideControl(_ node: UINode) -> Bool {
         guard node.role == .button || node.role == .other, node.frame != nil else { return false }
         let text = [node.label, node.id].compactMap { $0?.lowercased() }.joined(separator: " ")
         return text.contains("hide keyboard") || text.contains("dismiss keyboard")
@@ -191,7 +191,7 @@ public enum KeyboardDismiss {
     }
 }
 
-private extension UIFrame {
+extension UIFrame {
     func outset(by margin: Double) -> UIFrame {
         UIFrame(x: x - margin, y: y - margin, width: width + 2 * margin, height: height + 2 * margin)
     }

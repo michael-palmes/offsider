@@ -7,19 +7,19 @@ struct StayAwakeCommand: AsyncParsableCommand {
         commandName: "stay-awake",
         abstract: "Keep an Android device's screen on while it charges, or read the setting.",
         discussion: """
-        Without a value, prints the setting and the screen timeout. `on` sets Developer options > Stay awake for every \
+        `status`, or no value, prints the setting and the screen timeout, changing nothing. `on` sets Developer options > Stay awake for every \
         power source (the `stay_on_while_plugged_in` global setting) and `off` clears it; the setting outlives the command and reboots. It \
         works only while the device charges, which a phone on USB and an emulator do, and it keeps an awake screen \
         on: `offsider wake` turns a sleeping one on. Android only: iOS simulators never sleep.
 
         Examples:
-          offsider stay-awake --device DEVICE_ID
+          offsider stay-awake status --json --device DEVICE_ID
           offsider stay-awake on --device DEVICE_ID
           offsider stay-awake off --device DEVICE_ID
         """
     )
 
-    @Argument(help: ArgumentHelp("on or off; omit to read the setting.", valueName: "on|off"))
+    @Argument(help: ArgumentHelp("on or off; status or nothing reads the setting.", valueName: "on|off|status"))
     var value: String?
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
@@ -37,7 +37,8 @@ struct StayAwakeCommand: AsyncParsableCommand {
         switch value.trimmingCharacters(in: .whitespaces).lowercased() {
         case "on": return true
         case "off": return false
-        default: throw ValidationError("Unknown value '\(value)'. Use on or off.")
+        case "status": return nil
+        default: throw ValidationError("Unknown value '\(value)'. Use on, off or status.")
         }
     }
 

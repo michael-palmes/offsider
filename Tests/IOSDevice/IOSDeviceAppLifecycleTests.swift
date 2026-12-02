@@ -46,6 +46,48 @@ struct IOSDeviceAppLifecycleTests {
         #expect(call.contains("4021") && !call.contains("70"))
     }
 
+    @Test("info reads the app's own process beside its row, and leaves front null while it runs")
+    func infoRunning() async throws {
+        let (backend, _) = try Self.setUp(["apps": Self.apps(), "processes": Self.processes([(Self.plugin, 70), (Self.main, 4021)])])
+        let info = try await backend.appInfo(Self.app, process: true, on: Self.phone)
+        #expect(info.running == true && info.pid == 4021)
+        #expect(info.front == nil && info.activity == nil)
+        #expect(info.name == "Offsider Playground")
+    }
+
+    @Test("info with only an extension running is not running and not in front")
+    func infoExtensionOnly() async throws {
+        let (backend, _) = try Self.setUp(["apps": Self.apps(), "processes": Self.processes([(Self.plugin, 70)])])
+        let info = try await backend.appInfo(Self.app, process: true, on: Self.phone)
+        #expect(info.running == false && info.pid == nil && info.front == false)
+    }
+
+    @Test("info without a bundle location or a process list leaves running null rather than guessing", arguments: [false, true])
+    func infoUnknown(bundleKnown: Bool) async throws {
+        let processes = bundleKnown ? Self.reply(#"{"other":[]}"#) : Self.processes([(Self.main, 4021)])
+        let (backend, _) = try Self.setUp(["apps": Self.apps(url: bundleKnown), "processes": processes])
+        let info = try await backend.appInfo(Self.app, process: true, on: Self.phone)
+        #expect(info.running == nil && info.pid == nil && info.front == nil)
+    }
+
+    @Test("the cheaper read used inside other commands lists no processes")
+    func infoWithoutProcess() async throws {
+        let (backend, devicectl) = try Self.setUp(["apps": Self.apps(), "processes": Self.processes([(Self.main, 4021)])])
+        #expect(try await backend.appInfo(Self.app, on: Self.phone).running == nil)
+        #expect(!devicectl.calls.contains { $0.starts(with: ["device", "info", "processes"]) })
+    }
+
+    @Test("stop reads the processes again after the terminate and says none is left")
+    func stopConfirmsGone() async throws {
+        let queued = FakeDevicectl(
+            replies: ["list": ProcessCaptureResult(status: 0, stdout: try IOSDeviceFixtures.text("devicectl-list-xcode26.json"), stderr: ""), "apps": Self.apps(), "processes": Self.processes([(Self.plugin, 70)]), "terminate": Self.reply("{}")],
+            queued: ["processes": [Self.processes([(Self.main, 4021)])]]
+        )
+        let backend = IOSDeviceBackend(host: IOSDeviceHost.fake(queued, usbmux: FakeUsbmuxListing.onUSB(IOSDeviceFixtures.phone))) { _, _ in }
+        #expect(try await backend.terminateApp(Self.app, on: Self.phone) == AppStop(app: Self.app, wasRunning: true, stopped: true))
+        #expect(queued.calls.filter { $0.starts(with: ["device", "info", "processes"]) }.count == 2)
+    }
+
     @Test("with only an extension running the app was not running, and nothing is terminated")
     func stopExtensionOnly() async throws {
         let (backend, devicectl) = try Self.setUp(["apps": Self.apps(), "processes": Self.processes([(Self.plugin, 70)])])
