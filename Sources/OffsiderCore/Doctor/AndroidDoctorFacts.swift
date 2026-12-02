@@ -185,6 +185,9 @@ public struct AndroidDeviceFacts: Equatable, Sendable {
     public var awake: AwakeReading?
     /// `adb_allowed_connection_time` as read, where `null` is the 7-day default; phones only.
     public var adbAuthorisationTimeout: String?
+    /// A phone's battery percentage and temperature in tenths of a degree Celsius, from `dumpsys battery`; doctor reads them on phones only.
+    public var batteryLevel: Int?
+    public var batteryTenthsCelsius: Int?
     /// `ota_disable_automatic_update` as read, where `1` turns automatic system updates off; phones only.
     public var automaticUpdatesDisabled: String?
     /// Filled by the executable, which owns the Keychain, only when the device has a credential.

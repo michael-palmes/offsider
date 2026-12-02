@@ -147,12 +147,15 @@ public struct AppLifecycleError: Error, Equatable, Sendable, CustomStringConvert
 
     public let kind: Kind
     public let message: String
-    public let hintText: String?
+    /// The device's own code for the refusal, such as Android's `INSTALL_FAILED_VERSION_DOWNGRADE`.
+    public let deviceCode: String?
+    public let hint: String?
 
-    public init(_ kind: Kind, _ message: String, hint: String? = nil) {
+    public init(_ kind: Kind, _ message: String, deviceCode: String? = nil, hint: String? = nil) {
         self.kind = kind
         self.message = message
-        self.hintText = hint
+        self.deviceCode = deviceCode
+        self.hint = hint
     }
 
     public var description: String { message }
@@ -160,7 +163,12 @@ public struct AppLifecycleError: Error, Equatable, Sendable, CustomStringConvert
 
     /// The same failure, saying `app` was stopped when `stopped`, since `--restart` stops it before the link is sent.
     public func noting(stopped: Bool, app: String) -> AppLifecycleError {
-        stopped ? AppLifecycleError(kind, "\(message) \(app) was stopped first.", hint: hintText) : self
+        stopped ? AppLifecycleError(kind, "\(message) \(app) was stopped first.", deviceCode: deviceCode, hint: hint) : self
+    }
+
+    /// The same failure with `tail` after the message and another hint.
+    public func adding(_ tail: String, hint: String?) -> AppLifecycleError {
+        AppLifecycleError(kind, "\(message) \(tail)", deviceCode: deviceCode, hint: hint)
     }
 }
 

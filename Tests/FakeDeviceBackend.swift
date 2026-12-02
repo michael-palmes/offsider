@@ -55,6 +55,8 @@ class FakeDeviceBackend: DeviceBackend {
     /// What an Android permission read serves; nil makes the fake an iOS simulator with no read.
     var packagePermissions: AndroidPackagePermissions?
     var statusBarReading = StatusBarReading(overrides: [:])
+    /// What `deviceSettings(on:)` serves.
+    var settingsSnapshot = DeviceSettingsSnapshot()
     /// What `bootMarker(for:)` serves.
     var bootMarkerValue: String?
     /// What screen reads serve; on and unlocked unless a test sets otherwise.
@@ -546,4 +548,11 @@ final class FakeLogBackend: LogReading {
     func sendDetachedTouch(_ steps: [DetachedTouchStep], to id: DeviceID) async throws {}
     func screenshotPNG(for id: DeviceID) async throws -> Data { Data() }
     func volatileScreenBands(for id: DeviceID) async -> ScreenBands { ScreenBands(top: 0, bottom: 0) }
+}
+
+extension FakeDeviceBackend: DeviceSettingsReading {
+    func deviceSettings(on id: DeviceID) async throws -> DeviceSettingsSnapshot {
+        stateCalls.append("settings read")
+        return settingsSnapshot
+    }
 }

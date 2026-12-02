@@ -25,28 +25,52 @@ extension AndroidAppPackage {
         let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         if lines.contains("Success") { return .success }
         for line in lines {
-            guard let bracket = line.range(of: "Failure ["), let code = line[bracket.upperBound...].prefixMatch(of: #/[A-Z_0-9]+/#) else { continue }
-            return .failure(code: String(code.output))
+            guard let bracket = line.range(of: "Failure ["), let code = line[bracket.upperBound...].prefixMatch(of: #/[A-Z][A-Z_0-9]*/#) else { continue }
+            return .failure(code: String(code.output.prefix(maximumCodeCharacters)))
         }
         return .unknown
     }
 
-    /// One line a person can act on for the failures that have a known fix.
-    static func installFailure(code: String, package: String, device: String) -> AppLifecycleError {
-        let uninstall = "offsider app uninstall --app \(package) --device \(device)"
+    static let maximumCodeCharacters = 100
+
+    /// Android's `Update version code 1 is older than current 2`: digits only, so nothing else of the reply is kept.
+    static func downgradeVersions(_ output: String) -> (offered: Int, installed: Int)? {
+        guard let match = output.firstMatch(of: #/version code ([0-9]{1,18}) is older than current ([0-9]{1,18})(?![0-9])/#),
+              let offered = Int(match.1), let installed = Int(match.2) else { return nil }
+        return (offered, installed)
+    }
+
+    /// One line a person can act on, with Android's code as `deviceCode`.
+    static func installFailure(code: String, package: String, device: String, reply: String = "") -> AppLifecycleError {
+        func failed(_ message: String) -> AppLifecycleError {
+            AppLifecycleError(.installFailed, "\(message) (\(code)).", deviceCode: code)
+        }
         switch code {
         case "INSTALL_FAILED_INVALID_APK":
-            return AppLifecycleError(.packageMismatch, "Android found this APK does not declare \(package), so it installed nothing. Build \(package), or pass the APK's own package with --app.")
-        case "INSTALL_FAILED_UPDATE_INCOMPATIBLE", "INSTALL_FAILED_VERSION_DOWNGRADE":
-            return AppLifecycleError(.installFailed, "\(package) on \(device) is signed differently or newer, so Android refused to replace it (\(code)). Removing it deletes its data: `\(uninstall)`.")
+            return AppLifecycleError(.packageMismatch, "Android found this APK does not declare \(package), so it installed nothing (\(code)). Build \(package), or pass the APK's own package with --app.", deviceCode: code)
+        case "INSTALL_FAILED_VERSION_DOWNGRADE":
+            let versions = downgradeVersions(reply).map { " (version code \($0.offered) under \($0.installed))" } ?? ""
+            return failed("This build of \(package) is older than the one on \(device)\(versions), so Android kept the installed one and nothing changed")
+        case "INSTALL_FAILED_UPDATE_INCOMPATIBLE":
+            return failed("This build of \(package) is signed with another key than the one on \(device), so Android kept the installed one and nothing changed")
         case "INSTALL_FAILED_NO_MATCHING_ABIS":
-            return AppLifecycleError(.installFailed, "This APK has no native code for \(device)'s CPU (\(code)). Build it for arm64-v8a.")
+            return failed("This APK has no native code for \(device)'s CPU. Build it for arm64-v8a")
         case "INSTALL_FAILED_INSUFFICIENT_STORAGE":
-            return AppLifecycleError(.installFailed, "\(device) has no room for this APK (\(code)). Free some space, then run the same command again.")
+            return failed("\(device) has no room for this APK. Free some space, then run the same command again")
+        case "INSTALL_FAILED_TEST_ONLY":
+            return failed("\(device) does not take test-only builds. Build \(package) without android:testOnly")
+        case "INSTALL_FAILED_OLDER_SDK":
+            return failed("This build of \(package) needs a newer Android than \(device) runs. Lower its minSdkVersion, or use a newer device")
+        case "INSTALL_PARSE_FAILED_NO_CERTIFICATES", "INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES":
+            return failed("This APK is not signed, or not signed throughout, so Android refused it. Sign it, as a Gradle debug build is")
+        case "INSTALL_FAILED_CONFLICTING_PROVIDER":
+            return failed("Another app on \(device) already declares one of \(package)'s content providers. Remove that app, or rename the provider")
+        case "INSTALL_FAILED_MISSING_SPLIT":
+            return failed("This APK is one part of a split set, which Offsider does not install. Build a universal APK")
         case "INSTALL_FAILED_USER_RESTRICTED", "INSTALL_FAILED_VERIFICATION_FAILURE", "INSTALL_FAILED_ABORTED":
-            return AppLifecycleError(.installFailed, "\(device) blocked the install (\(code)). Can you allow installs over USB on \(device), and answer any prompt on its screen? Then run the same command again.")
+            return AppLifecycleError(.installFailed, "\(device) blocked the install (\(code)). Can you allow installs over USB on \(device), and answer any prompt on its screen? Then run the same command again.", deviceCode: code)
         default:
-            return AppLifecycleError(.installFailed, "Android refused to install \(package) on \(device) (\(code)).")
+            return failed("Android refused to install \(package) on \(device)")
         }
     }
 

@@ -104,7 +104,7 @@ extension Type {
     /// Keys on a USB iPhone or iPad, read back as `confirmHeld` reads a simulator's, through the runner's read of the one element with keyboard focus. Nothing is read when the text went through the runner, when the field is not a text field the focus check listed, or when it may be a password field.
     @MainActor
     func confirmHeldOnDevice(
-        _ inputText: String, focus: FocusCheck, backend: any DeviceBackend, device: DeviceID, clock: PollClock = .live,
+        _ inputText: String, focus: FocusCheck, backend: any DeviceBackend, device: DeviceID, clock: PollClock = .live, refusesUnchanged: Bool = true,
         warn: @MainActor (String) -> Void = { Console.current.notice(.warning(InputPersonView.sentence($0), agent: $0)) },
         send: (@MainActor (InputEvent) async throws -> Void)?
     ) async throws {
@@ -117,7 +117,7 @@ extension Type {
             return typed.locate(in: tree)
         }
         try await Timings.measure("type-read-back") {
-            try await confirmHeld(inputText, focus: focus, reader: reader, backend: backend, device: device, clock: clock, warn: warn, send: send)
+            try await confirmHeld(inputText, focus: focus, reader: reader, backend: backend, device: device, clock: clock, refusesUnchanged: refusesUnchanged, warn: warn, send: send)
         }
     }
 
@@ -157,10 +157,11 @@ extension Type {
         return nil
     }
 
-    /// Keys on an iOS simulator, read back from the field they went to: text that changed it but is not all there, in order, is typed once more, each key waiting until the field holds it, and what still differs exits 5.
+    /// Keys on an iOS simulator, read back from the field they went to: text that changed it but is not all there, in order, is typed once more, each key waiting until the field holds it, and what still differs exits 5. Without `refusesUnchanged`, a field that never changed is left to `--verify` to report.
     @MainActor
     func confirmHeld(
         _ inputText: String, focus: FocusCheck, reader: FieldReader?, cleared: Cleared = .none, backend: any DeviceBackend, device: DeviceID, clock: PollClock,
+        refusesUnchanged: Bool = true,
         warn: @MainActor (String) -> Void = { Console.current.notice(.warning(InputPersonView.sentence($0), agent: $0)) },
         send: (@MainActor (InputEvent) async throws -> Void)?
     ) async throws {
@@ -172,23 +173,25 @@ extension Type {
         case .held:
             return
         case .unchanged:
+            guard refusesUnchanged else { return }
             throw Self.textNotLandedRefusal(keyboard: nil, target: target, device: device)
         case .differs(let value):
+            let masked = Self.masksText(inputText, field: focus.field)
             guard let clear = retypeClear(inputText, before: before, value: value) else {
-                throw Self.textNotHeldRefusal(target: target, device: device, retyped: false)
+                throw Self.textNotHeldRefusal(target: target, device: device, retyped: false, masked: masked)
             }
             let landed = try await Timings.measure("type-retype") {
                 try await Self.sending(send, backend: backend, device: device) { send in
                     let base = try await Self.clearForRetype(clear, value: value, reader: reader, clock: clock, send: send)
                     // A formatter can take more than the Backspaces asked for, and typing on would build on text that is no longer the app's.
                     if !replace, try await !Self.restored(to: before, reader: reader, clock: clock) {
-                        throw Self.textNotHeldRefusal(target: target, device: device, retyped: false)
+                        throw Self.textNotHeldRefusal(target: target, device: device, retyped: false, masked: masked)
                     }
                     try await Self.typePaced(inputText, replacing: replace, base: base, reader: reader, clock: clock, send: send)
                     return try await Self.landing(typed, before: replace ? before : base, reader: reader, clock: clock)
                 }
             }
-            guard landed == .held else { throw Self.textNotHeldRefusal(target: target, device: device, retyped: true) }
+            guard landed == .held else { throw Self.textNotHeldRefusal(target: target, device: device, retyped: true, masked: masked) }
             warn("\(target) did not hold the text the first time, so Offsider typed it again.")
         }
     }
@@ -335,12 +338,16 @@ extension Type {
         }
     }
 
-    /// The field took keys but does not hold the text sent; the message names the field, never the text.
+    /// The field took keys but does not hold the text sent; the message names the field, never the text, and for a masked field a check that prints none of it.
     @MainActor
-    static func textNotHeldRefusal(target: String, device: DeviceID, retyped: Bool) -> CLIError {
+    static func textNotHeldRefusal(target: String, device: DeviceID, retyped: Bool, masked: Bool = false) -> CLIError {
+        let read = masked ? maskedCheck : "Read the field to see what it kept."
         let what = retyped
-            ? "Typed into \(target) twice, but it does not hold the text sent: the field cut or changed it, or keys were lost or repeated on the way. Read the field to see what it kept."
+            ? "Typed into \(target) twice, the second time one key at a time, but it does not hold the text sent: the field cut or changed it, or keys were lost or repeated on the way. \(read)"
             : "Typed into \(target), but it does not hold the text sent, and what was there before could not be told from what was typed, or put back, so Offsider did not type again. Set the whole field with `offsider type --replace`."
         return CLIError(errorDescription: what, reason: .textNotAccepted, hint: CommandScope.current.describeHint(device: device.rawValue))
     }
+
+    /// `assert --has-value` compares a masked field's text in process and prints only whether it matches.
+    static let maskedCheck = "Its text is masked, so check it with `offsider assert --has-value` and the text you meant, which prints only whether it matches."
 }

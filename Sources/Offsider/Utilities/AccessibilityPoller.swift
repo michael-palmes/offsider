@@ -27,6 +27,9 @@ protocol TargetPixels: AnyObject {
 
 typealias TargetPixelSource = @MainActor () async -> (any TargetPixels)?
 
+/// A batch tap's hold for a target its baseline did not show, given the target and the time; nil to settle as the guard decides.
+typealias TargetHold = @MainActor (UINode, Date) -> TransitionDecision?
+
 @MainActor
 protocol TargetPixelReading {
     func targetPixels(for id: DeviceID) async -> (any TargetPixels)?
@@ -123,6 +126,7 @@ struct AccessibilityPoller {
         coverCheck: CoverCheck? = nil,
         coverSettle: TimeInterval = 0,
         pixels: TargetPixelSource? = nil,
+        hold: TargetHold? = nil,
         logger: OffsiderLogger,
         clock: PollClock = .live,
         treeFetcher: () async throws -> UITree
@@ -134,7 +138,7 @@ struct AccessibilityPoller {
             do {
                 polled = try await pollOnce(
                     query: query, waitTimeout: remaining, pollInterval: pollInterval, transientGrace: transientGrace, elementType: elementType,
-                    allowOffscreen: allowOffscreen, settle: settle, pick: pick, pixels: pixels, logger: logger, clock: clock, treeFetcher: treeFetcher
+                    allowOffscreen: allowOffscreen, settle: settle, pick: pick, pixels: pixels, hold: hold, logger: logger, clock: clock, treeFetcher: treeFetcher
                 )
             } catch where retryableMiss(error) != nil && clock.now() - start < waitTimeout {
                 logger.info().log("\(retryableMiss(error)?.isOffScreen == true ? "Element off screen" : "Element not found") once the screen settled, retrying in \(pollInterval)s…")
@@ -169,6 +173,7 @@ struct AccessibilityPoller {
         settle: SettlePolicy,
         pick: MatchPicker?,
         pixels: TargetPixelSource?,
+        hold: TargetHold?,
         logger: OffsiderLogger,
         clock: PollClock,
         treeFetcher: () async throws -> UITree
@@ -194,7 +199,7 @@ struct AccessibilityPoller {
             position: { resolution in UIPoint(x: resolution.point.x, y: resolution.point.y) },
             treeFetcher: treeFetcher
         )
-        return try await settled(polled, policy: settle, target: { $0.target ?? $0.matched }, pixels: pixels, logger: logger, treeFetcher: treeFetcher) { tree, explain in
+        return try await settled(polled, policy: settle, target: { $0.target ?? $0.matched }, pixels: pixels, hold: hold, logger: logger, treeFetcher: treeFetcher) { tree, explain in
             do {
                 return try await resolver(tree, explain)
             } catch let error as ElementResolutionError {
@@ -218,12 +223,13 @@ struct AccessibilityPoller {
         _ = try await TransitionGuard.pixelsStill(elapsed: { ContinuousClock.now - started }, sleep: { try await environment.sleep($0) }) { pixels.fingerprint(of: frame) }
     }
 
-    /// The transition guard: acts at once when the cache shows the target at rest, else waits and resolves on one more read.
+    /// The transition guard: acts at once when the cache shows the target at rest, else waits and resolves on one more read; `hold` can only make it wait longer.
     static func settled<T>(
         _ polled: Polled<T>,
         policy: SettlePolicy,
         target: (T) -> UINode?,
         pixels: TargetPixelSource? = nil,
+        hold: TargetHold? = nil,
         logger: OffsiderLogger,
         environment: TreeCacheEnvironment = .current,
         treeFetcher: () async throws -> UITree,
@@ -234,20 +240,24 @@ struct AccessibilityPoller {
             result.settledBy = .actNow(.optedOut)
             return result
         }
-        guard !polled.waited else {
+        let held = target(polled.value).flatMap { hold?($0, environment.now()) }
+        guard !polled.waited || held != nil else {
             result.settledBy = .actNow(.alreadySettled)
             return result
         }
         guard let node = target(polled.value) else { return result }
         let record = cached.flatMap { $0.matches(appFrame: polled.tree.applicationFrame) ? $0 : nil }
-        let decision = TransitionGuard.decide(target: node, record: record, now: environment.now(), keyboardShowing: TextFocus.hasKeyboard(polled.tree))
+        let decision = TransitionGuard.longer(
+            TransitionGuard.decide(target: node, record: record, now: environment.now(), keyboardShowing: TextFocus.hasKeyboard(polled.tree)), held
+        )
         result.settledBy = decision
         if decision == .actNow(.noRecentInput), let pixels, let record, let frame = node.frame, TransitionGuard.unproven(node, since: record, now: environment.now()) {
             try await Timings.measure("pixel-settle") { try await stillPixels(at: frame, source: pixels, environment: environment) }
         }
-        guard case .recheck(let delay) = decision else { return result }
+        guard let delay = decision.delay else { return result }
+        let phase = if case .hold = decision { "appear-hold" } else { "settle" }
         func read(_ delay: Duration) async throws -> UITree {
-            try await Timings.measure("settle") {
+            try await Timings.measure(phase) {
                 try await environment.sleep(delay)
                 return try await treeFetcher()
             }

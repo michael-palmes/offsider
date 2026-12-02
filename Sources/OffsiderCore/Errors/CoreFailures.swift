@@ -60,7 +60,6 @@ extension AppLifecycleError: OffsiderFailure {
         }
     }
     public var failureMessage: String { message }
-    public var hint: String? { hintText }
 }
 
 extension DeviceSettingsError: OffsiderFailure {

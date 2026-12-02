@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import OffsiderCore
 
-struct AppInstallCommand: AsyncParsableCommand {
+struct AppInstallCommand: AsyncParsableCommand, AuditsAction {
     static let configuration = CommandConfiguration(
         commandName: "install",
         abstract: "Install an APK or a built .app, checked against the app it declares.",
@@ -11,6 +11,11 @@ struct AppInstallCommand: AsyncParsableCommand {
         reads the app's id from the file on the Mac before sending anything and refuses one that is not --app. On an \
         emulator, a simulator or a test device --app defaults to the file's own id. On a phone, iPhone or iPad the app \
         must be pinned by name: allowing any app is not enough. Replaces an installed copy and keeps its data.
+
+        When Android refuses to replace the installed copy, because this build is older or signed with another key, \
+        the error names Android's code in `deviceCode`. --reinstall then removes the app and its data and installs \
+        this build, on an emulator or a test device only, and never over a copy an app store installed. It is \
+        Android only.
 
         Android checks the same package itself (`cmd package install --pkg`); an app signed differently is refused and \
         named. Split APKs and .aab bundles are not installed.
@@ -22,6 +27,7 @@ struct AppInstallCommand: AsyncParsableCommand {
 
         Examples:
           offsider app install build/app-debug.apk --app com.example.app --device DEVICE_ID
+          offsider app install build/app-debug.apk --app com.example.app --device emulator-5554 --reinstall
           offsider app install Build/Products/Debug-iphoneos/Example.app --device DEVICE_ID
         """
     )
@@ -32,14 +38,20 @@ struct AppInstallCommand: AsyncParsableCommand {
     @OptionGroup
     var appOption: AppTargetOption
 
+    @Flag(name: .customLong("reinstall"), help: "Android: when the device refuses an older build or another signing key, remove the app and its data, then install. Emulators and test devices only.")
+    var reinstall = false
+
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
     var json = false
 
     @OptionGroup
     var deviceOption: DeviceOption
 
+    var auditedAction: String? { reinstall ? "reinstall" : nil }
+
     @MainActor
     func run() async throws {
+        if reinstall { try AppReinstall.requireAndroid(deviceOption.id, app: appOption.bundleID) }
         switch DeviceIDClassifier.classify(deviceOption.id) {
         case .iosSimulator: try await installBundle(for: .simulator)
         case .iosDevice: try await installBundle(for: .device)
@@ -55,11 +67,9 @@ struct AppInstallCommand: AsyncParsableCommand {
         let app = try AppManagementSupport.installTarget(appOption, declared: declared, route: route)
         guard app == declared else { throw AppManagementSupport.mismatch(path, declared: declared, app: app) }
         try AppTarget.requirePinned(app, route: route, command: "install")
+        if reinstall { try AppReinstall.requireTestDevice(route) }
         let install = try await Console.current.progress("Installing \(app), \(AppManagementSupport.megabytes(file.size))") {
-            let backend = try AppTarget.manager(route, app: app)
-            try await route.backend.prepare()
-            let id = try await route.backend.requireBootedDevice(route.device).id
-            return try await backend.installApp(file, as: app, on: id)
+            try await AppReinstall.install(file, path: path, as: app, route: route, reinstall: reinstall)
         }
         report(install, on: route.device)
     }
@@ -67,9 +77,12 @@ struct AppInstallCommand: AsyncParsableCommand {
     @MainActor
     func report(_ install: AppInstall, on device: DeviceID) {
         DeviceActivityLedger.current.recordInput(on: device)
-        let verb = install.replaced ? "Replaced" : "Installed"
-        let text = json ? AppManagementReport.install(install, path: path, on: device) : "\(verb) \(install.app) (\(AppManagementSupport.megabytes(install.bytes)), \(install.milliseconds) ms)."
-        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(install.app)", aside: "\(AppManagementSupport.megabytes(install.bytes)), \(install.milliseconds) ms"), console: .current)
+        let verb = install.reinstalledFor != nil ? "Reinstalled" : install.replaced ? "Replaced" : "Installed"
+        let size = "\(AppManagementSupport.megabytes(install.bytes)), \(install.milliseconds) ms"
+        let lost = install.reinstalledFor.map { AppReinstall.dataLost(install.app, code: $0) }
+        let text = json ? AppManagementReport.install(install, path: path, on: device) : "\(verb) \(install.app) (\(size))."
+        let notices: [Notice] = lost.map { [.warning("Its data was deleted", agent: $0)] } ?? []
+        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(install.app)", aside: size), notices: notices, console: .current)
     }
 }
 

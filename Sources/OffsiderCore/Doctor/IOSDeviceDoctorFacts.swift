@@ -112,6 +112,8 @@ public struct IOSDeviceDoctorFacts: Equatable, Sendable {
     public var runnerBuild: RunnerBuildFact?
     /// Nil when no team is settled for the runner.
     public var runnerTrust: RunnerTrustFact?
+    /// The earliest provisioning profile in the runner build, for a window that must outlast it.
+    public var runnerProfileExpiry: Date?
 
     public init(
         udid: String,

@@ -121,11 +121,12 @@ public struct CredentialReport: Equatable, Sendable {
         let shown = key.map(LoginCredential.displayKey) ?? ""
         switch action {
         case "set":
+            let who = username ?? "password only, login takes --identity"
             if key == nil || key == LoginCredential.defaultAccountKey {
-                return "Saved the default login for \(app) (\(username ?? "")). The password is not shown."
+                return "Saved the default login for \(app) (\(who)). The password is not shown."
             }
             let role = isDefault ? " It is the default login." : ""
-            return "Saved the login named \(shown) for \(app) (\(username ?? "")).\(role) The password is not shown."
+            return "Saved the login named \(shown) for \(app) (\(who)).\(role) The password is not shown."
         case "remove":
             if let unlinked { return "Unlinked \(app) from \(unlinked). The saved logins of \(unlinked) stay, and login on \(app) no longer uses them." }
             if key == LoginCredential.defaultAccountKey, !removed { return "No login named default was saved for \(app)" }
@@ -146,6 +147,8 @@ public struct CredentialReport: Equatable, Sendable {
                 first = "\(heading) \(shown)\(isDefault ? " (default)" : "") matches --where \(filter.map(\.rawValue).joined(separator: " "))"
             } else if usernameHidden {
                 first = "\(heading) \(shown)\(isDefault && key != LoginCredential.defaultAccountKey ? " (default)" : "")\n  username: hidden"
+            } else if isPasswordOnly {
+                first = "\(heading) \(shown)\(isDefault && key != LoginCredential.defaultAccountKey ? " (default)" : "")"
             } else if key == LoginCredential.defaultAccountKey {
                 first = "\(heading) default: \(username ?? "")"
             } else {
@@ -206,7 +209,11 @@ public struct CredentialReport: Equatable, Sendable {
         if let changed { fields.append(("changed", .bool(changed))) }
         guard saved else { return OrderedJSON.object(fields).rendered(compact: true) }
         fields.append(("default", .bool(isDefault)))
-        if let username { fields.append(("username", .string(username))) }
+        if let username {
+            fields.append(("username", .string(username)))
+        } else if isPasswordOnly {
+            fields.append(("username", .null))
+        }
         if usernameHidden { fields.append(("usernameHidden", .bool(true))) }
         if let context { fields += Self.contextFields(context) }
         if action == "status" {
@@ -214,6 +221,9 @@ public struct CredentialReport: Equatable, Sendable {
         }
         return OrderedJSON.object(fields).rendered(compact: true)
     }
+
+    /// The one login shown saved no email or username; its context mirrors the encrypted data.
+    var isPasswordOnly: Bool { username == nil && !usernameHidden && context?.passwordOnly == true }
 
     var heading: String {
         guard !also.isEmpty else { return app }
@@ -224,7 +234,7 @@ public struct CredentialReport: Equatable, Sendable {
         signedInHere.map { ["Signed in here: \(LoginCredential.displayKey($0))" + (signedInHereStale ? " (stale: the app was installed again since)" : "")] } ?? []
     }
 
-    /// `tags` always, then each note and `updated` only when set, then `devices`, `confirm` and `confirmAlways` when not the defaults (virtual, false, false).
+    /// `tags` always, then each note and `updated` only when set, then `devices`, `confirm`, `confirmAlways` and `passwordOnly` when not the defaults (virtual, false, false, false).
     static func contextFields(_ context: LoginContext) -> [(String, OrderedJSON)] {
         var fields: [(String, OrderedJSON)] = [("tags", .array(context.tags.map { .string($0.rawValue) }))]
         for note in LoginNote.allCases {
@@ -234,13 +244,16 @@ public struct CredentialReport: Equatable, Sendable {
         if context.devices != .virtual { fields.append(("devices", .string(context.devices.rawValue))) }
         if context.confirm { fields.append(("confirm", .bool(true))) }
         if context.confirmAlways { fields.append(("confirmAlways", .bool(true))) }
+        if context.passwordOnly { fields.append(("passwordOnly", .bool(true))) }
         return fields
     }
 
     /// How a login that asks first says so, in a few words.
     static func asksText(_ context: LoginContext) -> String {
-        context.confirmAlways ? "asks you first, even on test devices" : "asks you first"
+        context.confirmAlways ? "asks you first everywhere" : "asks you first on phones"
     }
+
+    static let passwordOnlyText = "password only: login takes --identity"
 
     static func signInsJSON(_ signIns: [LoginSignIn]) -> OrderedJSON {
         .array(signIns.map { signIn in
@@ -257,6 +270,7 @@ public struct CredentialReport: Equatable, Sendable {
     /// One indented line per tag list, note, stamp and sign-in.
     static func textDetails(_ context: LoginContext, signIns: [LoginSignIn]) -> [String] {
         var lines: [String] = []
+        if context.passwordOnly { lines.append("  \(passwordOnlyText)") }
         if !context.tags.isEmpty { lines.append("  tags: " + context.tags.map(\.rawValue).joined(separator: " ")) }
         for note in LoginNote.allCases {
             if let text = context[note] { lines.append("  \(note.rawValue): \(text)") }

@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Keys in order: `step`, `kind`, `line`, `ok`, `ms`; a failure adds `exitCode` and `error`; then the step's own keys:
 /// `wait` and `assert` add `met`, `reason`, `match`, `matched`, `nearest`; `screenshot` adds its report keys;
-/// `describe-ui` adds `tree` for json or `output` for ndjson and text.
+/// `describe-ui` adds `tree` for json or `output` for ndjson and text; a checked selector tap adds `changed` last.
 public struct BatchStepRecord: Sendable {
     public enum Detail: Sendable {
         case none
@@ -36,14 +36,17 @@ public struct BatchStepRecord: Sendable {
     public let elapsed: TimeInterval
     public let failure: Failure?
     public let detail: Detail
+    /// Whether a selector tap's screen changed in the 500 ms after it; nil when it was not checked.
+    public let changed: Bool?
 
-    public init(step: Int, kind: String, line: String, elapsed: TimeInterval, failure: Failure?, detail: Detail = .none) {
+    public init(step: Int, kind: String, line: String, elapsed: TimeInterval, failure: Failure?, detail: Detail = .none, changed: Bool? = nil) {
         self.step = step
         self.kind = kind
         self.line = line
         self.elapsed = elapsed
         self.failure = failure
         self.detail = detail
+        self.changed = changed
     }
 
     public var ok: Bool { failure == nil }
@@ -79,6 +82,9 @@ public struct BatchStepRecord: Sendable {
             } else {
                 members.append(("output", .string(String(decoding: UITreeRenderer.render(tree, options, marksUntrusted: true), as: UTF8.self))))
             }
+        }
+        if let changed {
+            members.append(("changed", .bool(changed)))
         }
         return UntrustedPaths.marked(.object(members), untrustedPaths).rendered(compact: true)
     }

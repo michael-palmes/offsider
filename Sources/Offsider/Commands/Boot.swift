@@ -27,7 +27,7 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
 
         Examples:
           offsider boot Pixel_9
-          DEVICE=$(offsider boot Pixel_9 --headless)
+          offsider boot Pixel_9 --headless
           offsider boot Pixel_9 --memory 4096 --no-snapshot-load --emulator-arg -gpu --emulator-arg host
           offsider boot "iPhone 17 Pro"
         """
@@ -183,7 +183,7 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
         if atBootPIN { console.hold(BootPINPrompt.notice(name: avd)) }
         if let failure = BootReport.firstUnlockFailure(avd: avd, serial: result.serial, alreadyRunning: result.alreadyRunning, reading: reading, lock: lock) {
             ErrorReporter.noteDeviceName(avd)
-            let error = CLIError(errorDescription: failure.message, reason: .deviceLocked, hint: failure.hint, ask: failure.ask)
+            let error = CLIError(errorDescription: failure.message, reason: .deviceLocked, hint: failure.hint, ask: failure.ask, asksPerson: failure.ask != nil)
             guard json else { throw error }
             report.error = ErrorReporter.payload(for: error)
             console.data(report.jsonLine() + "\n")

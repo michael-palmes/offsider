@@ -14,10 +14,11 @@ struct OffsiderCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "offsider",
         abstract: "A hand for your agent on iOS and Android, simulated or real: read and drive iOS Simulators, Android Emulators and USB iPhones, iPads and Android phones.",
+        usage: "offsider <subcommand> [--lease <label>] [--deadline <seconds>] [--timings]",
         version: VERSION,
         subcommands: [HIDBrokerCommand.self, DeviceSessionCommand.self, AndroidSessionCommand.self, AgentHookCommand.self, ListDevicesAlias.self],
         groupedSubcommands: [
-            CommandGroup(name: "Start", subcommands: [ListDevices.self, Doctor.self, Init.self, Guide.self, Boot.self, Shutdown.self]),
+            CommandGroup(name: "Start", subcommands: [ListDevices.self, Doctor.self, Init.self, Guide.self, Boot.self, Shutdown.self, XcodeCommand.self]),
             CommandGroup(name: "Read", subcommands: [
                 DescribeUI.self, Screenshot.self, Logs.self, NotificationsCommand.self, Wait.self, Assert.self, Displays.self, RecordVideo.self, StreamVideo.self,
             ]),
@@ -26,13 +27,16 @@ struct OffsiderCommand: AsyncParsableCommand {
                 Button.self, Slider.self, Shake.self, Keyboard.self, Turnstile.self, LoginCommand.self, CredentialCommand.self, GuardCommand.self, Batch.self, RN.self,
             ]),
             CommandGroup(name: "Device state", subcommands: [
-                AppCommand.self, OrientationCommand.self, PostureCommand.self, AppearanceCommand.self, ContentSizeCommand.self, PermissionCommand.self, AlertCommand.self,
+                AppCommand.self, DeviceSettingsCommand.self, OrientationCommand.self, PostureCommand.self, AppearanceCommand.self, ContentSizeCommand.self, PermissionCommand.self, AlertCommand.self,
                 StatusBarCommand.self, BiometricCommand.self, StayAwakeCommand.self, AirplaneCommand.self, ScreenReaderCommand.self, Wake.self, SleepCommand.self, UnlockCodeCommand.self,
             ]),
             CommandGroup(name: "Physical devices", subcommands: [RunnerCommand.self]),
             CommandGroup(name: "Sessions", subcommands: [SessionCommand.self, RunCommand.self, LeaseCommand.self]),
         ]
     )
+
+    @OptionGroup(title: "Every command")
+    var global: GlobalOptions
 
     static func main() async {
         BrokerLimits.disableCoreDumps()
@@ -46,16 +50,29 @@ struct OffsiderCommand: AsyncParsableCommand {
 
     @MainActor
     private static func runCommandLine() async {
-        Timings.installTotal()
         KeychainAccess.configureForProcess()
         var arguments = Array(CommandLine.arguments.dropFirst())
+        let globals: GlobalOptions
+        do {
+            (globals, arguments) = try GlobalOptions.lift(arguments)
+        } catch {
+            ErrorReporter.prepare(command: nil, arguments: arguments)
+            ErrorReporter.exit(error)
+        }
+        globals.apply()
+        if case .unreadable(let reason) = SavedXcode.apply() {
+            Console.current.notice(.warning("Ignoring the saved Xcode in ~/.config/offsider/xcode.json: \(reason).", try: "offsider xcode reset"))
+        }
+        let deadline = globals.deadline.map { CommandDeadline(seconds: $0) }
+        deadline?.arm()
+        Timings.installTotal()
         // ArgumentParser names only `--version`, so a leading `-v` stands in for it.
         if arguments.first == "-v" { arguments[0] = "--version" }
         if arguments.isEmpty {
             Console.current.show(StartScreen.page(version: VERSION))
             Darwin.exit(0)
         }
-        if let hint = ArgumentHints.hint(for: arguments) {
+        if let hint = CommandHints.hint(for: arguments) {
             let reason: FailureReason = hint.isLegacy ? .legacyArgument : .usage
             ErrorReporter.prepare(command: nil, arguments: arguments)
             ErrorReporter.writeEnvelopeIfWanted(ErrorPayload(reason: reason, message: hint.message))
@@ -65,7 +82,7 @@ struct OffsiderCommand: AsyncParsableCommand {
         // ArgumentParser's own `main(nil)`, with the command's backends closed before the process exits.
         var parsed: (any ParsableCommand)?
         do {
-            var command = try await parseOrPick(arguments)
+            let command = try await parseOrPick(arguments)
             parsed = command
             ErrorReporter.prepare(command: command, arguments: arguments)
             let path = CommandPath.of(command)
@@ -85,11 +102,16 @@ struct OffsiderCommand: AsyncParsableCommand {
                 try await EvidenceRecorder.$current.withValue(recorder) {
                     try await OutputMasks.$current.withValue(OutputMasks { AmbientMasks.outputMask() }) {
                         try await CommandScope.current.run {
-                            if var asyncCommand = command as? any AsyncParsableCommand {
-                                try await asyncCommand.run()
-                            } else {
-                                try command.run()
+                            let parsedCommand = command
+                            let body: @MainActor () async throws -> Void = {
+                                if var asyncCommand = parsedCommand as? any AsyncParsableCommand {
+                                    try await asyncCommand.run()
+                                } else {
+                                    var syncCommand = parsedCommand
+                                    try syncCommand.run()
+                                }
                             }
+                            if let deadline { try await deadline.running(body) } else { try await body() }
                         }
                     }
                 }
@@ -99,6 +121,7 @@ struct OffsiderCommand: AsyncParsableCommand {
             if parsed == nil {
                 ErrorReporter.prepare(command: nil, arguments: arguments)
             }
+            if let deadline, deadline.hasPassed { deadline.reportAndExit() }
             ErrorReporter.exit(error)
         }
     }

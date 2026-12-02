@@ -1,6 +1,6 @@
 import Foundation
 
-/// The JSON `error` object: `reason`, `message`, `hint`, `dispatched`, `candidates`, then `ask`, `coveredBy` and `users` when present.
+/// The JSON `error` object: `reason`, `message`, `hint`, `dispatched`, `candidates`, then `deviceCode`, `ask`, `coveredBy` and `users` when present.
 public struct ErrorPayload: Equatable, Sendable {
     public static let maxCandidates = 5
     public static let maxUsers = 20
@@ -17,6 +17,8 @@ public struct ErrorPayload: Equatable, Sendable {
     public let coveredBy: CoverReport?
     /// Saved logins a `--where` could have meant; only `user_not_found` and `user_ambiguous` carry them.
     public let users: [FailureUser]
+    /// The device's own code, such as Android's `INSTALL_FAILED_VERSION_DOWNGRADE`.
+    public let deviceCode: String?
 
     public init(
         reason: FailureReason,
@@ -26,7 +28,8 @@ public struct ErrorPayload: Equatable, Sendable {
         candidates: [FailureCandidate] = [],
         coveredBy: CoverReport? = nil,
         users: [FailureUser] = [],
-        ask: String? = nil
+        ask: String? = nil,
+        deviceCode: String? = nil
     ) {
         self.reason = reason
         self.message = message
@@ -36,12 +39,13 @@ public struct ErrorPayload: Equatable, Sendable {
         self.candidates = Array(candidates.prefix(Self.maxCandidates))
         self.coveredBy = coveredBy
         self.users = Array(users.prefix(Self.maxUsers))
+        self.deviceCode = deviceCode
     }
 
     public init(_ failure: any OffsiderFailure, dispatched: DispatchState? = nil) {
         self.init(
             reason: failure.reason, message: failure.failureMessage, hint: failure.hint, dispatched: dispatched,
-            candidates: failure.candidates, coveredBy: failure.coveredBy, users: failure.users, ask: failure.ask
+            candidates: failure.candidates, coveredBy: failure.coveredBy, users: failure.users, ask: failure.ask, deviceCode: failure.deviceCode
         )
     }
 
@@ -49,17 +53,17 @@ public struct ErrorPayload: Equatable, Sendable {
 
     /// The same payload with `scrub` applied to the message, hint and ask.
     public func scrubbed(_ scrub: (String) -> String) -> ErrorPayload {
-        ErrorPayload(reason: reason, message: scrub(message), hint: hint.map(scrub), dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask.map(scrub))
+        ErrorPayload(reason: reason, message: scrub(message), hint: hint.map(scrub), dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask.map(scrub), deviceCode: deviceCode)
     }
 
     /// The same payload with another hint and nothing else changed.
     public func replacingHint(_ hint: String?) -> ErrorPayload {
-        ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask)
+        ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask, deviceCode: deviceCode)
     }
 
     /// The same payload with another ask and nothing else changed.
     public func replacingAsk(_ ask: String?) -> ErrorPayload {
-        ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask)
+        ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask, deviceCode: deviceCode)
     }
 
     var jsonValue: OrderedJSON {
@@ -70,6 +74,9 @@ public struct ErrorPayload: Equatable, Sendable {
             ("dispatched", .optional(dispatched?.rawValue, OrderedJSON.string)),
             ("candidates", .array(candidates.map(\.jsonValue))),
         ]
+        if let deviceCode {
+            members.append(("deviceCode", .string(deviceCode)))
+        }
         if let ask {
             members.append(("ask", .string(ask)))
         }

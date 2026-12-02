@@ -1106,17 +1106,23 @@ struct LoginCredentialSettingsTests {
         expectPassedTheGates(await login(store, package: "com.example.android"))
     }
 
-    @Test("a login saved with confirm asks once before the password is read, and a declined check reads nothing")
+    @Test("a login marked always asks once before the password is read, a declined check reads nothing, and plain confirm asks nobody on an emulator")
     @MainActor
     func confirmAsksFirst() async throws {
         let store = MemoryLoginCredentialStore()
-        let guarded = StoredLogin(credential: try credential(), confirm: true)
-        try store.saveStored(guarded, app: "com.example.app", key: "dev", isDefault: true, context: LoginContext(confirm: true))
+        try store.saveStored(StoredLogin(credential: try credential(), confirm: true), app: "com.example.app", key: "dev", isDefault: true, context: LoginContext(confirm: true))
+        let unasked = FakePresence()
+        expectPassedTheGates(await login(store, package: "com.example.app", presence: unasked))
+        #expect(unasked.reasons.isEmpty)
+
+        let guarded = StoredLogin(credential: try credential(), confirmAlways: true)
+        try store.saveStored(guarded, app: "com.example.app", key: "dev", isDefault: true, context: LoginContext(confirmAlways: true))
+        let decryptsBefore = store.decrypts
 
         let declined = FakePresence(failure: PersonPresence.error(for: .userCancel))
         let refused = try #require(await login(store, package: "com.example.app", presence: declined) as? CLIError)
         #expect(refused.reason == .personRequired)
-        #expect(store.decrypts == 0)
+        #expect(store.decrypts == decryptsBefore)
 
         let person = FakePresence()
         expectPassedTheGates(await login(store, package: "com.example.app", presence: person))

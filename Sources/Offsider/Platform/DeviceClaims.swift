@@ -111,6 +111,7 @@ extension BiometricCommand: DeviceOptionCommand {}
 extension Button: DeviceOptionCommand {}
 extension ContentSizeCommand: DeviceOptionCommand {}
 extension DescribeUI: DeviceOptionCommand {}
+extension DeviceSettingsCommand: DeviceOptionCommand {}
 extension Drag: DeviceOptionCommand {}
 extension Gesture: DeviceOptionCommand {}
 extension Key: DeviceOptionCommand {}

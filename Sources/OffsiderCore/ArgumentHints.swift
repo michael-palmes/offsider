@@ -104,6 +104,30 @@ public enum ArgumentHints {
         return nil
     }
 
+    /// The letters written as `--x` or `--x=<value>` before any `--`, in order and once each.
+    public static func doubleDashedLetters(_ arguments: [String]) -> [Character] {
+        var letters: [Character] = []
+        for argument in arguments.prefix(while: { $0 != "--" }) where argument.hasPrefix("--") {
+            let name = argument.dropFirst(2).prefix { $0 != "=" }
+            guard name.count == 1, let letter = name.first, letter.isASCII, letter.isLetter, !letters.contains(letter) else { continue }
+            letters.append(letter)
+        }
+        return letters
+    }
+
+    /// `Use -x, not --x.` for each written letter the command takes only with one dash; nil when none is.
+    public static func oneDashHint(written: [Character], oneDashOnly: Set<Character>) -> Hint? {
+        let wrong = written.filter(oneDashOnly.contains)
+        guard !wrong.isEmpty else { return nil }
+        let listed = { (dashes: String) in wrong.map { dashes + String($0) }.joined(separator: " and ") }
+        return Hint(message: "Use \(listed("-")), not \(listed("--")).", isLegacy: false)
+    }
+
+    /// Whether the options before any `--` ask for `--json`, so a failure before the command parses still prints its envelope.
+    public static func asksForJSON(_ arguments: [String]) -> Bool {
+        arguments.prefix { $0 != "--" }.contains("--json")
+    }
+
     private static func matches(_ argument: String, _ option: String) -> Bool {
         argument == option || argument.hasPrefix(option + "=")
     }

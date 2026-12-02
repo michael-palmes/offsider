@@ -228,8 +228,8 @@ else
       fi
     else
       echo "bench-ab: the base pins idb ${BASE_PIN:0:7}, so it gets its own frameworks (scripts/build.sh dev in $WORKTREE)" >&2
-      (cd "$WORKTREE" && scripts/build.sh dev >&2) || die "could not build the base's idb frameworks; run: (cd $WORKTREE && scripts/build.sh dev --verbose)" 1
-      [[ "$(built_pin "$WORKTREE/build_products")" == "$BASE_PIN" ]] || die "the base's frameworks in $WORKTREE/build_products are not idb ${BASE_PIN:0:7}; run: (cd $WORKTREE && scripts/build.sh dev --rebuild)" 1
+      (cd "$WORKTREE" && scripts/build.sh dev >&2) || die "could not build the base's idb frameworks; run: $WORKTREE/scripts/build.sh dev --verbose" 1
+      [[ "$(built_pin "$WORKTREE/build_products")" == "$BASE_PIN" ]] || die "the base's frameworks in $WORKTREE/build_products are not idb ${BASE_PIN:0:7}; run: $WORKTREE/scripts/build.sh dev --rebuild" 1
       BASE_IDB_DIR="$WORKTREE/idb_checkout"
     fi
     IDB_CHECKOUT_DIR="$BASE_IDB_DIR" release_build "$WORKTREE" >/dev/null
