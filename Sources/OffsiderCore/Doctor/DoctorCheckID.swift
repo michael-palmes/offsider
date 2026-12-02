@@ -42,6 +42,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
     case androidDeviceWebView = "android-device.webview"
     case androidDeviceAdbExpiry = "android-device.adb-expiry"
     case androidDeviceSystemUpdates = "android-device.system-updates"
+    case androidDeviceBattery = "android-device.battery"
     case iosDeviceXcode = "ios-device.xcode"
     case iosDeviceCoreDevice = "ios-device.coredevice"
     case iosDeviceListed = "ios-device.listed"
@@ -74,6 +75,26 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
     case installDenyRules = "install.deny-rules"
     case managedPolicy = "managed.policy"
     case harnessManaged = "harness.managed"
+    case unattendedSession = "unattended.session"
+    case unattendedSleep = "unattended.sleep"
+    case unattendedKeychain = "unattended.keychain"
+    case unattendedLogins = "unattended.logins"
+    case unattendedDevice = "unattended.device"
+    case unattendedWaitLock = "unattended.wait-lock"
+    case unattendedVariable = "unattended.variable"
+    case unattendedGuard = "unattended.guard"
+    case unattendedPrompts = "unattended.prompts"
+    case unattendedAutoMode = "unattended.auto-mode"
+
+    /// The checks `doctor --unattended` adds after the host's own; a check joins the preflight by being listed here.
+    public static let unattendedPreflight: [DoctorCheckID] = [
+        .unattendedSession, .unattendedSleep, .unattendedKeychain, .unattendedLogins, .unattendedDevice, .unattendedWaitLock, .unattendedVariable,
+        .unattendedGuard, .unattendedPrompts, .unattendedAutoMode,
+    ]
+
+    public var isUnattendedPreflight: Bool {
+        Self.unattendedPreflight.contains(self)
+    }
 
     public var isPerSimulator: Bool {
         rawValue.hasPrefix("simulator.")
@@ -133,6 +154,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
         case .androidDeviceWebView: return "System WebView"
         case .androidDeviceAdbExpiry: return "adb authorisation expiry"
         case .androidDeviceSystemUpdates: return "System updates"
+        case .androidDeviceBattery: return "Battery"
         case .iosDeviceXcode: return "Xcode"
         case .iosDeviceCoreDevice: return "CoreDevice"
         case .iosDeviceListed: return "Device"
@@ -165,6 +187,16 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
         case .installHook: return "Agent hook"
         case .managedPolicy: return "Managed policy"
         case .harnessManaged: return "Managed agent settings"
+        case .unattendedSession: return "Desktop session"
+        case .unattendedSleep: return "Sleep"
+        case .unattendedKeychain: return "Login Keychain"
+        case .unattendedLogins: return "Saved logins"
+        case .unattendedDevice: return "Allowed device"
+        case .unattendedWaitLock: return "Device lock wait"
+        case .unattendedVariable: return "OFFSIDER_UNATTENDED"
+        case .unattendedGuard: return "Guard rules"
+        case .unattendedPrompts: return "Approval prompts"
+        case .unattendedAutoMode: return "Auto mode"
         }
     }
 }

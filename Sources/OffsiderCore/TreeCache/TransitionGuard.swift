@@ -15,6 +15,16 @@ public enum TransitionDecision: Equatable, Sendable {
     case actNow(Reason)
     /// Wait this long, read once more and resolve again.
     case recheck(after: Duration)
+    /// A batch tap's target its baseline did not show: wait out the rest of 500 ms since the read that first showed it, read once more and resolve again.
+    case hold(after: Duration)
+
+    /// How long to wait before the read that resolves again; nil to act at once.
+    public var delay: Duration? {
+        switch self {
+        case .actNow: nil
+        case .recheck(let delay), .hold(let delay): delay
+        }
+    }
 }
 
 /// Whether a selector's target may still be moving from an earlier input, judged from the cached tree.
@@ -52,6 +62,34 @@ public enum TransitionGuard {
         let windowSeconds = seconds(window)
         guard since < windowSeconds, !roots.contains(where: { $0.flattened().contains { NodeIdentity.isGuardMatch($0, target) } }) else { return nil }
         return .recheck(after: .milliseconds(Int(((windowSeconds - since) * 1000).rounded())))
+    }
+
+    /// In a batch, a target `baseline` did not show (nil, as for a missing or cut read, shows nothing) waits until 500 ms after `shownAt`, the read that first showed it.
+    public static func held(_ target: UINode, baseline: [UINode]?, shownAt: Date?, now: Date) -> TransitionDecision? {
+        guard let shownAt, !(baseline.map { shows(target, in: $0) } ?? false) else { return nil }
+        let since = max(0, now.timeIntervalSince(shownAt))
+        let windowSeconds = seconds(window)
+        guard since < windowSeconds else { return nil }
+        return .hold(after: .milliseconds(Int(((windowSeconds - since) * 1000).rounded())))
+    }
+
+    /// The one that waits longer, the hold on a tie, so the read after it settles both.
+    public static func longer(_ decision: TransitionDecision, _ hold: TransitionDecision?) -> TransitionDecision {
+        guard let hold, let held = hold.delay else { return decision }
+        guard let waited = decision.delay, waited > held else { return hold }
+        return decision
+    }
+
+    /// Whether `roots` list `target` on screen, or anywhere when they have no viewport.
+    public static func shows(_ target: UINode, in roots: [UINode]) -> Bool {
+        let viewport = UITree.viewport(in: roots)
+        return roots.contains { root in
+            root.flattened().contains { node in
+                guard NodeIdentity.isGuardMatch(node, target) else { return false }
+                guard let viewport else { return true }
+                return node.frame?.isVisible(in: viewport) == true
+            }
+        }
     }
 
     public static let pixelGap: Duration = .milliseconds(33)

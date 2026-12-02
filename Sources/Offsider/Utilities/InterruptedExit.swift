@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import OffsiderCore
 
 /// While alive, SIGINT or SIGTERM runs `first` from a fresh task, as a cancelled one may fail its calls, then ends the process as the signal would have; `first` gets `bound` seconds.
 @MainActor
@@ -9,7 +10,7 @@ final class InterruptedExit {
     private var fired = false
     private let bound: TimeInterval
 
-    init(bound: TimeInterval = InterruptedExit.bound, first: @escaping @MainActor () async -> Void, exit: @escaping @Sendable (Int32) -> Void = { Darwin.exit($0) }) {
+    init(bound: TimeInterval = InterruptedExit.bound, first: @escaping @MainActor () async -> Void, exit: @escaping @Sendable (Int32) -> Void = { StopExit.end(status: $0) }) {
         self.bound = bound
         observers = [SIGINT, SIGTERM].map { number in
             SignalObserver(signals: [number]) { [weak self] in

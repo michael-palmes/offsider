@@ -81,6 +81,8 @@ Offsider enforces, whatever the agent does:
 
 `OFFSIDER_UNATTENDED=1` (also `true`, `yes` or `on`; any value but `0`, `false`, `no` or `off` counts as on) is for a Mac nobody sits at. Every person gate then refuses at once instead of showing a sheet or waiting: Touch ID and password confirms, terminal steps, an `ask` guard rule, `wake --unlock` on a phone that is not a test device, `login`'s wait for a Keychain prompt and `--wait-turnstile`, and `turnstile --wait`. Each exits 1 with `person_required` (or `turnstile_required`) and an `ask` naming the step, with the filled-in command when it holds no masked selector; in an [evidence run](capture.md#evidence-runs) it also writes a manifest line with that `ask`, and `run status` counts them. Keychain items this build may not read fail at once rather than raise a prompt. The variable only tightens, so an agent may set it; unset, nothing changes.
 
+Before leaving a Mac to run on its own, run `offsider doctor --unattended --for <hours>h`: it checks the session, sleep, the Keychain, saved logins that would still ask, every allowed device, the guard and Claude Code's prompt settings, and ends with the filled-in commands and settings lines a person applies first ([Before an unattended run](troubleshooting.md#before-an-unattended-run)).
+
 A locked login Keychain is named, with or without the variable: a saved login or unlock code that cannot be read exits 1 with `keychain_locked` and asks the person to unlock it, and a seal that cannot be read refuses every phone with `seal_unreadable`, never as a list changed outside Offsider, so nobody has to allow the device again. `doctor` reports an unlock code it cannot check as unknown, never as not saved.
 
 ## Managed harnesses
@@ -98,6 +100,25 @@ If managed settings turn Claude Code's sandbox on, also add `"offsider *"` to `s
 
 These rules and the hook slow a misled agent; Offsider's own checks, and the [managed keys](mdm.md), are what hold.
 
+## Auto mode
+
+Raw `adb` or `devicectl` anywhere in a line prompts, even in Auto mode: `init` writes them as ask rules, Claude Code checks ask rules against every part of a line (after `;`, `&&` or `|`, inside a subshell or loop, past a `NAME=value`), and an ask rule always asks, so one raw read at the end of a long line stalls an unattended run until a person answers. Use the Offsider command instead (the last row below; `offsider guide auto-mode` lists one per raw call).
+
+Auto mode also lets a plain `offsider` call run without asking, but may block a line that only looks like one (`cd` first, an `export` or `NAME=value` prefix, a shell variable, a pipe into `jq` or `python3`, or a `timeout` or `perl` wrapper), and after 3 blocks in a row or 20 in all it goes back to asking, which stalls an unattended run. The hook `init` adds lets a line of plain `offsider` calls (with `cd` or `jq`) through, but never a wrapper, a substitution or a variable it cannot fill in, and nothing where the hook is missing. Everything those shapes did has a flag or a command, so each step is one call:
+
+| Instead of | Use |
+| --- | --- |
+| `OFFSIDER_DEVICE` | `--device <id>` |
+| `OFFSIDER_LEASE` | `--lease <label>` (every command) |
+| `OFFSIDER_WAIT_LOCK` | `--wait-lock <seconds>` |
+| `timeout` or a `perl` alarm | `--deadline <seconds>` (every command), exit 124 |
+| `OFFSIDER_TIMINGS=1` | `--timings` (every command) |
+| `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>`, once |
+| a pipe that picks or cuts output | `--json`, `describe-ui --summary` or `--diff` |
+| raw `adb`, `simctl` or `devicectl` | `offsider devices --json`, `boot`, `app info`, `app stop`, `app launch --restart`, `screenshot --output <path> --region x,y,w,h` and the rest |
+
+The bundled skill tells agents the same (`offsider guide auto-mode`), and Offsider's own hints never suggest an export, a prefix or a chained command. `OFFSIDER_RUN=<dir>` has no flag yet; `offsider run start <dir>` starts a run instead.
+
 ## Device lock and leases
 
 ![A timeline for one device: the first command holds it, a second command that arrives meanwhile exits 8 at once, and the same command with --wait-lock waits until the first lets go, then runs.](assets/device-lock.png)
@@ -112,9 +133,9 @@ Locks are files in a private per-user directory, `offsider-<uid>/locks/` under t
 
 ### Leases
 
-`offsider lease set --device <id> --label <text>` marks a device as used by one session for `--ttl` minutes (1 to 1440, default 240), under a label of 1 to 200 characters that is never shortened (`OFFSIDER_LEASE` must match it exactly), `release` ends it and `show` lists leases (`--json`). A lease is kept under the device's AVD name, phone serial or UDID, so it follows an emulator across serials, and a shut-down AVD can be leased by name. Another label's live lease exits 8 (`device_leased`) unless `--force`; the same label renews it, for the session that sets it.
+`offsider lease set --device <id> --label <text>` marks a device as used by one session for `--ttl` minutes (1 to 1440, default 240), under a label of 1 to 200 characters that is never shortened (`--lease` or `OFFSIDER_LEASE` must match it exactly), `release` ends it and `show` lists leases (`--json`). A lease is kept under the device's AVD name, phone serial or UDID, so it follows an emulator across serials, and a shut-down AVD can be leased by name. Another label's live lease exits 8 (`device_leased`) unless `--force`; the same label renews it, for the session that sets it.
 
-`set` records the session it runs in (the agent or terminal above its shell), so `doctor --device` passes `device.lease` for any later command of that session, even from a new shell, and warns for another session, naming it, or for one that has ended. `OFFSIDER_LEASE`, when set, decides instead (a pass only when it matches the label), so two agents in one harness can tell their leases apart. When `set` finds no session to record, it says to run later commands as `OFFSIDER_LEASE='<label>' offsider …`. `--json` adds `owner` (`{pid, name, startedAt}`).
+`set` records the session it runs in (the agent or terminal above its shell), so `doctor --device` passes `device.lease` for any later command of that session, even from a new shell, and warns for another session, naming it, or for one that has ended. `--lease <label>`, which every command takes, or `OFFSIDER_LEASE` decides instead (a pass only when it matches the label; the flag wins), so two agents in one harness can tell their leases apart. When `set` finds no session to record, it says to add `--lease '<label>'` to later commands. `--json` adds `owner` (`{pid, name, startedAt}`).
 
 `lease check --device <id>` (`--label`, `--json`) is a read-only snapshot for scripts: 0 when the device is free or this session's, 8 (`device_leased`) while another session's lease is live, even when that session has ended (`ownerEnded` in `--json`); only `set` claims a device. Leases are advisory: input commands never read them, while `devices` shows them (`mine` in `--json` says whether a lease is this session's).
 

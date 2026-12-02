@@ -41,7 +41,7 @@ public struct XcrunDevicectl: DevicectlRunning {
         let source: String
         if let variable = environment["DEVELOPER_DIR"], !variable.isEmpty {
             path = variable
-            source = "DEVELOPER_DIR"
+            source = DeveloperDirectorySource.of(environment: environment).rawValue
         } else {
             let result = try await ProcessCapture.run(
                 executable: "/usr/bin/xcode-select", arguments: ["-p"], environment: ChildEnvironment.make(.appleTool, from: environment), timeout: 5
@@ -59,7 +59,7 @@ public struct XcrunDevicectl: DevicectlRunning {
         // devicectl and xcodebuild run only from the resolved directory of an Apple-signed Xcode.
         let trusted: TrustedDeveloperDirectory
         do {
-            trusted = try trust.require(path, source: source == "DEVELOPER_DIR" ? .environment : .xcodeSelect)
+            trusted = try trust.require(path, source: DeveloperDirectorySource(rawValue: source) ?? .xcodeSelect)
         } catch let error as UntrustedDeveloperDirectory {
             throw IOSDeviceError(.xcodeUntrusted, error.failureMessage, hint: error.hint)
         }

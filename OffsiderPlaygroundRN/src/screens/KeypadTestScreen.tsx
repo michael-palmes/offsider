@@ -1,17 +1,48 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { colours, Readout, Screen, Target } from '../fixtures';
 
 const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'Delete'];
+/** Late keys come up this long after the price is tapped, then ignore presses for a while, as a keypad still mounting does. */
+const lateShowMs = 700;
+const lateModes = [
+  { label: 'Off', deafMs: 0 },
+  { label: 'Short', deafMs: 300 },
+  { label: 'Long', deafMs: 900 },
+];
 
 /** A price field fed only by the app's own keypad: typed keys never reach its state, and the wrapper hides the input from the tree. */
 export function KeypadTestScreen() {
   const [amount, setAmount] = useState('');
   const [open, setOpen] = useState(false);
+  const [lateMode, setLateMode] = useState(0);
+  const [shown, setShown] = useState(false);
+  const shownAt = useRef(0);
   const field = useRef<TextInput>(null);
+  const late = lateModes[lateMode];
+
+  useEffect(() => {
+    if (!open) {
+      setShown(false);
+      return;
+    }
+    const show = () => {
+      shownAt.current = Date.now();
+      setShown(true);
+    };
+    if (late.deafMs === 0) {
+      show();
+      return;
+    }
+    const timer = setTimeout(show, lateShowMs);
+    return () => clearTimeout(timer);
+  }, [open, late.deafMs]);
 
   const press = (key: string) => {
+    if (Date.now() - shownAt.current < late.deafMs) {
+      return;
+    }
     setAmount((current) => {
       if (key === 'Delete') {
         return current.slice(0, -1);
@@ -49,7 +80,10 @@ export function KeypadTestScreen() {
         </View>
       </Pressable>
       <Readout id="keypad-test-value" label={`Amount: ${amount || 'empty'}`} value={amount || 'empty'} />
-      {open && (
+      {!open && (
+        <Target id="keypad-test-late" label={`Late Keys: ${late.label}`} onPress={() => setLateMode((current) => (current + 1) % lateModes.length)} />
+      )}
+      {open && shown && (
         <View testID="keypad-test-keys" style={styles.keys}>
           {keys.map((key) => (
             <Target key={key} id={`keypad-key-${key.toLowerCase()}`} label={key} onPress={() => press(key)} style={styles.key} />

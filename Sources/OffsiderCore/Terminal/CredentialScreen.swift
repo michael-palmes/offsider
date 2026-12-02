@@ -79,7 +79,7 @@ public enum CredentialScreen {
     public static func menuOptions(entries: [LoginCredentialSummary]) -> [String] {
         entries.map { entry in
             let mark = entry.isDefault && entry.key != LoginCredential.defaultAccountKey ? " (default)" : ""
-            return "📝  Update \(LoginCredential.displayKey(entry.key))\(mark) · \(entry.username)"
+            return "📝  Update \(LoginCredential.displayKey(entry.key))\(mark) · \(entry.username ?? "password only")"
         } + [addAnother]
     }
 

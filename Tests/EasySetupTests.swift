@@ -344,11 +344,15 @@ struct IOSLoginTests {
         func attempt(whole: Bool) async -> (reasons: [String], error: (any Error)?) {
             let backend = FakeDeviceBackend(platform: .android, trees: [UITree(platform: .android, device: Self.pixel.rawValue, roots: [node])])
             let presence = RecordingPresence()
+            let allowance = DeviceAllowance(platform: .android, key: Self.pixel.rawValue, name: "Pixel", added: PolicyFixtures.added, expires: nil, apps: [], testDevice: whole)
+            let gate = DevicePolicyGate.fixed(PhysicalDevicePolicy(managed: .none, list: DeviceAllowList(entries: [allowance])))
             do {
                 try await PersonPresence.$current.withValue(presence) {
-                    _ = try await LoginCommand.perform(
-                        on: DeviceRouter.Route(backend: backend, device: Self.pixel), profile: nil, key: "dev", timeout: 5, logger: OffsiderLogger(), store: store, wholeDevice: whole
-                    )
+                    try await DevicePolicyGate.$current.withValue(gate) {
+                        _ = try await LoginCommand.perform(
+                            on: DeviceRouter.Route(backend: backend, device: Self.pixel, allowance: allowance), profile: nil, key: "dev", timeout: 5, logger: OffsiderLogger(), store: store
+                        )
+                    }
                 }
                 return (presence.reasons, nil)
             } catch {

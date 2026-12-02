@@ -30,8 +30,7 @@ enum DoctorProbes {
             guard !path.isEmpty, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 return .failure(CLIError(errorDescription: "No developer directory was found"))
             }
-            let fromEnvironment = !(environment["DEVELOPER_DIR"] ?? "").isEmpty
-            return .success((path, fromEnvironment ? "DEVELOPER_DIR" : "xcode-select"))
+            return .success((path, DeveloperDirectorySource.of(environment: environment).rawValue))
         } catch {
             return .failure(error)
         }

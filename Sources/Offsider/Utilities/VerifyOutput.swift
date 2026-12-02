@@ -248,7 +248,8 @@ enum VerifyOutput {
             return "✗ \(request.subject) was dispatched once, and it was not sent again. \(keyboardOnlyLine)"
         }
         if outcome.note == .textDiffers {
-            return "✗ \(request.subject) was dispatched once, but the field does not hold the text sent, so it was not sent again. Read the field with describe-ui, then set it with type --replace."
+            let read = request.typed?.masked == true ? Type.maskedCheck : "Read the field with describe-ui, then set it with type --replace."
+            return "✗ \(request.subject) was dispatched, but the field does not hold the text sent, so it was not sent again. \(read)"
         }
         if let id = request.options.verifyID {
             let whereabouts = outcome.summary.map { ": \($0)" } ?? ""
@@ -388,7 +389,8 @@ enum VerifyOutput {
             return .failed("Only the keyboard closed", details: ["\(subject) was sent once; tap again if the control shows no effect"])
         }
         if outcome.note == .textDiffers {
-            return .failed("The field does not hold the text sent", details: ["Sent once; not sent again. Set it with type --replace"], try: [look])
+            let check = request.typed?.masked == true ? "Its text is masked: check it with assert --has-value" : "Set it with type --replace"
+            return .failed("The field does not hold the text sent", details: ["Not sent again. \(check)"], try: [look])
         }
         if let id = request.options.verifyID {
             let waited = "\(subject) was sent; waited \(WaitLoop.seconds(request.options.resolvedTimeout)) after \(outcome.attempts) \(plural)"

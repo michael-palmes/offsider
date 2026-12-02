@@ -20,14 +20,11 @@ public struct DeviceListing: Sendable {
     /// Physical devices left out because no one allowed them.
     public var hiddenPhysical: Int
     public var skipped: [ListingSkip]
-    /// `OFFSIDER_DEVICE`, so the next step does not repeat it.
-    public var currentDefault: String?
 
-    public init(devices: [DeviceSummary], hiddenPhysical: Int = 0, skipped: [ListingSkip] = [], currentDefault: String? = nil) {
+    public init(devices: [DeviceSummary], hiddenPhysical: Int = 0, skipped: [ListingSkip] = []) {
         self.devices = devices
         self.hiddenPhysical = hiddenPhysical
         self.skipped = skipped
-        self.currentDefault = currentDefault
     }
 }
 
@@ -182,7 +179,7 @@ public enum DevicesScreen {
 
     /// The one booted device to use or one to boot; with several booted, a look at the first; with nothing at all, a check of the Mac.
     static func nextCommand(_ listing: DeviceListing) -> String? {
-        if let next = DeviceListOrder.nextCommand(listing.devices, currentDefault: listing.currentDefault) { return next }
+        if let next = DeviceListOrder.nextCommand(listing.devices) { return next }
         let booted = listing.devices.filter { $0.kind != .physical && $0.state == "Booted" }
         if booted.count > 1 { return "offsider describe-ui --device \(booted[0].id)" }
         return listing.devices.isEmpty && listing.skipped.isEmpty ? "offsider doctor" : nil

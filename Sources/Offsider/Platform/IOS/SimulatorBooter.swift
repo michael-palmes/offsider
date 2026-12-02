@@ -3,7 +3,7 @@ import FBSimulatorControl
 @preconcurrency import FBControlCore
 import OffsiderCore
 
-/// Boots an iOS simulator through FBSimulatorControl, as `xcrun simctl boot` would, and waits until it is usable.
+/// Boots an iOS simulator through FBSimulatorControl, or simctl when that fails, and waits until it is usable.
 @MainActor
 struct SimulatorBooter {
     let logger: OffsiderLogger
@@ -35,14 +35,14 @@ struct SimulatorBooter {
             finished = try await DetachedWait.finishes(within: timeout) { try await target.simulator.resolveState(.booted) }
         } else {
             progress("Booting \(simulator.name) (\(simulator.udid)).")
+            let deadline = ContinuousClock.now + timeout
             let future = FutureBox(simulator.boot(FBSimulatorBootConfiguration.default))
             do {
                 finished = try await DetachedWait.finishes(within: timeout) { _ = try await bridgeFBFuture(future.future) }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                let failure = SimulatorBootTarget.bootFailure(name: simulator.name, udid: simulator.udid, runtime: simulator.osVersion.name.rawValue, detail: error.localizedDescription)
-                throw CLIError(errorDescription: failure.message, reason: .bootFailed, hint: failure.hint)
+                finished = try await bootWithSimctl(simulator, after: error, by: deadline, progress: progress)
             }
         }
         guard finished else {
@@ -52,6 +52,39 @@ struct SimulatorBooter {
             )
         }
         return false
+    }
+
+    /// Xcode's simctl boots some older runtimes FBSimulatorControl cannot; one already on its way up is only waited for.
+    private func bootWithSimctl(_ simulator: FBSimulator, after failure: any Error, by deadline: ContinuousClock.Instant, progress: (String) -> Void) async throws -> Bool {
+        if SimulatorBootStep.step(for: FBiOSTargetStateStringFromState(simulator.state).rawValue) == .boot {
+            progress(SimulatorBootTarget.fallbackProgress(name: simulator.name, udid: simulator.udid))
+            let outcome: SimctlBoot
+            do {
+                let result = try await IOSBackend.simctl(["simctl", "boot", simulator.udid], timeout: Self.seconds(until: deadline))
+                outcome = SimctlBoot.read(status: result.status, stderr: result.stderr)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch is ProcessCaptureTimeoutError {
+                return false
+            } catch {
+                outcome = .failed(SimulatorBootTarget.cause(error.localizedDescription) ?? "simctl did not run")
+            }
+            if case .failed(let line) = outcome {
+                let message = SimulatorBootTarget.bootFailure(
+                    name: simulator.name, udid: simulator.udid, runtime: simulator.osVersion.name.rawValue,
+                    offsider: SimulatorBootTarget.cause(failure.localizedDescription), simctl: line
+                )
+                throw CLIError(errorDescription: message.message, reason: .bootFailed, hint: message.hint)
+            }
+        }
+        let target = SimulatorBox(simulator)
+        return try await DetachedWait.finishes(within: .seconds(Self.seconds(until: deadline))) { try await target.simulator.resolveState(.booted) }
+    }
+
+    /// What is left of the boot's timeout, at least a second so a late fallback still gets one look.
+    private static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+        let left = ContinuousClock.now.duration(to: deadline).components
+        return max(1, Double(left.seconds) + Double(left.attoseconds) / 1e18)
     }
 }
 
