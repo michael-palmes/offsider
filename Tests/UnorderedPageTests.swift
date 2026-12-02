@@ -63,13 +63,13 @@ struct UnorderedPageTests {
         #expect(assert.failureLine(asserted).hasPrefix(#"✗ Assertion failed: --id 'slide-up' is beneath "Confirm""#), "\(assert.failureLine(asserted))")
     }
 
-    @Test("the slid page's own controls stay on screen, and cost no hit-test")
+    @Test("the slid page's own controls stay on screen, at one hit-test, as the page's full-screen group with an id may be a veil over them")
     func pageControlsStayOnScreen() async throws {
         let backend = Self.slidPageSimulator()
         let route = DeviceRouter.Route(backend: backend, device: Self.ios)
         let outcome = try await Assert.parse(["--id", "slide-confirm-final", "--device", Self.ios.rawValue]).evaluate(on: route, logger: OffsiderLogger())
         #expect(outcome.met, "\(outcome.reason)")
-        #expect(backend.hitTests == 0)
+        #expect(backend.hitTests == 1)
     }
 
     @Test("a control drawn over the page, which the hit-test finds, stays on screen")
@@ -91,8 +91,8 @@ struct UnorderedPageTests {
         #expect(!summary.contains("Stack Depth"), "\(summary)")
         #expect(summary.contains(#"button "Confirm Change" id=slide-confirm-final"#), "\(summary)")
         #expect(summary.contains(#"# beneath: "Mounted Stack" (10 elements) under "Confirm""#), "\(summary)")
-        // Two pairs of controls overlap, each read at its own point, and the eight beside them are read twice in all.
-        #expect(backend.hitTests == 6, "\(backend.hitTests)")
+        // Two pairs of controls overlap, each read at its own point, and every point under the page's full-screen group is read, in one round under the cap.
+        #expect(backend.hitTests == 14 && backend.hitTests <= FrontJudge.hitLimit, "\(backend.hitTests)")
     }
 
     @Test("with no hit-test to read, the tree's word stands")

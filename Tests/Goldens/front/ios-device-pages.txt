@@ -51,17 +51,17 @@
 22 button "stack-test-page-1-row-11" 16,702 398x44: beneath "stack-test-page-2"
 23 button "stack-test-page-1-row-12" 16,754 398x44: beneath "stack-test-page-2"
 24 button "stack-test-page-1-row-13" 16,806 398x44: beneath "stack-test-page-2"
-25 other "stack-test-page-2" 0,0 430x932: at 215,466 reaches
-26 header "Page 2" 0,59 430x54: at 215,86 reaches
+25 other "stack-test-page-2" 0,0 430x932: at 215,466 reaches, own hit
+26 header "Page 2" 0,59 430x54: at 215,86 reaches, own hit
 27 button "BackButton" 20,59 44x44: at 42,81 reaches, own hit
-28 text "Page 2" 150,71 130x21: at 215,81.50 reaches
-29 button "stack-test-page-2-row-0" 16,130 398x44: at 215,152 reaches
-30 button "stack-test-page-2-row-1" 16,182 398x44: at 215,204 reaches
-31 button "stack-test-page-2-row-2" 16,234 398x44: at 215,256 reaches
-32 button "stack-test-page-2-row-3" 16,286 398x44: at 215,308 reaches
-33 button "stack-test-page-2-row-4" 16,338 398x44: at 215,360 reaches
-34 button "stack-test-page-2-row-5" 16,390 398x44: at 215,412 reaches
-35 button "stack-test-page-2-row-6" 16,442 398x44: at 215,464 reaches
-36 button "stack-test-page-2-row-7" 16,494 398x44: at 215,516 reaches
-37 button "stack-test-page-2-row-8" 16,546 398x44: at 215,568 reaches
-38 button "stack-test-page-2-row-9" 16,598 398x44: at 215,620 reaches
+28 text "Page 2" 150,71 130x21: at 215,81.50 reaches, own hit
+29 button "stack-test-page-2-row-0" 16,130 398x44: at 215,152 reaches, own hit
+30 button "stack-test-page-2-row-1" 16,182 398x44: at 215,204 reaches, own hit
+31 button "stack-test-page-2-row-2" 16,234 398x44: at 215,256 reaches, own hit
+32 button "stack-test-page-2-row-3" 16,286 398x44: at 215,308 reaches, own hit
+33 button "stack-test-page-2-row-4" 16,338 398x44: at 215,360 reaches, own hit
+34 button "stack-test-page-2-row-5" 16,390 398x44: at 215,412 reaches, own hit
+35 button "stack-test-page-2-row-6" 16,442 398x44: at 215,464 reaches, own hit
+36 button "stack-test-page-2-row-7" 16,494 398x44: at 215,516 reaches, own hit
+37 button "stack-test-page-2-row-8" 16,546 398x44: at 215,568 reaches, own hit
+38 button "stack-test-page-2-row-9" 16,598 398x44: at 215,620 reaches, own hit

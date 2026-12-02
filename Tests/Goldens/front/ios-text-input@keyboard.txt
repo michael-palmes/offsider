@@ -56,7 +56,7 @@
 18 text "text-input-second-value" 16,316.33 370x20.33: at 201,326.50 reaches
 20 textField "text-input-short-field" 17,353.67 368x42: at 201,374.67 reaches
 21 text "typing-active-indicator" 16,412.67 370x20.33: at 201,422.83 reaches
-27 group "inputView" 0,573 402x301: at 201,723.50 reaches
+27 group "inputView" 0,573 402x301: at 201,723.50 reaches, other hit
 34 other "AutoFill" 20,244.33 83x44.00: at 61.50,266.33 reaches
 36 text "AutoFill" 36,257.33 51x18: at 61.50,266.33 reaches
 37 button "Previous Page" -15,248.33 36x36.00: at 3,266.33 reaches

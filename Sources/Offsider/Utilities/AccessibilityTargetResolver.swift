@@ -659,7 +659,7 @@ struct AccessibilityTargetResolver {
               let point = try? visiblePoint(activationPoint(for: element, frame: frame), of: element, frame: frame, viewport: viewport, ancestors: tree.ancestors(of: element), selector: "") else {
             return nil
         }
-        let candidates = coverCandidates(of: element, matched: element, at: UIPoint(x: point.x, y: point.y), among: occluders)
+        let candidates = coverCandidates(of: element, matched: element, at: UIPoint(x: point.x, y: point.y), among: occluders, stack: stack)
         return TapResolution(
             point: point,
             isSwitchLikeControl: element.isSwitch,
@@ -724,8 +724,8 @@ struct AccessibilityTargetResolver {
             target: resolution.target, matched: resolution.matched, stack: resolution.stack
         )
         guard let target = resolution.target ?? resolution.matched else { return moved }
-        let candidates = coverCandidates(of: target, matched: resolution.matched ?? target, at: point, viewport: viewport, in: tree)
         let stack = resolution.stack ?? ScreenStack.build(tree, viewport: viewport)
+        let candidates = coverCandidates(of: target, matched: resolution.matched ?? target, at: point, among: Occluders(tree, viewport: viewport), stack: stack)
         moved.coverCandidates = candidates.isEmpty ? [] : onTopCandidates(candidates, over: target, in: tree, stack: stack)
         moved.stack = stack
         return moved
@@ -775,7 +775,7 @@ struct AccessibilityTargetResolver {
     }
 
     /// `coverCandidates(of:matched:at:viewport:in:)` among a tree's possible occluders already read.
-    static func coverCandidates(of target: UINode, matched: UINode, at point: UIPoint, among occluders: Occluders) -> [UINode] {
+    static func coverCandidates(of target: UINode, matched: UINode, at point: UIPoint, among occluders: Occluders, stack: ScreenStack? = nil) -> [UINode] {
         let tree = occluders.tree, roots = tree.roots, viewport = occluders.viewport
         let targetIndex = tree.firstIndex(of: target)
         let same = matched.isSameElement(as: target)
@@ -800,10 +800,11 @@ struct AccessibilityTargetResolver {
         func reaches(_ node: UINode, _ place: Occluders.Place) -> Bool {
             guard let area = place.logBoxArea else {
                 guard let frame = node.frame, frame.contains(point), frame.isVisible(in: viewport) else { return false }
-                return place.band?.contains(point.y) ?? true
+                return (place.band?.contains(point.y) ?? true) && (place.columns?.contains(point.x) ?? true)
             }
             return area.contains(point) || CoverJudge.reaches(area, target.frame)
         }
+        var built: ScreenStack?
         return occluders.near(point).compactMap { index -> UINode? in
             let node = tree.nodes[index]
             guard let place = occluders.place(of: index) else { return nil }
@@ -813,6 +814,9 @@ struct AccessibilityTargetResolver {
                   place.occludes || CoverJudge.isBar(node, over: target, at: point, viewport: viewport),
                   !(content.map { content in node.frame.map { content.encloses($0, tolerance: TransitionGuard.frameTolerance) } ?? false } ?? false),
                   !(tree.firstIndex(at: index).map(related.contains) ?? false) else { return nil }
+            let pages = stack ?? built ?? ScreenStack.build(tree, viewport: viewport)
+            built = pages
+            guard !OwnContent.isOwn(node, of: target, in: tree, stack: pages), same || !OwnContent.isOwn(node, of: matched, in: tree, stack: pages) else { return nil }
             return node
         }
     }
@@ -835,6 +839,8 @@ struct AccessibilityTargetResolver {
             let window: Int?
             /// The top and bottom of the scroll views around the node: it shows only between them.
             let band: ClosedRange<Double>?
+            /// Their left and right edges: a cover shows only between them too.
+            let columns: ClosedRange<Double>?
             let underKeyboard: Bool
             let occludes: Bool
             /// A LogBox toast's touch area; nil for anything else.
@@ -850,18 +856,24 @@ struct AccessibilityTargetResolver {
             var rows = [[Int]](repeating: [], count: Self.rowCount)
             var anywhere: [Int] = [], all: [Int] = []
             var bands = [ClosedRange<Double>?](repeating: nil, count: tree.nodes.count)
+            var columns = [ClosedRange<Double>?](repeating: nil, count: tree.nodes.count)
             var windows = [Int?](repeating: nil, count: tree.nodes.count)
             for (index, node) in tree.nodes.enumerated() {
                 let parent = tree.parent(of: index)
                 if let parent {
                     let above = tree.nodes[parent]
-                    var band = bands[parent]
-                    // A scroll view or list shows its rows only between its top and bottom.
+                    var band = bands[parent], column = columns[parent]
+                    // A scroll view or list shows its rows only inside its frame; across only on Android, as a simulator's carousel may draw peeking cards past its sides.
                     if [.scrollView, .list].contains(above.role), let frame = above.frame, above.hasPositiveFrame {
                         let top = max(band?.lowerBound ?? -.infinity, frame.y), bottom = min(band?.upperBound ?? .infinity, frame.y + frame.height)
                         band = top <= bottom ? top...bottom : frame.y...frame.y
+                        if above.isAndroid {
+                            let left = max(column?.lowerBound ?? -.infinity, frame.x), right = min(column?.upperBound ?? .infinity, frame.x + frame.width)
+                            column = left <= right ? left...right : frame.x...frame.x
+                        }
                     }
                     bands[index] = band
+                    columns[index] = column
                     windows[index] = tree.parent(of: parent) == nil && Self.isWindow(node, of: above, viewport: viewport) ? tree.indexPath(to: index).last : windows[parent]
                 }
                 let underKeyboard = tree.isInKeyboard(index)
@@ -878,7 +890,8 @@ struct AccessibilityTargetResolver {
                     continue
                 }
                 places[index] = Place(
-                    root: tree.root(of: index), window: windows[index], band: bands[index], underKeyboard: underKeyboard, occludes: occludes, logBoxArea: logBoxArea
+                    root: tree.root(of: index), window: windows[index], band: bands[index], columns: columns[index], underKeyboard: underKeyboard, occludes: occludes,
+                    logBoxArea: logBoxArea
                 )
                 all.append(index)
             }

@@ -24,6 +24,7 @@ enum FrontJudge {
                 await readParts(of: contested, into: &reading, in: judged, shared: plan.shared, reader: reader)
             } else if judged.platform == .android {
                 plan.settleDrawnParts(in: &reading, tree: judged)
+                plan.settleUndrawnCovers(in: &reading)
             }
             plan.settleGroups(in: &reading)
         }
@@ -179,13 +180,22 @@ enum FrontJudge {
                       let frame = verdict.touchFrame, !hasOutsideControl(over: entry.index, among: occluders) else { continue }
                 let shows = TapCover.partPoints(of: entry.resolution, beside: frame, in: tree).prefix(TapCover.partTries).contains { point in
                     var moved = TapResolution(point: (x: point.x, y: point.y), isSwitchLikeControl: entry.resolution.isSwitchLikeControl, target: target, matched: target, stack: stack)
-                    let candidates = AccessibilityTargetResolver.coverCandidates(of: target, matched: target, at: point, among: occluders)
+                    let candidates = AccessibilityTargetResolver.coverCandidates(of: target, matched: target, at: point, among: occluders, stack: stack)
                     moved.coverCandidates = candidates.isEmpty ? [] : AccessibilityTargetResolver.onTopCandidates(candidates, over: target, in: occluders.tree, stack: stack)
                     guard let judging = TapCover.Judging(moved, on: shared, beneath: false, movingBesideBars: false), judging.keyboard == nil, judging.systemBar == nil,
                           judging.verdict(hit: nil)?.isConfident != true else { return false }
                     return CoverJudge.isDrawnOnTop(target, at: point, on: shared.ground)
                 }
                 if shows { reading.covered[entry.index] = nil }
+            }
+        }
+
+        /// A view Android draws nothing for, named only for accessibility, leaves the text beneath it showing; a tap there still meets it, as `judged` keeps.
+        func settleUndrawnCovers(in reading: inout FrontReading) {
+            for entry in entries {
+                guard let verdict = reading.covered[entry.index], verdict.evidence == .drawingOrder, verdict.cover.drawsNothing,
+                      (entry.resolution.target ?? entry.resolution.matched)?.drawsText == true else { continue }
+                reading.covered[entry.index] = nil
             }
         }
 
