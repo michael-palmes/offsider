@@ -61,6 +61,20 @@ struct LoginPasswordSheetTests {
         return try await LoginFlow.run(app: Self.app, key: "dev", credential: credential, profile: nil, timeout: 15, services: script.services)
     }
 
+    @Test("--fill declines a sheet over the form before it types, as a sign-in does")
+    func fillDeclinesFirst() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(over: Self.sheet()),
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+        ])
+        script.foregrounds = [Self.app]
+        let credential = try #require(LoginCredential(username: Self.username, password: Self.password))
+        _ = try await LoginFlow.fill(.identity, app: Self.app, key: "dev", credential: credential, profile: nil, intoID: nil, replace: false, services: script.services)
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(script.typed == [Self.username])
+    }
+
     @Test("a sheet over the form before typing is declined by its own Cancel alone, then the login types and submits")
     func declinedBeforeTyping() async throws {
         let script = LoginScript(trees: [

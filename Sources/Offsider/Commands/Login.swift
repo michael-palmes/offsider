@@ -375,7 +375,7 @@ struct LoginCommand: AsyncParsableCommand {
         }
     }
 
-    /// Every check `login` makes before it types, in order: no recording, the app in front and the deny list, `preflight`, the saved login, Turnstile, Touch ID, the join, the device scope and `--identity`.
+    /// Every check `login` makes before it types, in order: no recording, a saved-password sheet a test device's read stops at, the app in front and the deny list, `preflight`, the saved login, Turnstile, Touch ID, the join, the device scope and `--identity`.
     @MainActor
     static func gate(
         on route: DeviceRouter.Route,

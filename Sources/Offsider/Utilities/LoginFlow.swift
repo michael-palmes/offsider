@@ -106,22 +106,8 @@ enum LoginFlow {
             )
         }
         guard let username = credential.username else { throw identityMissing }
-        var sheetDeclined = declinedBefore
-        var tree: UITree
-        var sheet: (sheet: SavePrompt, tree: UITree)?
-        do {
-            tree = try await services.readTree()
-            sheet = SavePrompts.fillDialog(in: tree).map { ($0, tree) }
-        } catch {
-            // A sheet that opened after the gate's read stops this one on a test device held to the app.
-            guard services.declinesPrompts, let screen = await services.readBehindSheet(), let found = SavePrompts.fillDialog(in: screen) else { throw error }
-            tree = screen
-            sheet = (found, screen)
-        }
-        if let past = try await pastFillSheet(sheet, services: services) {
-            tree = past
-            sheetDeclined = true
-        }
+        var (tree, sheetDeclined) = try await readPastSheet(services: services)
+        sheetDeclined = sheetDeclined || declinedBefore
         var hits: HitTests
         (tree, hits) = try await revealSubmit(in: tree, profile: profile, services: services)
         let origin = LoginForm.Origin(foreground: app, bundleForPID: services.bundleForPID)
@@ -656,6 +642,20 @@ enum LoginFlow {
             try await services.typeText(text, field)
             return true
         }
+    }
+
+    /// The first read, past a saved-password sheet already over the form; true when one was declined.
+    static func readPastSheet(services: Services) async throws -> (UITree, Bool) {
+        let tree: UITree
+        do {
+            tree = try await services.readTree()
+        } catch {
+            // A sheet that opened after the gate's read stops this one on a test device held to the app.
+            guard services.declinesPrompts, let screen = await services.readBehindSheet(), SavePrompts.fillDialog(in: screen) != nil else { throw error }
+            tree = screen
+        }
+        guard let past = try await pastFillSheet(SavePrompts.fillDialog(in: tree).map { ($0, tree) }, services: services) else { return (tree, false) }
+        return (past, true)
     }
 
     /// How long a password sheet may take to stop moving, read this far apart.

@@ -21,7 +21,7 @@ extension LoginFlow {
             )
         }
         if target == .identity, credential.isPasswordOnly { throw identityMissing }
-        var tree = try await services.readTree()
+        var tree = try await readPastSheet(services: services).0
         let (fields, revealed) = try await fillTargets(target, intoID: intoID, replace: replace, in: tree, services: services)
         let origin = LoginForm.Origin(foreground: app, bundleForPID: services.bundleForPID)
         for field in fields { try refuseWebField(field, in: tree, origin: origin, app: app, key: key, profile: profile, webLogin: webLogin) }
