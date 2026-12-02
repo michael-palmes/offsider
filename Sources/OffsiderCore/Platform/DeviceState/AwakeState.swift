@@ -214,6 +214,11 @@ public struct LockReport: Codable, Equatable, Sendable {
         savedCode && type != "pattern" ? lastAttempt : nil
     }
 
+    /// A saved code Offsider will type, so the step is one `wake --unlock`, not a person.
+    public var typesSavedCode: Bool {
+        savedCode && type != "pattern" && blockingAttempt == nil
+    }
+
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(type, forKey: .type)
@@ -239,7 +244,7 @@ public struct LockReport: Codable, Equatable, Sendable {
         if let blockingAttempt {
             return blockingAttempt.fix(device: codeKey)
         }
-        return "Run `offsider wake --unlock --device \(deviceID)` to type the saved code, or unlock it on the device."
+        return "Run `offsider wake --unlock --device \(deviceID)` once to type the saved code; on a phone that is not a test device it asks for Touch ID first."
     }
 }
 

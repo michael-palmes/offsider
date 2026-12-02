@@ -40,7 +40,8 @@ struct CLIError: LocalizedError, UserFacingError, OffsiderFailure {
         candidates: [FailureCandidate] = [],
         coveredBy: CoverReport? = nil,
         users: [FailureUser] = [],
-        ask: String? = nil
+        ask: String? = nil,
+        asksPerson: Bool = true
     ) {
         userFacingDescription = errorDescription
         self.reason = reason
@@ -48,7 +49,7 @@ struct CLIError: LocalizedError, UserFacingError, OffsiderFailure {
         self.candidates = candidates
         self.coveredBy = coveredBy
         self.users = users
-        self.ask = ask ?? reason.personAsk
+        self.ask = asksPerson ? ask ?? reason.personAsk : nil
     }
 
     static func deviceNotFound(id: String) -> CLIError {
