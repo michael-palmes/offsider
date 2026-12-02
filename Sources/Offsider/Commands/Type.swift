@@ -74,8 +74,10 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
         the one with focus) is read back, and text that did not reach it exits 5 (text_not_accepted). --replace
         works past the tutorial.
 
-        With --verify, the field is read back after a change: one that does not hold the text sent, in order, exits 5
-        (note text_differs) and nothing is sent again. A formatter's separators and capitals still pass.
+        With --verify, the field is read back after a change, on iOS first as without it, so keys a busy field dropped
+        are typed once more, one at a time; one that still does not hold the text sent, in order, exits 5 and nothing
+        more is sent. It is compared in process, so a masked field says only match or mismatch. A formatter's
+        separators and capitals still pass.
         """
     )
     
@@ -641,9 +643,21 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
 
         if let progress {
             let request = verifyRequest(inputText, focus: focus, backend: backend, device: device)
-            try await VerifyOutput.perform(request, progress: progress) { _, session in
-                try await session.perform(.composite(hidEvents))
+            // The same read-back as without --verify, compared in process, so keys a busy field dropped are typed again one at a time; a field that never changed is the check's to report.
+            let reader = verification.ignoreText ? nil : await fieldReader(for: inputText, focus: focus, backend: backend, device: device)
+            do {
+                try await VerifyOutput.perform(request, progress: progress) { _, session in
+                    let send: @MainActor (InputEvent) async throws -> Void = { try await session.perform($0) }
+                    let cleared = try await sendKeys(inputText, paced: paced, reader: reader, clock: .live, send: send)
+                    try await confirmHeld(
+                        inputText, focus: focus, reader: reader, cleared: cleared, backend: backend, device: device, clock: .live, refusesUnchanged: false, send: send
+                    )
+                }
+            } catch {
+                await reader?.close()
+                throw error
             }
+            await reader?.close()
             return
         }
 
@@ -651,16 +665,16 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
             // Keep typing in one ordered session. Indigo awaits each send, while DTUHID adds its
             // own keyboard pacing; unconditional delays here would double-pace the DTUHID path.
             let reader = await fieldReader(for: inputText, focus: focus, backend: backend, device: device)
-            let cleared: Cleared
             do {
-                cleared = try await Self.sending(nil, backend: backend, device: device) { send in
+                let cleared = try await Self.sending(nil, backend: backend, device: device) { send in
                     try await sendKeys(inputText, paced: paced, reader: reader, clock: .live, send: send)
                 }
+                try await confirmHeld(inputText, focus: focus, reader: reader, cleared: cleared, backend: backend, device: device, clock: .live, send: nil)
             } catch {
                 await reader?.close()
                 throw error
             }
-            try await confirmHeld(inputText, focus: focus, reader: reader, cleared: cleared, backend: backend, device: device, clock: .live, send: nil)
+            await reader?.close()
         }
 
         logger.info().log("Text typing completed successfully")
@@ -697,6 +711,9 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
         }
         try await VerifyOutput.perform(verifyRequest(inputText, focus: focus, backend: backend, device: device), progress: progress) { _, session in
             try await typeText(session)
+            if !verification.ignoreText {
+                try await confirmHeldOnDevice(inputText, focus: focus, backend: backend, device: device, refusesUnchanged: false, send: { try await session.perform($0) })
+            }
         }
     }
 
@@ -725,6 +742,10 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
     func verifyRequest(_ inputText: String, focus: FocusCheck, backend: any DeviceBackend, device: DeviceID) -> VerifyRequest {
         let secure = InputSecrecy.isSecret || focus.secure == .secure || focus.field?.isSecure == true
         let target = secure ? "text" : "text (\(inputText.count) character\(inputText.count == 1 ? "" : "s"))"
+        var typed = TypedExpectation(
+            text: inputText, replacing: replace, field: focus.field, query: intoQuery, secure: secure, ignoringText: verification.ignoreText
+        )
+        typed.masked = Self.masksText(inputText, field: focus.field)
         return VerifyRequest(
             command: "type",
             subject: "Typing \(target)",
@@ -736,10 +757,13 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
             initialTree: focus.untappedTree,
             personSubject: Self.personSubject,
             targetArea: { focus.field?.frame },
-            typed: TypedExpectation(
-                text: inputText, replacing: replace, field: focus.field, query: intoQuery, secure: secure, ignoringText: verification.ignoreText
-            )
+            typed: typed
         )
+    }
+
+    /// Whether output would hide the field's text, as an evidence run's email or id mask does, so no read of it shows what it kept.
+    static func masksText(_ text: String, field: UINode?, mask: TreeValueMask = OutputMasks.current.mask) -> Bool {
+        mask.hitsText(text) || field.map(mask.withholdsValue) == true
     }
 
     /// A person's verify lines name the input, never how long the text was.

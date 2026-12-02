@@ -10,6 +10,8 @@ final class InputDetails: @unchecked Sendable {
     var holdMs: Int?
     var screenshots: [HeldScreenshot] = []
     var dryRun = false
+    var tried: [String] = []
+    var worked: String?
 }
 
 /// `--json` without `--verify`: one `InputReport` line on stdout, also on a failure, and the command's own lines on stderr.
@@ -33,6 +35,7 @@ enum InputOutput {
                 command: command, target: target, dispatched: DispatchTracker.current.state,
                 point: details.point, percent: details.percent, value: details.value,
                 holdMs: details.holdMs, screenshots: details.screenshots, dryRun: details.dryRun,
+                tried: details.tried, worked: details.worked,
                 elapsed: ProcessInfo.processInfo.systemUptime - startedAt, error: error
             )
         }

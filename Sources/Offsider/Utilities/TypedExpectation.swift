@@ -12,6 +12,8 @@ struct TypedExpectation {
     /// A password field: its value never counts.
     let secure: Bool
     let ignoringText: Bool
+    /// Output masks hide the field's text, so a mismatch names a check that prints none of it.
+    var masked = false
 
     /// Whether a read can say anything: never for a password, under `--verify-ignore-text`, for text ending in Return, which may submit the form, or with no field to read.
     var judged: Bool {

@@ -46,12 +46,49 @@ public enum SimulatorBootTarget {
         return "\(simulators.count) simulators are named \(target). \(command == "boot" ? "Boot" : "Stop") one by its UDID:\n" + rows.joined(separator: "\n")
     }
 
-    /// A boot the simulator refused: names it and its runtime, and the `simctl` command that boots some runtimes this path cannot.
-    public static func bootFailure(name: String, udid: String, runtime: String?, detail: String) -> (message: String, hint: String) {
-        let simctl = "xcrun simctl boot \(udid)"
+    /// The progress line when Offsider's own boot fails and simctl takes over; a person sees it as a spinner step.
+    public static func fallbackProgress(name: String, udid: String) -> String {
+        "Booting \(name) (\(udid)) with simctl, as the first try failed."
+    }
+
+    /// A boot both Offsider and simctl failed: the simulator, its runtime, each cause from `cause(_:)` and what a person can fix.
+    public static func bootFailure(name: String, udid: String, runtime: String?, offsider: String?, simctl: String) -> (message: String, hint: String) {
         let which = runtime.map { "\(name) (\(udid), \($0))" } ?? "\(name) (\(udid))"
-        let reason = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ("\(which) did not boot\(reason.isEmpty ? "" : ": \(reason)"). Xcode's own tool can boot a runtime this path cannot: run `\(simctl)`, then `offsider boot \(udid)` to wait until it is ready.", simctl)
+        let runtimeFix = runtime.map { "Its runtime, \($0), may need installing or repairing" } ?? "Its runtime may need installing or repairing"
+        return (
+            [
+                "\(which) did not boot, through Offsider or simctl.",
+                "Offsider: \(offsider ?? "no reason given")",
+                "simctl: \(simctl)",
+                "\(runtimeFix): a person can check Xcode > Settings > Components. Or boot a simulator on another runtime: `offsider devices` lists them.",
+            ].joined(separator: "\n"),
+            "offsider devices"
+        )
+    }
+
+    static let causeCap = 200
+
+    /// The first line of a tool's error that names a cause, escaped and capped; simctl's `An error was encountered` preamble names none.
+    public static func cause(_ text: String) -> String? {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !$0.hasPrefix("An error was encountered processing the command") }
+            .map { TerminalText.line($0, cap: causeCap, keepsTab: false) }
+    }
+}
+
+/// How `xcrun simctl boot` ended, once Offsider's own boot failed and simctl took over.
+public enum SimctlBoot: Equatable, Sendable {
+    /// simctl started the boot, or refused because the simulator was already booting or booted: wait for it.
+    case booting
+    /// The line of simctl's output that names the cause.
+    case failed(String)
+
+    public static func read(status: Int32, stderr: String) -> SimctlBoot {
+        if status == 0 { return .booting }
+        let lowered = stderr.lowercased()
+        if lowered.contains("current state: booted") || lowered.contains("current state: booting") { return .booting }
+        return .failed(SimulatorBootTarget.cause(stderr) ?? "exit status \(status)")
     }
 }
 

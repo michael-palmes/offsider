@@ -20,6 +20,7 @@ extension LoginFlow {
                 reason: .commandFailed
             )
         }
+        if target == .identity, credential.isPasswordOnly { throw identityMissing }
         var tree = try await services.readTree()
         let (fields, revealed) = try await fillTargets(target, intoID: intoID, replace: replace, in: tree, services: services)
         let origin = LoginForm.Origin(foreground: app, bundleForPID: services.bundleForPID)
@@ -59,9 +60,10 @@ extension LoginFlow {
                         throw CLIError(errorDescription: "\(LoginFill.name(field)) did not show one bullet per character.", reason: .textNotAccepted)
                     }
                 case .identity:
-                    try await services.typeText(credential.username, field)
-                    tree = try await readUntil({ LoginForm.match(field, in: $0)?.value == credential.username }, services: services)
-                    guard LoginForm.match(field, in: tree)?.value == credential.username else {
+                    guard let username = credential.username else { throw identityMissing }
+                    try await services.typeText(username, field)
+                    tree = try await readUntil({ LoginForm.match(field, in: $0)?.value == username }, services: services)
+                    guard LoginForm.match(field, in: tree)?.value == username else {
                         throw CLIError(errorDescription: "\(LoginFill.name(field)) did not keep the email or username that was typed.", reason: .textNotAccepted)
                     }
                 }

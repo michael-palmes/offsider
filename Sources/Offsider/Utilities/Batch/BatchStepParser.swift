@@ -101,7 +101,7 @@ struct BatchStepParser {
         }
 
         let stepArguments = Array(tokens.dropFirst(kind == .rn ? 2 : 1))
-        if let hint = ArgumentHints.hint(for: tokens) {
+        if let hint = CommandHints.hint(for: tokens) {
             throw ValidationError(hint.message)
         }
         // Before the step's own arguments, so a `--` terminator cannot turn the device into text.

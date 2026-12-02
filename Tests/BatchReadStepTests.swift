@@ -343,10 +343,12 @@ struct BatchReadStepTests {
     func waitThenTapSharesTree() async throws {
         let backend = FakeDeviceBackend(trees: [FakeUI.tree([]), Self.closed])
         let captured = Captured()
+        var readsAtTap: Int?
+        backend.session.onPerform = { _ in readsAtTap = readsAtTap ?? backend.treeReads }
 
         try await Self.run(["wait --id open --timeout 2 --poll-interval 0.05", "tap --id open"], on: backend, captured: captured)
 
-        #expect(backend.treeReads == 2)
+        #expect(readsAtTap == 2)
         #expect(backend.session.calls == [.perform(.tapAt(x: 195, y: 122))])
     }
 
@@ -354,10 +356,12 @@ struct BatchReadStepTests {
     func readStepsShareTree() async throws {
         let backend = FakeDeviceBackend(trees: [Self.closed, Self.opened])
         let captured = Captured()
+        var readsAtTap: Int?
+        backend.session.onPerform = { _ in readsAtTap = readsAtTap ?? backend.treeReads }
 
         try await Self.run(["assert --id open", "describe-ui --summary", "tap --id open"], on: backend, captured: captured)
 
-        #expect(backend.treeReads == 1)
+        #expect(readsAtTap == 1)
         #expect(!captured.out.contains("sheet-title"))
     }
 
