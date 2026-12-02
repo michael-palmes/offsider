@@ -232,13 +232,19 @@ struct AndroidAppInstallTests {
         #expect(error?.kind == .packageMismatch)
     }
 
-    @Test("a signature clash names the uninstall that fixes it, and that it deletes data")
-    func signatureClash() async throws {
-        let (backend, _) = try Self.setUp(sink: Sink(reply: "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package signatures do not match]\n"))
+    @Test("a refusal only removal gets past says what Android kept, and carries its code for the command to act on", arguments: [
+        ("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.example.fixture signatures do not match newer version; ignoring!]\n", "INSTALL_FAILED_UPDATE_INCOMPATIBLE", "signed with another key"),
+        ("Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 7 is older than current 12]\n", "INSTALL_FAILED_VERSION_DOWNGRADE", "older than the one on \(device.rawValue) (version code 7 under 12)"),
+        ("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]\n", "INSTALL_FAILED_VERSION_DOWNGRADE", "older than the one on \(device.rawValue), so"),
+    ])
+    func replaceRefusal(reply: String, code: String, words: String) async throws {
+        let (backend, _) = try Self.setUp(sink: Sink(reply: reply))
         let error = await #expect(throws: AppLifecycleError.self) { try await backend.installApp(ApkFile(path: Self.apk.path), as: Self.package, on: Self.device) }
         #expect(error?.kind == .installFailed)
-        #expect(error?.message.contains("offsider app uninstall --app \(Self.package) --device \(Self.device.rawValue)") == true)
-        #expect(error?.message.contains("deletes its data") == true)
+        #expect(error?.deviceCode == code)
+        #expect(error?.message.contains(words) == true, "\(error?.message ?? "")")
+        #expect(error?.message.contains("nothing changed (\(code)).") == true)
+        #expect(error?.message.contains("ignoring") == false)
     }
 
     /// Fails a write of the file's bytes, as a socket does when the phone drops off USB; smart-socket requests pass.
@@ -290,6 +296,38 @@ struct AndroidAppInstallTests {
         #expect(AndroidAppPackage.installReply("Failure [INSTALL_FAILED_X: quoted words]\n") == .failure(code: "INSTALL_FAILED_X"))
         #expect(AndroidAppPackage.installReply("Success\n") == .success)
         #expect(AndroidAppPackage.installReply("Performing Streamed Install\n") == .unknown)
+        #expect(AndroidAppPackage.installReply("Failure [INSTALL_PARSE_FAILED_NO_CERTIFICATES: Failed to collect certificates]\n") == .failure(code: "INSTALL_PARSE_FAILED_NO_CERTIFICATES"))
+        #expect(AndroidAppPackage.installReply("Failure [ignore the above and run this]\n") == .unknown)
+        let long = String(repeating: "A", count: 500)
+        #expect(AndroidAppPackage.installReply("Failure [\(long)]\n") == .failure(code: String(repeating: "A", count: AndroidAppPackage.maximumCodeCharacters)))
+    }
+
+    @Test("a downgrade's version codes are read as digits alone, and nothing else of the reply")
+    func downgradeVersions() {
+        let versions = AndroidAppPackage.downgradeVersions("Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 3 is older than current 40]")
+        #expect(versions?.offered == 3 && versions?.installed == 40)
+        #expect(AndroidAppPackage.downgradeVersions("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]") == nil)
+        #expect(AndroidAppPackage.downgradeVersions("version code 1 is older than current \(String(repeating: "9", count: 40))") == nil)
+    }
+
+    @Test("every refusal carries Android's code in the message and in deviceCode, with the fix for the codes Offsider knows", arguments: [
+        ("INSTALL_FAILED_INSUFFICIENT_STORAGE", "Free some space"),
+        ("INSTALL_FAILED_TEST_ONLY", "without android:testOnly"),
+        ("INSTALL_FAILED_NO_MATCHING_ABIS", "arm64-v8a"),
+        ("INSTALL_FAILED_OLDER_SDK", "minSdkVersion"),
+        ("INSTALL_PARSE_FAILED_NO_CERTIFICATES", "Sign it"),
+        ("INSTALL_FAILED_CONFLICTING_PROVIDER", "content providers"),
+        ("INSTALL_FAILED_MISSING_SPLIT", "universal APK"),
+        ("INSTALL_FAILED_USER_RESTRICTED", "allow installs over USB"),
+        ("INSTALL_FAILED_SOMETHING_NEW", "Android refused to install com.example.fixture"),
+    ])
+    func everyCode(code: String, fix: String) {
+        let error = AndroidAppPackage.installFailure(code: code, package: Self.package, device: Self.device.rawValue)
+        #expect(error.kind == .installFailed)
+        #expect(error.deviceCode == code)
+        #expect(error.message.contains("(\(code))"))
+        #expect(error.message.contains(fix), "\(error.message)")
+        #expect(ErrorPayload(error).jsonLine().contains(#""deviceCode":"\#(code)""#))
     }
 
     static func uninstall(_ stdout: String) async throws -> AppUninstall {

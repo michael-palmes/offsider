@@ -264,7 +264,7 @@ struct AppManagementCommandTests {
     func noLooseningOption() {
         for help in [AppInstallCommand.helpMessage(columns: 200), AppUninstallCommand.helpMessage(columns: 200)] {
             let options = Set(help.matches(of: #/--([a-z-]+)/#).map { String($0.1) })
-            #expect(options.isSubset(of: ["app", "json", "device", "wait-lock", "help", "pkg"]), "\(options.sorted())")
+            #expect(options.isSubset(of: ["app", "json", "device", "wait-lock", "help", "pkg", "reinstall"]), "\(options.sorted())")
         }
     }
 
