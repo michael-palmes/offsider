@@ -22,7 +22,7 @@ struct LeaseCommandTests {
         let store = try Self.store()
         let text = try Self.set("PR 123", store: store)
         #expect(text.hasPrefix("Leased Offsider_E2E to 'PR 123' until "))
-        #expect(text.hasSuffix("Run later commands as `OFFSIDER_LEASE='PR 123' offsider …` so `offsider doctor` knows this session holds it."))
+        #expect(text.hasSuffix("Add --lease 'PR 123' to later commands so `offsider doctor` knows this session holds it."))
         #expect(!text.contains("export"))
         let shown = try LeaseCommand.perform(.show, target: nil, label: nil, minutes: 0, force: false, json: true, store: store, now: Self.now, pid: 0)
         #expect(shown == #"{"version":1,"leases":[{"platform":"android","device":"Offsider_E2E","label":"PR 123","since":"2026-09-21T14:13:20Z","expiresAt":"2026-09-21T18:13:20Z","owner":null}]}"#)
@@ -235,7 +235,7 @@ struct LeaseCommandTests {
         let processes = FakeProcesses()
         let text = try Self.setBySession(store: store, processes: processes)
         #expect(text.hasPrefix("Leased Offsider_E2E to 'PR 123' until "))
-        #expect(text.hasSuffix(" for this session (node, pid 100); `offsider doctor` recognises it from any command this session runs. From another session, set OFFSIDER_LEASE='PR 123'."))
+        #expect(text.hasSuffix(" for this session (node, pid 100); `offsider doctor` recognises it from any command this session runs. From another session, add --lease 'PR 123' to each command."))
         let owner = try #require(store.lease(platform: .android, key: Self.avd.key, now: Self.now)?.owner)
         #expect(owner == ProcessIdentity(pid: 100, startTime: 100_000, name: "node"))
 
@@ -304,7 +304,7 @@ struct LeaseCommandTests {
         let check = Self.doctor(store, processes: processes, selfPID: 700)
         #expect(check.status == .warn)
         #expect(check.detail.hasPrefix("Leased to 'PR 123' by another session (node, pid 100) since "))
-        #expect(check.hint == "If you set this lease, add OFFSIDER_LEASE='PR 123' to this command; otherwise choose another device from `offsider devices`.")
+        #expect(check.hint == "If you set this lease, add --lease 'PR 123' to this command; otherwise choose another device from `offsider devices`.")
         #expect(Self.doctor(store, processes: processes, selfPID: 700, sessionLabel: "PR 123").status == .pass)
     }
 
@@ -392,8 +392,8 @@ struct LeaseCommandTests {
         let result = Self.check(store, processes: processes, selfPID: 300, environment: ["OFFSIDER_LEASE": "PR 456"])
         let error = try #require(result.error as? CLIError)
         #expect(error.reason == .deviceLeased)
-        #expect(error.userFacingDescription.hasPrefix("Offsider_E2E is leased to 'PR 123' under another label than 'PR 456' (--label or OFFSIDER_LEASE) since "))
-        #expect(error.userFacingDescription.contains("pass its label with --label or set OFFSIDER_LEASE to it"))
+        #expect(error.userFacingDescription.hasPrefix("Offsider_E2E is leased to 'PR 123' under another label than 'PR 456' (--label, --lease or OFFSIDER_LEASE) since "))
+        #expect(error.userFacingDescription.contains("pass its label with --lease;"))
         #expect(!error.userFacingDescription.contains("another session"))
     }
 

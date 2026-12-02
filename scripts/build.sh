@@ -238,7 +238,7 @@ function fresh_clone_idb_repo() {
     existing_remote="$(git -C "$IDB_CHECKOUT_DIR" remote get-url origin 2>/dev/null || true)"
     if [[ ! -f "$IDB_CHECKOUT_DIR/.git/offsider-managed-checkout" &&
           ( "$IDB_CHECKOUT_DIR" != "$DEFAULT_IDB_CHECKOUT_DIR" || "$existing_remote" != "$IDB_GIT_URL" ) ]]; then
-      die "$IDB_CHECKOUT_DIR was not made by this script, so it is left alone." "mv \"$IDB_CHECKOUT_DIR\" \"$IDB_CHECKOUT_DIR.bak\" && $0 dev"
+      die "$IDB_CHECKOUT_DIR was not made by this script, so it is left alone. Move it aside, then run $0 dev again." "mv \"$IDB_CHECKOUT_DIR\" \"$IDB_CHECKOUT_DIR.bak\""
     fi
   fi
 
@@ -274,7 +274,7 @@ function clone_idb_repo() {
       if [[ -n "$(git -C "$IDB_CHECKOUT_DIR" status --porcelain)" ]]; then
         if [[ "$IDB_CHECKOUT_DIR" != "$DEFAULT_IDB_CHECKOUT_DIR" &&
               ! -f "$IDB_CHECKOUT_DIR/.git/offsider-managed-checkout" ]]; then
-          die "$IDB_CHECKOUT_DIR has local changes and was not made by this script, so it is left alone." "mv \"$IDB_CHECKOUT_DIR\" \"$IDB_CHECKOUT_DIR.bak\" && $0 dev"
+          die "$IDB_CHECKOUT_DIR has local changes and was not made by this script, so it is left alone. Move it aside, then run $0 dev again." "mv \"$IDB_CHECKOUT_DIR\" \"$IDB_CHECKOUT_DIR.bak\""
         fi
         print_warning "The pinned IDB checkout is dirty; repairing the managed checkout locally."
         if ! git -C "$IDB_CHECKOUT_DIR" restore --source=HEAD --staged --worktree -- . ||

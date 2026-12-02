@@ -271,7 +271,7 @@ struct WakeCommandTests {
         }
     }
 
-    @Test("a PIN lock screen without --unlock exits 7 and types nothing, without reading the Keychain")
+    @Test("a PIN lock screen without --unlock exits 7, types nothing and reads no Keychain, and with a code saved names wake --unlock for the agent, asking no person")
     func wakeLocked() async throws {
         try await Self.withLedger { (ledger: UnlockAttemptLedger) async throws in
             let backend = Self.backend(Self.locked, afterWake: AwakeReading(screen: .on, lockScreen: .secure, credential: "pin"))
@@ -281,8 +281,14 @@ struct WakeCommandTests {
             #expect(error?.reason == .deviceLocked)
             #expect(error?.reason.exitCode.rawValue == 7)
             #expect(error?.hint == "offsider wake --unlock --device ZY22FAKE01")
-            #expect(error?.userFacingDescription.hasSuffix("lock screen is showing. Run `offsider wake --unlock --device ZY22FAKE01` to type the saved code, or unlock it on the device.") == true)
+            #expect(error?.userFacingDescription.hasSuffix("lock screen is showing. Run `offsider wake --unlock --device ZY22FAKE01` once to type the saved code; on a phone that is not a test device it asks for Touch ID first.") == true)
+            #expect(error?.ask == nil)
             #expect(backend.enteredCodes.isEmpty)
+
+            let refused = await #expect(throws: CLIError.self) {
+                try await ManagedGate.$sourceOverride.withValue(ManagedGateCommandTests.forced(.allowUnlockCodes)) { try await Self.wake(backend, store: store, ledger: ledger) }
+            }
+            #expect(refused?.ask == FailureReason.deviceLocked.personAsk, "policy refuses wake --unlock, so a person unlocks it")
             #expect(store.reads == 0)
         }
     }
@@ -293,6 +299,7 @@ struct WakeCommandTests {
             let backend = Self.backend(Self.locked, afterWake: AwakeReading(screen: .on, lockScreen: .secure, credential: "pin"))
             let error = await #expect(throws: CLIError.self) { try await Self.wake(backend, ledger: ledger) }
             #expect(error?.hint == "offsider unlock-code set --device ZY22FAKE01")
+            #expect(error?.ask == FailureReason.deviceLocked.personAsk)
             #expect(error?.userFacingDescription.contains("save its code in your own terminal with `offsider unlock-code set --device ZY22FAKE01`, then run `offsider wake --unlock --device ZY22FAKE01`") == true)
         }
     }
@@ -779,7 +786,7 @@ struct WakeCommandTests {
             backend.listedDeviceName = "moto g"
 
             let saved = try #require(await ScreenStateHint.annotate(failure, routes: Self.route(backend), store: try Self.store("2580"), ledger: ledger) as? ScreenStateFailure)
-            #expect(saved.failureMessage.hasSuffix("Motorola moto g (ZY22FAKE01) is showing its password lock screen, so input and screen reads do not reach the app. Run `offsider wake --unlock --device ZY22FAKE01` to type the saved code, or unlock it on the device."))
+            #expect(saved.failureMessage.hasSuffix("Motorola moto g (ZY22FAKE01) is showing its password lock screen, so input and screen reads do not reach the app. Run `offsider wake --unlock --device ZY22FAKE01` once to type the saved code; on a phone that is not a test device it asks for Touch ID first."))
             #expect(saved.hint == "offsider wake --unlock --device ZY22FAKE01")
 
             let unsaved = try #require(await ScreenStateHint.annotate(failure, routes: Self.route(backend), store: MemoryUnlockCodeStore(), ledger: ledger) as? ScreenStateFailure)

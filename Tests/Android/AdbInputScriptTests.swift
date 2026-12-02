@@ -160,6 +160,6 @@ struct AdbInputScriptTests {
             try AdbInputScript.scripts(for: [.touches(.down, [AndroidPoint(x: 1, y: 1), AndroidPoint(x: 2, y: 1)])])
         }
         #expect(error?.kind == .notSupported)
-        #expect(error?.message.contains("OFFSIDER_ANDROID_INPUT=helper") == true)
+        #expect(error?.message.contains("gRPC input or the UiAutomation helper") == true)
     }
 }

@@ -203,7 +203,7 @@ public enum AndroidDoctorRules {
             let state = booted ? "" : "; the emulator reports it has not finished booting"
             return (.pass, "\(endpoint), \(auth) auth, getStatus \(milliseconds) ms; commands use gRPC\(state)", nil)
         case .failed(let message, let forced):
-            let hint = "Restart the emulator with offsider boot <AVD>, or try OFFSIDER_ANDROID_GRPC_AUTH=jwt."
+            let hint = "Restart the emulator with offsider boot <AVD>" + (ErrorAudience.current == .person ? ", or set OFFSIDER_ANDROID_GRPC_AUTH=jwt in your shell." : ".")
             return forced
                 ? (.fail, "OFFSIDER_ANDROID_TRANSPORT is grpc, but gRPC failed: \(message)", hint)
                 : (.warn, "gRPC failed (\(message)), so \(fallback)", hint)
@@ -281,6 +281,19 @@ public enum AndroidDoctorRules {
     }
 
     static let keychainHint = "Unlock the login Keychain on this Mac, then run doctor again."
+
+    /// A phone left running for hours: low and not charging, or hot. Nil when the battery was not read.
+    public static func battery(_ facts: AndroidDeviceFacts) -> DoctorCheckResult? {
+        guard let level = facts.batteryLevel else { return nil }
+        let charging = !(facts.awake?.charging.isEmpty ?? true)
+        let celsius = facts.batteryTenthsCelsius.map { Double($0) / 10 }
+        let detail = "\(level)%\(charging ? ", charging" : ", not charging")" + (celsius.map { ", " + String(format: "%.1f", $0) + " °C" } ?? "")
+        if let celsius, celsius >= 45 { return DoctorCheckResult(id: .androidDeviceBattery, status: .fail, detail: detail + ": too hot to run for long", hint: "Take it out of its case and away from heat.") }
+        if !charging, level < 30 { return DoctorCheckResult(id: .androidDeviceBattery, status: .fail, detail: detail, hint: "Connect it to power.") }
+        if let celsius, celsius >= 40 { return DoctorCheckResult(id: .androidDeviceBattery, status: .warn, detail: detail + ": warm", hint: "Keep it out of its case and away from heat.") }
+        if !charging, level < 80 { return DoctorCheckResult(id: .androidDeviceBattery, status: .warn, detail: detail, hint: "Connect it to power.") }
+        return DoctorCheckResult(id: .androidDeviceBattery, status: .pass, detail: detail)
+    }
 
     /// Apps cannot start on a device set up with a credential until it is unlocked once after boot; a saved code Offsider will not type warns even when it is unlocked.
     public static func lock(_ reading: AwakeReading, unlockCode: UnlockCodeFact?, deviceID: String, codeKey: String, timeZone: TimeZone = .current) -> Verdict {

@@ -10,10 +10,12 @@ struct CredentialCommand: AsyncParsableCommand {
         discussion: """
         Passwords stay in your login Keychain, never in a file, an argument or the output. `add` (also `set`) on a terminal \
         asks which apps, the username and the password once, and saves the login for each app, so an iOS bundle id and an \
-        Android package take one step. Details: `offsider guide login`.
+        Android package take one step. `--password-only` saves only the password, for test accounts that each sign \
+        up with their own email; `login --identity` then names the account. Details: `offsider guide login`.
         Examples:
           offsider credential add
           offsider credential add --app com.example.app --app com.example.android
+          offsider credential add qa --password-only --app com.example.app
           offsider credential status --app com.example.app
           offsider credential describe dev --tag role=admin --app com.example.app
           offsider credential remove dev --app com.example.app
@@ -38,8 +40,11 @@ struct CredentialCommand: AsyncParsableCommand {
     @Argument(help: ArgumentHelp("The saved login's name, such as dev, or default for the one saved without a name. Omit it to use the default login. join and signed-out do not take one.", valueName: "name"))
     var key: String?
 
-    @Flag(name: .customLong("stdin"), help: "With add: read the username, then the password, from two lines of standard input.")
+    @Flag(name: .customLong("stdin"), help: "With add: read the username, then the password, from two lines of standard input; with --password-only, the password alone on one line.")
     var stdin = false
+
+    @Flag(name: .customLong("password-only"), help: "With add: save only the password, for test accounts that each sign up with their own email and share it. login then takes --identity.")
+    var passwordOnly = false
 
     @Flag(name: .customLong("update"), help: "With add: replace the default login, or the named one, instead of adding a login.")
     var update = false
@@ -80,13 +85,13 @@ struct CredentialCommand: AsyncParsableCommand {
     @Option(name: .customLong("devices"), help: ArgumentHelp("With add or describe: virtual (simulators and emulators, the default) or any (also allowed physical phones; needs a person).", valueName: "scope"))
     var devices: LoginDeviceScope?
 
-    @Flag(name: .customLong("confirm"), inversion: .prefixedNo, help: "With add or describe: --confirm makes login ask for Touch ID or your password first; --no-confirm (needs a person) stops asking.")
+    @Flag(name: .customLong("confirm"), inversion: .prefixedNo, help: "With add or describe: --confirm makes login ask for Touch ID or your password first on a phone or tablet that is not a test device; --no-confirm (needs a person) stops asking.")
     var confirm: Bool?
 
-    @Flag(name: .customLong("confirm-always"), help: "With add or describe: login asks for Touch ID or your password before every sign-in, test devices too. Turns on --confirm.")
+    @Flag(name: .customLong("confirm-always"), help: "With add or describe: login asks for Touch ID or your password before every sign-in, on simulators, emulators and test devices too. Turns on --confirm.")
     var confirmAlwaysOn = false
 
-    @Flag(name: .customLong("no-confirm-always"), help: "With add or describe (needs a person): back to plain --confirm, so test devices sign in without asking.")
+    @Flag(name: .customLong("no-confirm-always"), help: "With add or describe (needs a person): back to plain --confirm, so simulators, emulators and test devices sign in without asking.")
     var confirmAlwaysOff = false
 
     /// `--confirm-always` or `--no-confirm-always`; nil with neither. Two flags, so passing both is refused rather than the last one winning.
@@ -104,6 +109,7 @@ struct CredentialCommand: AsyncParsableCommand {
         let parsed = try parsedAction()
         if stdin, parsed != .set { throw ValidationError("--stdin goes with add, not \(parsed.rawValue).") }
         if update, parsed != .set { throw ValidationError("--update goes with add, not \(parsed.rawValue).") }
+        if passwordOnly, parsed != .set { throw ValidationError("--password-only goes with add, not \(parsed.rawValue).") }
         if let flag = (contextFlags + settingsFlags).first, parsed != .set, parsed != .describe {
             throw ValidationError("\(flag) goes with add or describe, not \(parsed.rawValue).")
         }
@@ -170,9 +176,7 @@ struct CredentialCommand: AsyncParsableCommand {
         }
         let confirmed = !settings.loosening.isEmpty
         guard parsed == .set, !stdin, isatty(STDIN_FILENO) != 0 else {
-            let read = stdin ? Self.readFromStandardInput : {
-                throw CLIError(errorDescription: "credential add asks for the username on a terminal. Without one, pass --stdin.", reason: .usage)
-            }
+            let read = stdin ? { try Self.readFromStandardInput(passwordOnly: passwordOnly) } : { throw Self.needsTerminal(passwordOnly: passwordOnly) }
             // A person's spinner asks for the prompt in place of the agent's line.
             let notice = DispatchWorkItem {
                 if console.err.animates, console.err.profile == .person {
@@ -199,7 +203,7 @@ struct CredentialCommand: AsyncParsableCommand {
         }
         console.data(try TerminalPrompt.run(cancelled: PromptScreen.cancelledNothingSaved) { prompt in
             prompt.lines(CredentialScreen.header(app: app, key: key, width: prompt.width, style: prompt.style))
-            let questions = TerminalCredentialQuestions(prompt: prompt)
+            let questions = TerminalCredentialQuestions(prompt: prompt, passwordOnly: passwordOnly)
             return try Self.perform(
                 .set, app: app, key: key, update: update, edit: edit, settings: settings, personConfirmed: confirmed, json: json, styled: styled, store: store,
                 questions: questions, readCredential: questions.credential
@@ -430,13 +434,15 @@ struct CredentialCommand: AsyncParsableCommand {
                 guard let entry = entries.first(where: { $0.key == key }) else { return render(missing) }
                 // An agent learns the login is saved from its attributes; its username is never decrypted for one.
                 var username: String?
+                var context = entry.context
                 if profile != .agent {
                     guard let saved = try store.load(app: canonical, key: key) else { return render(missing) }
                     username = saved.username
+                    context.passwordOnly = saved.isPasswordOnly
                 }
                 let report = CredentialReport(
-                    action: "status", app: app, key: key, username: username, usernameHidden: username == nil, saved: true, isDefault: entry.isDefault || entries.count == 1,
-                    also: shared, context: entry.context, signIns: recorded, signedInHere: here, signedInHereStale: stale, deviceInHand: inHand
+                    action: "status", app: app, key: key, username: username, usernameHidden: username == nil && !context.passwordOnly, saved: true,
+                    isDefault: entry.isDefault || entries.count == 1, also: shared, context: context, signIns: recorded, signedInHere: here, signedInHereStale: stale, deviceInHand: inHand
                 )
                 return render(report)
             }
@@ -736,11 +742,31 @@ struct CredentialCommand: AsyncParsableCommand {
         return credential
     }
 
-    static func readFromStandardInput() throws -> LoginCredential {
-        guard let username = readLine(strippingNewline: true), let password = readLine(strippingNewline: true) else {
+    /// A password with no username, for `add --password-only`. The message never names it.
+    static func credential(passwordOnly password: String) throws -> LoginCredential {
+        guard let credential = LoginCredential(passwordOnly: password) else {
+            throw CLIError(errorDescription: "The password must be 1 to 128 characters the keyboard can type. Nothing was saved.", reason: .usage)
+        }
+        return credential
+    }
+
+    /// The username, then the password, on two lines; with `passwordOnly`, one line read, the password.
+    static func readFromStandardInput(passwordOnly: Bool = false, line: () -> String? = { readLine(strippingNewline: true) }) throws -> LoginCredential {
+        if passwordOnly {
+            guard let password = line() else {
+                throw CLIError(errorDescription: "Standard input must be the password, on one line. Nothing was saved.", reason: .usage)
+            }
+            return try credential(passwordOnly: password)
+        }
+        guard let username = line(), let password = line() else {
             throw CLIError(errorDescription: "Standard input must be the username, then the password, on two lines. Nothing was saved.", reason: .usage)
         }
         return try credential(username: username, password: password)
+    }
+
+    /// `add` without a terminal or `--stdin` has nobody to type the secret.
+    static func needsTerminal(passwordOnly: Bool) -> CLIError {
+        CLIError(errorDescription: "credential add asks for the \(passwordOnly ? "password" : "username") on a terminal. Without one, pass --stdin.", reason: .usage)
     }
 }
 
@@ -770,6 +796,8 @@ protocol CredentialQuestions {
 
 struct TerminalCredentialQuestions: CredentialQuestions {
     let prompt: TerminalPrompt
+    /// `add --password-only`: the password alone, twice.
+    var passwordOnly = false
 
     func loginToChange(entries: [LoginCredentialSummary]) throws -> LoginSetChoice {
         let index = try prompt.choose(CredentialScreen.menuTitle(entries: entries), options: CredentialScreen.menuOptions(entries: entries))
@@ -786,10 +814,11 @@ struct TerminalCredentialQuestions: CredentialQuestions {
     }
 
     func credential() throws -> LoginCredential {
-        let username = try prompt.ask(CredentialScreen.padded(CredentialScreen.usernameLabel), check: CredentialScreen.usernameProblem)
+        let username = passwordOnly ? nil : try prompt.ask(CredentialScreen.padded(CredentialScreen.usernameLabel), check: CredentialScreen.usernameProblem)
         let password = try prompt.askSecret(
             CredentialScreen.padded(CredentialScreen.passwordLabel), again: CredentialScreen.padded(CredentialScreen.againLabel), check: CredentialScreen.passwordProblem
         )
+        guard let username else { return try CredentialCommand.credential(passwordOnly: password) }
         return try CredentialCommand.credential(username: username, password: password)
     }
 
