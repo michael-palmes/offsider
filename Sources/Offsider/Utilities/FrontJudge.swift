@@ -80,7 +80,6 @@ enum FrontJudge {
             for match in found.onScreen {
                 indexes.formUnion(index.indexes(of: match))
             }
-            // A masked element that could be the missing match is judged as a match is, so a covered one counts as gone, as a covered match does.
             if found.onScreen.isEmpty { indexes.formUnion(found.maskReach.onScreenIndexes) }
         }
         guard !indexes.isEmpty else { return }
