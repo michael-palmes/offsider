@@ -1050,6 +1050,43 @@ struct RunTests {
         #expect(line.entries == 2 && line.redacted == 1)
     }
 
+    @Test("logs names its run copy: in --json as runFile, and on stderr once saved, or as it starts with --follow", arguments: [
+        (["--json"], true), ([], false), (["--follow"], false),
+    ])
+    func logsNamesRunCopy(arguments: [String], json: Bool) async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start()
+        let backend = FakeLogBackend(entries: [LogEntry(message: "plain")])
+        var stdout: [String] = []
+        var notes: [String] = []
+        try await fixture.command(fixture.recorder("logs", arguments: arguments)) {
+            try await Logs.parse(arguments + ["--device", "emulator-5554"])
+                .read(from: DeviceRouter.Route(backend: backend, device: DeviceID(rawValue: "emulator-5554", platform: .android)), note: { notes.append($0) }, write: { stdout.append($0) })
+        }
+        let name = try #require(fixture.manifest().first?.file)
+        let file = fixture.folder() + "/" + name
+        let verb = arguments.contains("--follow") ? "Saving the logs to" : "Logs saved to"
+        #expect(notes.contains("\(verb) \(file)"))
+        if json {
+            let first = try #require(stdout.first)
+            let report = try #require(try JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any])
+            #expect(report["runFile"] as? String == file)
+        }
+    }
+
+    @Test("logs outside a run names no file")
+    func logsOutsideRunNamesNoFile() async throws {
+        let backend = FakeLogBackend(entries: [LogEntry(message: "plain")])
+        var stdout: [String] = []
+        var notes: [String] = []
+        try await Logs.parse(["--json", "--device", "emulator-5554"])
+            .read(from: DeviceRouter.Route(backend: backend, device: DeviceID(rawValue: "emulator-5554", platform: .android)), note: { notes.append($0) }, write: { stdout.append($0) })
+        let first = try #require(stdout.first)
+        let report = try #require(try JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any])
+        #expect(report["runFile"] == nil)
+        #expect(!notes.contains { $0.hasPrefix("Logs saved to") })
+    }
+
     @Test("an entry --exclude drops never reaches a logs run file, live or not, and the manifest shows the pattern only as its length", arguments: [
         ["--exclude", #"\[MIRROR\]"#], ["--follow", "--json", "--exclude", #"\[MIRROR\]"#],
     ])

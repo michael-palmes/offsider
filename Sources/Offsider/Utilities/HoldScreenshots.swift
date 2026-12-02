@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import OffsiderCore
 
-/// `--screenshot-at`, `--output`, `--scale` and `--mask-skip-beneath` on swipe and drag: masked screenshots while the finger rests at the end, before it lifts.
+/// `--screenshot-at`, `--output`, `--scale` and screenshot's mask flags on swipe and drag: masked screenshots while the finger rests at the end, before it lifts.
 struct HoldScreenshotOptions: ParsableArguments {
     static let maxShots = 10
     static let maxOffset = 10_000
@@ -17,8 +17,8 @@ struct HoldScreenshotOptions: ParsableArguments {
     @Option(help: ArgumentHelp("With --screenshot-at, 'points' for one pixel per point, or a factor from 0.1 to 1, as for screenshot.", valueName: "points|factor"))
     var scale: String?
 
-    @Flag(name: .customLong("mask-skip-beneath"), help: "With --screenshot-at, leave matches of the other masks and the run's email and id masks unpainted on a screen beneath a page, as for screenshot. Password fields are always painted.")
-    var maskSkipBeneath = false
+    @OptionGroup(title: "Masks, with --screenshot-at")
+    var maskOptions: ScreenshotMaskOptions
 
     var isRequested: Bool { !offsets.isEmpty }
 
@@ -27,7 +27,7 @@ struct HoldScreenshotOptions: ParsableArguments {
 
     /// Usage problems, given the command's own --hold-end when one was passed.
     func check(holdEnd: Int?) throws {
-        if offsets.isEmpty, let given = [output.map { _ in "--output" }, scale.map { _ in "--scale" }, maskSkipBeneath ? "--mask-skip-beneath" : nil].compactMap({ $0 }).first {
+        if offsets.isEmpty, let given = ([output.map { _ in "--output" }, scale.map { _ in "--scale" }].compactMap { $0 } + maskOptions.given).first {
             throw ValidationError("\(given) applies to --screenshot-at only.")
         }
         if let scale {
@@ -76,7 +76,7 @@ struct HoldScreenshotOptions: ParsableArguments {
     /// Before anything is sent: refuses a device that cannot hold, a person confirms unmasked password fields for an agent, and a folder ending in `/` is made.
     func prepare(command: String, device: String) async throws {
         if let refusal = Self.physicalDeviceRefusal(device: device) { throw refusal }
-        if !Screenshot.masksSecure(flag: nil) { try await UnmaskedConsent.confirm(command: command) }
+        if !Screenshot.masksSecure(flag: maskOptions.maskSecure) { try await UnmaskedConsent.confirm(command: command) }
         if let output, output.hasSuffix("/") {
             try FileManager.default.createDirectory(atPath: (output as NSString).expandingTildeInPath, withIntermediateDirectories: true)
         }
@@ -87,7 +87,9 @@ struct HoldScreenshotOptions: ParsableArguments {
     @MainActor
     func perform(press: InputEvent, lift: InputEvent, holdEnd: Int, on route: DeviceRouter.Route, details: InputDetails, watchdog: DeviceWatchdog = DeviceWatchdog()) async throws {
         let shots = try ordered.indices.map { index in
-            try Screenshot.parse(["--device", route.device.rawValue] + (outputPath(for: index).map { ["--output", $0] } ?? []) + captureArguments)
+            var shot = try Screenshot.parse(["--device", route.device.rawValue] + (outputPath(for: index).map { ["--output", $0] } ?? []) + captureArguments)
+            shot.maskOptions = maskOptions
+            return shot
         }
         guard let first = shots.first else { return }
         let masks = try first.masksWithRunDefaults(try first.maskPlan())
@@ -124,9 +126,9 @@ struct HoldScreenshotOptions: ParsableArguments {
         await session.close()
     }
 
-    /// What each screenshot passes on to `screenshot`; a run's masks are added there whatever these say.
+    /// What each screenshot passes on to `screenshot` besides its masks, which are copied whole; a run's masks are added there whatever these say.
     var captureArguments: [String] {
-        (scale.map { ["--scale", $0] } ?? []) + (maskSkipBeneath ? ["--mask-skip-beneath"] : [])
+        scale.map { ["--scale", $0] } ?? []
     }
 
     /// A note when the screenshots kept the finger down past the --hold-end the caller passed.

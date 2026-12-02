@@ -182,6 +182,25 @@ struct ScreenshotMaskTests {
         #expect(Self.pixel(result.image, 200, 200) == Self.white)
     }
 
+    @Test("--mask-text boxes land on their elements inside a --region crop, at native scale and in points", arguments: [false, true])
+    func textMaskInsideRegion(points: Bool) async throws {
+        let figure = FakeUI.node(.text, id: "figure", label: "1,234.50", frame: FakeUI.frame(40, 150, 220, 48))
+        let delta = FakeUI.node(.text, id: "delta", label: "+12.30", frame: FakeUI.frame(40, 204, 80, 20))
+        let badge = FakeUI.node(.text, id: "badge", label: "1.2%", frame: FakeUI.frame(130, 204, 50, 20))
+        let header = FakeUI.node(.text, id: "header", label: "Market", frame: FakeUI.frame(16, 70, 120, 30))
+        let backend = try Self.backend([header, figure, delta, badge])
+        let result = try await Self.capture(["--region", "0,60,390,460", "--mask-text", "[0-9]"] + (points ? ["--scale", "points"] : []), on: backend)
+        defer { try? FileManager.default.removeItem(atPath: result.path) }
+
+        let scale = points ? 1.0 : 3.0
+        func shown(_ x: Double, _ y: Double) -> [UInt8] { Self.pixel(result.image, Int(x * scale), Int((y - 60) * scale)) }
+        #expect(result.report.maskedBy == [.rules: 3])
+        #expect(shown(42, 152) == Self.black && shown(258, 196) == Self.black)
+        #expect(shown(60, 214) == Self.black && shown(155, 214) == Self.black)
+        #expect(shown(30, 152) == Self.white && shown(265, 174) == Self.white && shown(40, 140) == Self.white)
+        #expect(shown(20, 80) == Self.white)
+    }
+
     @Test("a --mask-region far past the screen is clamped to the image instead of trapping", arguments: ["0,0,1e19,40", "0,0,40,1e300", "1e19,0,40,40"])
     func hugeRegionIsClamped(region: String) async throws {
         let backend = try Self.backend([])

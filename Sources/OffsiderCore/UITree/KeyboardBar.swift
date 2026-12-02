@@ -100,7 +100,7 @@ public enum KeyboardBar {
         public var isEmpty: Bool { frames.isEmpty }
     }
 
-    /// The listed bars' frames; with none listed, a band where a keyboard that is up, or a text field in focus with no keys, could draw one.
+    /// The listed bars' frames; with none listed, a band where a keyboard whose keys are on screen, or a bar listed with no frame, could draw one.
     public static func placement(in tree: UITree) -> Placement {
         guard tree.platform == .ios else { return Placement() }
         let viewport = tree.viewport
@@ -125,12 +125,7 @@ public enum KeyboardBar {
             let from = max(viewport?.y ?? 0, top - band)
             return Placement(frames: [UIFrame(x: span.x, y: from, width: span.width, height: top - from)], unplaced: true)
         }
-
-        let focused = nodes.contains { node in
-            guard node.state.focused == true, node.role.isTextInput else { return false }
-            return node.frame.map(shown) != false
-        }
-        guard focused || unframed else { return Placement() }
+        guard unframed else { return Placement() }
         guard let viewport else { return Placement(frames: [nil], unplaced: true) }
         let height = min(viewport.height, band + bottomMargin)
         return Placement(

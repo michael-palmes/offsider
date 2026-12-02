@@ -239,13 +239,18 @@ struct KeyboardBarTests {
         #expect(KeyboardBar.placement(in: atTop) == KeyboardBar.Placement(frames: [Self.frame(117, 0, 678, 40)], unplaced: true))
     }
 
-    @Test("a text field in focus with no keys, as with a hardware keyboard, gets a band along the bottom edge, unplaced")
-    func hardwareKeyboard() throws {
+    @Test("a text field still in focus with no keys on screen paints nothing: after the keyboard went, keys parked below; a bar listed with no frame still gets a band")
+    func focusWithoutKeys() throws {
         let none = try Self.tree(width: 820, height: 1180, [Self.field((16, 229, 788, 36))])
         let belowScreen = try Self.tree(width: 420, height: 912, [Self.field((16, 180, 388, 34)), Self.keys((0, 912, 420, 245))])
+        let unframedBar = FakeUI.tree(width: 420, height: 912, [
+            FakeUI.node(.textField, id: "note-field", frame: Self.frame(16, 180, 388, 34), state: UIState(focused: true)),
+            FakeUI.node(.group, id: "SystemInputAssistantView", frame: nil),
+        ])
 
-        #expect(KeyboardBar.placement(in: none) == KeyboardBar.Placement(frames: [Self.frame(0, 1084, 820, 96)], unplaced: true))
-        #expect(KeyboardBar.placement(in: belowScreen) == KeyboardBar.Placement(frames: [Self.frame(0, 816, 420, 96)], unplaced: true))
+        #expect(KeyboardBar.placement(in: none).isEmpty)
+        #expect(KeyboardBar.placement(in: belowScreen).isEmpty)
+        #expect(KeyboardBar.placement(in: unframedBar) == KeyboardBar.Placement(frames: [Self.frame(0, 816, 420, 96)], unplaced: true))
     }
 
     @Test("a hardware keyboard's bar that is listed is painted where it is, not as a band")
@@ -268,12 +273,12 @@ struct KeyboardBarTests {
         #expect(KeyboardBar.placement(in: android).isEmpty)
     }
 
-    @Test("a field in focus on a screen with no size withholds the capture rather than guess a band")
+    @Test("a field in focus on a screen with no size and no keys paints nothing and withholds nothing")
     func noViewport() {
         let field = FakeUI.node(.textField, id: "note-field", frame: Self.frame(16, 180, 388, 34), state: UIState(focused: true))
         let tree = UITree(platform: .ios, device: "IOS-UDID", roots: [field])
 
-        #expect(KeyboardBar.placement(in: tree) == KeyboardBar.Placement(frames: [nil], unplaced: true))
+        #expect(KeyboardBar.placement(in: tree).isEmpty)
     }
 
     // MARK: - Captures
@@ -333,6 +338,23 @@ struct KeyboardBarTests {
 
         #expect(shot.report.maskedBy == nil)
         #expect(ScreenshotMaskTests.point(shot.image, 5, 502) == ScreenshotMaskTests.white)
+    }
+
+    @Test("a field left in focus after the keyboard went leaves the button at the bottom unpainted, with no maskUnproven")
+    func focusAfterKeyboardWent() async throws {
+        let field = FakeUI.node(.textField, id: "note-field", value: "Dear Av", frame: Self.frame(16, 200, 358, 44), state: UIState(focused: true))
+        let next = FakeUI.node(.button, id: "next-button", label: "Next", frame: Self.frame(16, 780, 358, 50))
+        let backend = try ScreenshotMaskTests.backend([field, next])
+        let capture = ConsoleCapture()
+        let shot = try await Console.$current.withValue(AgentOutputTests.agentConsole(capture)) {
+            try await ScreenshotMaskTests.capture(["--json"], on: backend, environment: [:])
+        }
+        defer { try? FileManager.default.removeItem(atPath: shot.path) }
+
+        #expect(shot.report.maskedBy?[.keyboard] == nil)
+        #expect(shot.report.maskUnproven == nil)
+        #expect(ScreenshotMaskTests.point(shot.image, 195, 805) == ScreenshotMaskTests.white)
+        #expect(!capture.err.contains("maskUnproven"))
     }
 
     @Test("a capture with no keyboard up reads the tree once and paints nothing for it")

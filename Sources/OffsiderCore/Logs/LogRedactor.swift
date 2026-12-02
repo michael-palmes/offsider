@@ -24,6 +24,10 @@ public enum LogRedactor {
         "card number", "routing number", "bank account", "wallet address", "deposit address", "withdrawal address",
         "withdraw address", "destination address",
     ]
+    /// A URL parameter's last name segment that holds a secret there, though too broad for any key: `?auth=`, `?key=`, `X-Amz-Signature=`.
+    static let parameterSegments: Set<String> = ["auth", "sig", "signature", "credential", "session", "sessionid", "sid", "jsessionid", "phpsessid", "hmac"]
+    /// A `key` parameter is a secret alone or after one of these: `?key=`, `access_key=`, `subscription-key=`; `sort_key=` is not.
+    static let keyQualifiers: Set<String> = ["access", "auth", "client", "private", "sas", "secret", "signing", "subscription"]
     static let exemptLastSegments: Set<String> = [
         "id", "ids", "type", "count", "length", "expiry", "expires", "ttl", "verified", "enabled", "required", "valid", "status", "at",
     ]
@@ -37,7 +41,14 @@ public enum LogRedactor {
 
     private static let key = try! NSRegularExpression(pattern: #"(["']?)([A-Za-z][A-Za-z0-9_.-]{0,63})\1[ \t]{0,16}[:=][ \t]{0,16}"#)
     private static let scheme = try! NSRegularExpression(pattern: #"\b(Bearer|Basic)[ \t]{1,16}[A-Za-z0-9._~+/=-]{8,8192}"#)
-    private static let jwt = try! NSRegularExpression(pattern: #"\beyJ[A-Za-z0-9_-]{8,8192}\.eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{0,8192}"#)
+    /// A signed JWT, or an encrypted one's five parts, wherever it starts: after `%3D` or a JSON `\u003d` there is no word boundary.
+    private static let jwt = try! NSRegularExpression(
+        pattern: #"eyJ[A-Za-z0-9_-]{8,8192}\.(?:eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{0,8192}|[A-Za-z0-9_-]{0,8192}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{1,8192}\.[A-Za-z0-9_-]{8,8192})"#
+    )
+    /// A URL query or fragment parameter, plain, percent-encoded once or twice, or JSON-escaped (`\u0026`, `\u003d`): its name, then its value.
+    private static let urlParameter = try! NSRegularExpression(
+        pattern: #"(?:[?&#;]|%(?:25)?(?:3[Ff]|2[63])|\\u00(?:26|3[Ff]))([A-Za-z][A-Za-z0-9_.-]{0,63})(?:=|%(?:25)?3[Dd]|\\u003[Dd])((?:\\/|(?!%(?:25)?(?:2[0236Cc]|3[BbFf]))[^\s?&#;,"'<>\\()\[\]{}|])+)"#
+    )
     private static let email = try! NSRegularExpression(pattern: PersonalData.emailPattern)
     private static let hexAddress = try! NSRegularExpression(pattern: #"\b0x(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{40})\b"#)
     private static let bech32 = try! NSRegularExpression(pattern: #"\b(?:bc1|tb1)[02-9ac-hj-np-z]{11,71}\b"#)
@@ -69,14 +80,13 @@ public enum LogRedactor {
         if keyed {
             result = redactKeyValues(result, count: &count)
             result = replace(scheme, in: result, template: "$1 \(marker)", count: &count)
-            result = replace(jwt, in: result, template: jwtMarker, count: &count)
             result = replace(email, in: result, template: emailMarker, count: &count)
         }
         return (result, count)
     }
 
-    /// Only the value patterns, with no key matching: one-time codes after a keyword, wallet addresses, card numbers and
-    /// recovery phrases. For screen text, where a key such as `password` names nothing.
+    /// Only the value patterns, with no key matching: JWTs, secret URL parameters, one-time codes after a keyword, wallet
+    /// addresses, card numbers and recovery phrases. For screen text, where a key such as `password` names nothing.
     public static func redactValue(_ value: String) -> (text: String, count: Int) {
         let shapes = ValueShapes(value)
         guard shapes.any else { return (value, 0) }
@@ -87,6 +97,12 @@ public enum LogRedactor {
 
     private static func redactValuePatterns(_ text: String, shapes: ValueShapes, count: inout Int) -> String {
         var result = text
+        if shapes.jwtStart {
+            result = replace(jwt, in: result, template: jwtMarker, count: &count)
+        }
+        if shapes.urlParameter {
+            result = redactURLParameters(result, count: &count)
+        }
         if shapes.longToken {
             result = replace(hexAddress, in: result, template: addressMarker, count: &count)
             result = replace(bech32, in: result, template: addressMarker, count: &count)
@@ -125,8 +141,12 @@ public enum LogRedactor {
         var wordRun = false
         /// Twelve or more quoted lowercase words of 3 to 8 letters, comma separated: a recovery phrase logged as a list.
         var listRun = false
+        /// `eyJ`, the start of a JWT.
+        var jwtStart = false
+        /// One of `?&#;%\` and an `=`, `%3D`, `%253D` or `\u003d`: a URL parameter.
+        var urlParameter = false
 
-        var any: Bool { longToken || cardRun || codeRun || wordRun || listRun }
+        var any: Bool { longToken || cardRun || codeRun || wordRun || listRun || jwtStart || urlParameter }
 
         init(_ text: String) {
             var alnum = 0
@@ -152,7 +172,18 @@ public enum LogRedactor {
             var quotedBad = false
             var listed = 0
             var comma = false
+            var before: (UInt8, UInt8) = (0, 0)
+            var opener = false
+            var equals = false
             for byte in text.utf8 {
+                if byte == 0x4A, before == (0x65, 0x79) { jwtStart = true }
+                switch byte {
+                case 0x3F, 0x26, 0x23, 0x3B, 0x25, 0x5C: opener = true
+                case 0x3D: equals = true
+                case 0x44, 0x64: if before.1 == 0x33, [0x25, 0x30, 0x35].contains(before.0) { equals = true }
+                default: break
+                }
+                before = (before.1, byte)
                 if let open = quote {
                     if byte == open {
                         if (3...8).contains(quotedLetters), !quotedBad {
@@ -208,6 +239,7 @@ public enum LogRedactor {
             }
             endWord(false)
             if consecutive == 6 { codeRun = true }
+            urlParameter = opener && equals
         }
     }
 
@@ -251,6 +283,39 @@ public enum LogRedactor {
         case 6: return length >= 16 && (prefix(4) == 6011 || prefix(2) == 65 || prefix(2) == 62 || (644...649).contains(prefix(3)))
         default: return false
         }
+    }
+
+    /// Whether a URL parameter holds a secret: any key `isSensitive` names, plus `auth`, `key`, `sig`, `signature`, session ids
+    /// and an OAuth `code`; `token_type`, `client_id` and `code_challenge` do not.
+    public static func isSecretParameter(_ name: String) -> Bool {
+        if isSensitive(key: name) { return true }
+        let segments = self.segments(of: name)
+        guard let last = segments.last else { return false }
+        if segments == ["code"] { return true }
+        if last == "id", segments.count > 1 { return ["session", "sid"].contains(segments[segments.count - 2]) }
+        if last == "key" { return segments.count == 1 || keyQualifiers.contains(segments[segments.count - 2]) }
+        return parameterSegments.contains(last)
+    }
+
+    /// Replaces the value of every secret URL parameter, leaving its name, its separator and the rest of the URL.
+    private static func redactURLParameters(_ text: String, count: inout Int) -> String {
+        let source = text as NSString
+        let matches = urlParameter.matches(in: text, range: NSRange(location: 0, length: source.length))
+        guard !matches.isEmpty else { return text }
+        let output = NSMutableString()
+        var cursor = 0
+        for match in matches {
+            let value = match.range(at: 2)
+            guard isSecretParameter(source.substring(with: match.range(at: 1))),
+                  !["true", "false", "null", "undefined"].contains(source.substring(with: value)) else { continue }
+            output.append(source.substring(with: NSRange(location: cursor, length: value.location - cursor)))
+            output.append(marker)
+            cursor = value.location + value.length
+            count += 1
+        }
+        guard cursor > 0 else { return text }
+        output.append(source.substring(from: cursor))
+        return output as String
     }
 
     /// Whether a key such as `accessToken`, `refresh_token` or `x-api-key` names a secret; `tokenType` and `emailVerified` do not.

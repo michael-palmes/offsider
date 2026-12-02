@@ -239,6 +239,20 @@ struct DescribeUIRedactionTests {
         #expect(output.hasSuffix("# redacted: 2 values\n"))
     }
 
+    @Test("a JWT and a secret URL parameter in a label or value are redacted with no key naming them")
+    func urlTokensRedacted() async throws {
+        let tree = FakeUI.tree([
+            FakeUI.node(.text, id: "debug-url", label: "https://example.com/feed?auth=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGF5Z3JvdW5kIn0.ZmFrZS1zaWc&lang=en", frame: FakeUI.frame(20, 100, 350, 30)),
+            FakeUI.node(.textField, id: "link-field", label: "Link", value: "https://example.com/reset?key=fake-key-42", frame: FakeUI.frame(20, 150, 350, 44)),
+        ])
+        let fixture = try TreeCacheFixture()
+        let output = try await fixture.run { try await Self.describe(["--format", "text"], on: FakeDeviceBackend(trees: [tree])) }
+
+        #expect(output.contains(#"text "https://example.com/feed?auth=[redacted jwt]&lang=en" id=debug-url"#))
+        #expect(output.contains(#"id=link-field value="https://example.com/reset?key=[redacted]""#))
+        #expect(!output.contains("eyJ") && !output.contains("fake-key-42"))
+    }
+
     @Test("JSON carries redacted and revealed counts only when something was hidden")
     func jsonCounts() async throws {
         let fixture = try TreeCacheFixture()
