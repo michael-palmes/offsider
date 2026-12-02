@@ -66,7 +66,6 @@ enum AmbientMasks {
     /// The config's and the caller's run masks for the elements a message names; none when the file cannot be used.
     nonisolated static func outputMask() -> TreeValueMask {
         var plan = (try? MaskConfigs.current())?.config.plan ?? .none
-        // A run.json that cannot be read gives the default masks here, as a message cannot fail; captures and trees refuse it.
         let run: RunMasks?
         do {
             run = try EvidenceRecorder.ambientMasks()

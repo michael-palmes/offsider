@@ -108,7 +108,6 @@ enum RunRegistry {
             } catch {
                 throw unavailable("OFFSIDER_RUN names \(path), which cannot be used as a run folder: \(OffsiderCommand.message(for: error)).")
             }
-            // Never the default masks in place of a run.json that cannot be read: its masks may name ids.
             guard let state = try folderState(folder) else { return ActiveRun(folder: folder, masks: .defaults, record: nil) }
             return state.stoppedAt == nil ? ActiveRun(folder: folder, masks: state.masks, record: nil) : nil
         case .none:
@@ -121,7 +120,6 @@ enum RunRegistry {
                 }
                 guard let found else { return nil }
                 guard found.isExpired(at: environment.now()) else { return ActiveRun(folder: try trusted(found), masks: found.masks, record: found) }
-                // Its record goes, so the session's run with no device, if any, is found next.
                 expire(found, in: environment)
             }
             return nil
@@ -243,7 +241,6 @@ enum RunRegistry {
         guard case .none = environment.override else {
             return try startLocked(path, label: label, masks: masks, explicit: explicit, lasting: lasting, devices: devices, in: environment)
         }
-        // The private runs folder itself is the lock, so no lock file sits among the records.
         let lock = Darwin.open(try environment.runsDirectory(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard lock >= 0 else { throw unavailable("Could not lock this user's run records (open failed, errno \(errno)).") }
         defer { Darwin.close(lock) }

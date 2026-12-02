@@ -18,8 +18,8 @@ struct RunCommand: AsyncParsableCommand {
         its folder is never deleted. A folder `run start` creates gets a .gitignore of `*` and a .metadata_never_index, so Spotlight \
         leaves its captures out of its index. The one exception: `screenshot --mask-skip-beneath` leaves the run's email and id matches unpainted on a \
         screen beneath a page; password fields always stay masked. OFFSIDER_RUN=off records nothing, and says so once beside a run; OFFSIDER_RUN=<dir> \
-        records into <dir> whatever the session, with the default masks unless `run start` set others there, so \
-        `OFFSIDER_RUN=<dir> offsider run start <dir> --mask-id <id>` prepares a folder alone. `run start <dir> --device <id>` \
+        records into <dir> whatever the session, with the default masks unless `run start` set others there, so `run start <dir> \
+        --mask-id <id>` under that variable prepares a folder alone. `run start <dir> --device <id>` \
         (repeatable) binds the run to those devices: their captures go to it, and other devices' to the session's run with no \
         --device, if one is live. A device is in at most one live run of the session.
         """,
