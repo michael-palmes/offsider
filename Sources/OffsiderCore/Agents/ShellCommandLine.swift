@@ -25,6 +25,8 @@ public struct ShellCommandLine: Equatable, Sendable {
         public var assignments: [(name: String, value: Word)] = []
         public var words: [Word] = []
         public var redirections: [Redirection] = []
+        /// The operator before it, such as `|`, `&&` or `;`; empty for the first command.
+        public var joinedBy = ""
 
         public static func == (lhs: Command, rhs: Command) -> Bool {
             lhs.words == rhs.words && lhs.redirections == rhs.redirections
@@ -133,6 +135,7 @@ public struct ShellCommandLine: Equatable, Sendable {
             guard pendingRedirection == nil, !dangling || !current.isEmpty else { return nil }
             if !current.isEmpty {
                 settle(current, next: "")
+                current.joinedBy = previous
                 commands.append(current)
             }
             return commands
@@ -143,6 +146,7 @@ public struct ShellCommandLine: Equatable, Sendable {
             guard pendingRedirection == nil else { return false }
             if current.isEmpty { return !strict }
             settle(current, next: next)
+            current.joinedBy = previous
             commands.append(current)
             current = Command()
             dangling = false

@@ -146,6 +146,69 @@ struct AgentHookPolicyTests {
         #expect(Self.decide(line) == expected)
     }
 
+    static let tree = "offsider describe-ui --json --device \(simulator)"
+
+    @Test("a filter piped from an Offsider command, reading only that output, keeps the allow", arguments: [
+        "\(tree) | jq '.[0]'",
+        "\(tree) | jq -r '.[] | .id' | head -n 5",
+        "\(tree) | jq -c --arg id go '.[] | select(.id == $id) | .env'",
+        "offsider devices --json | grep -i booted | wc -l",
+        "offsider logs --device \(simulator) | tail -n 20",
+        "offsider logs --device \(simulator) 2>&1 | grep -v -e noise -e chatter | head -3",
+        "offsider logs --device \(simulator) | grep -c -m 5 error",
+        "offsider devices | cut -d' ' -f1,3",
+        "offsider devices | tr -s ' '",
+        "offsider devices |& head -1",
+        "offsider devices | tail -n +2 | head -20",
+    ])
+    func pipeFiltersPass(line: String) {
+        #expect(Self.decide(line) == .allow)
+    }
+
+    @Test("a filter that is not reading an Offsider command's output, or that could read a file, leaves the line to Claude Code and is never refused", arguments: [
+        "offsider devices; head notes.txt",
+        "offsider devices && grep token notes.txt",
+        "offsider devices || tail notes.txt",
+        "offsider devices; tr a b",
+        "head notes.txt | offsider type --stdin --device \(simulator)",
+        "\(tree) | head notes.txt",
+        "\(tree) | tail -n 5 notes.txt",
+        "\(tree) | grep token notes.txt",
+        "\(tree) | grep -e token notes.txt",
+        "\(tree) | grep -f patterns.txt",
+        "\(tree) | grep --file=patterns.txt",
+        "\(tree) | grep -r token .",
+        "\(tree) | grep -i token -",
+        "\(tree) | grep token < notes.txt",
+        "\(tree) | grep token ~",
+        "\(tree) | jq . notes.json",
+        "\(tree) | jq --slurpfile a notes.json .",
+        "\(tree) | jq --rawfile a notes.txt .",
+        "\(tree) | jq -f filter.jq",
+        "\(tree) | jq --from-file filter.jq",
+        "\(tree) | jq -L lib .",
+        "\(tree) | jq 'import \"a\" as a; .'",
+        "\(tree) | jq 'include \"a\"; .'",
+        "\(tree) | jq -n env",
+        "\(tree) | jq '$ENV.HOME'",
+        "\(tree) | jq --args . notes.json",
+        "\(tree) | wc -l notes.txt",
+        "\(tree) | cut -d, -f1 notes.csv",
+        "\(tree) | cut -f1 --output-delimiter=x",
+        "\(tree) | tail -f",
+        "cat notes.txt | grep token | offsider type --stdin --device \(simulator)",
+        "\(tree) | cat notes.txt | head -1",
+        "\(tree) | ./head -n 1",
+        "\(tree) | bin/jq .",
+        "offsider devices; ./true",
+        "./sleep 1; offsider devices",
+        "offsider devices && tools/cd",
+    ])
+    func pipeFiltersReadingFilesAreLeft(line: String) {
+        #expect(Self.decide(line) == .none)
+        #expect(Self.decide(line, unattended: true) == .none, "the hook only ever takes prompts away")
+    }
+
     @Test("a line the hook cannot read is never allowed: Claude Code decides while someone can answer, and it is refused when nobody can", arguments: [
         "offsider tap --device \"$UDID\"",
         "OFFSIDER_DEVICE=$UDID offsider tap",
@@ -385,6 +448,8 @@ struct ShellCommandLineTests {
     func separators() {
         #expect(words("a && b || c; d | e |& f & g\nh") == [["a"], ["b"], ["c"], ["d"], ["e"], ["f"], ["g"], ["h"]])
         #expect(words("a # b && c") == [["a"]])
+        #expect(ShellCommandLine.parse("a && b || c; d | e |& f & g\nh")?.commands.map(\.joinedBy) == ["", "&&", "||", ";", "|", "|&", "&", "\n"])
+        #expect(ShellCommandLine.parse("a |\n\n b")?.commands.map(\.joinedBy) == ["", "|"], "a newline after a pipe keeps the pipe")
     }
 
     @Test("assignments and redirections are kept apart from the words")

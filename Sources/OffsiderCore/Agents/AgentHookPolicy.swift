@@ -66,7 +66,10 @@ public enum AgentHookPolicy {
     public static let watchedTools = ["offsider", "adb", "devicectl"]
 
     /// Commands that never change anything and may share a line with Offsider in a pipe or a list.
-    static let benign: Set<String> = ["cd", "sleep", "true", ":", "jq", "head", "tail", "grep", "wc", "cut", "tr"]
+    static let benign: Set<String> = ["cd", "sleep", "true", ":"]
+
+    /// Filters that keep the allow only as a pipe stage reading an Offsider command's output, with no file to read.
+    static let pipeFilters: Set<String> = ["jq", "head", "tail", "grep", "wc", "cut", "tr"]
 
     /// Prefixes a command may carry without losing the hook's allow; anything else leaves the call to Claude Code.
     static let safeAssignments: Set<String> = ["OFFSIDER_WAIT_LOCK", "OFFSIDER_TIMINGS", "OFFSIDER_LEASE", "OFFSIDER_DEVICE", "OFFSIDER_MASK_SECURE", "OFFSIDER_OUTPUT"]
@@ -96,7 +99,7 @@ public enum AgentHookPolicy {
         ShellCommandLine.Resolving(resolvable: { lineLocal($0, context: context) }, keepsVariables: { command in
             guard let name = command.words.first, !name.expands else { return false }
             let tool = (name.text as NSString).lastPathComponent
-            return tool == "offsider" || tool == "adb" || tool == "devicectl" || tool == "xcrun" || benign.contains(tool) && tool != "cd"
+            return tool == "offsider" || tool == "adb" || tool == "devicectl" || tool == "xcrun" || benign.contains(tool) && tool != "cd" || pipeFilters.contains(tool)
         })
     }
 
@@ -114,7 +117,7 @@ public enum AgentHookPolicy {
         var denial: String?
         var asking: String?
         var allows = true
-        for command in parsed.commands {
+        for (index, command) in parsed.commands.enumerated() {
             guard let name = command.words.first else {
                 if !setsOnlyLocals(command, context: context) { allows = false }
                 continue
@@ -145,7 +148,8 @@ public enum AgentHookPolicy {
                 allows = false
                 if context.unattended { denial = denial ?? rawToolReason("devicectl", Array(command.words.drop { $0.text != "devicectl" }.dropFirst())) }
             default:
-                if !(tool.map(benign.contains) ?? false) || !command.assignments.isEmpty || !safeRedirections(command) { allows = false }
+                let harmless = !name.text.contains("/") && (tool.map { benign.contains($0) || pipeFilter($0, command, readsOffsider: readsOffsiderOutput(index, parsed.commands)) } ?? false)
+                if !harmless || !command.assignments.isEmpty || !safeRedirections(command) { allows = false }
             }
         }
         if let denial { return Verdict(.deny, reason: denial, judged: judged) }
@@ -154,6 +158,188 @@ public enum AgentHookPolicy {
         }
         guard allows, !judged.isEmpty else { return Verdict(.none, judged: judged) }
         return Verdict(.allow, reason: "Offsider's own checks cover this command.", judged: judged)
+    }
+
+    // MARK: Pipe filters
+
+    static func readsOffsiderOutput(_ index: Int, _ commands: [ShellCommandLine.Command]) -> Bool {
+        var stage = index
+        while stage > 0, ["|", "|&"].contains(commands[stage].joinedBy) {
+            stage -= 1
+            if let name = commands[stage].words.first, !name.expands, (name.text as NSString).lastPathComponent == "offsider" { return true }
+        }
+        return false
+    }
+
+    static func pipeFilter(_ tool: String, _ command: ShellCommandLine.Command, readsOffsider: Bool) -> Bool {
+        guard readsOffsider, pipeFilters.contains(tool), !command.words.contains(where: \.expands) else { return false }
+        let args = command.words.dropFirst().map(\.text)
+        switch tool {
+        case "head": return countFilter(args, signed: false)
+        case "tail": return countFilter(args, signed: true)
+        case "grep": return grepFilter(args)
+        case "jq": return jqFilter(args)
+        case "wc": return args.allSatisfy { $0.count > 1 && $0.hasPrefix("-") && $0.dropFirst().allSatisfy { "lwcm".contains($0) } }
+        case "cut": return cutFilter(args)
+        case "tr": return true
+        default: return false
+        }
+    }
+
+    static func isDigit(_ character: Character) -> Bool {
+        character.isASCII && character.isNumber
+    }
+
+    static func isCount(_ text: Substring, signed: Bool) -> Bool {
+        let digits = signed && (text.hasPrefix("+") || text.hasPrefix("-")) ? text.dropFirst() : text
+        return !digits.isEmpty && digits.allSatisfy(isDigit)
+    }
+
+    static func countFilter(_ args: [String], signed: Bool) -> Bool {
+        var index = 0
+        while index < args.count {
+            let word = args[index]
+            if word == "-n" || word == "-c" {
+                guard index + 1 < args.count, isCount(Substring(args[index + 1]), signed: signed) else { return false }
+                index += 2
+                continue
+            }
+            let attached = (word.hasPrefix("-n") || word.hasPrefix("-c")) && isCount(word.dropFirst(2), signed: signed)
+            guard attached || word.hasPrefix("-") && isCount(word.dropFirst(), signed: false) else { return false }
+            index += 1
+        }
+        return true
+    }
+
+    static let grepSwitches: Set<Character> = ["c", "E", "F", "h", "H", "i", "l", "L", "n", "o", "q", "s", "v", "w", "x"]
+    static let grepLongSwitches: Set<String> = [
+        "--count", "--extended-regexp", "--fixed-strings", "--no-filename", "--with-filename", "--ignore-case", "--files-with-matches", "--files-without-match",
+        "--line-number", "--only-matching", "--quiet", "--silent", "--no-messages", "--invert-match", "--word-regexp", "--line-regexp",
+    ]
+    static let grepLongCounts: Set<String> = ["--max-count", "--after-context", "--before-context", "--context"]
+
+    static func grepFilter(_ args: [String]) -> Bool {
+        var patterns = 0
+        var operands = 0
+        var index = 0
+        while index < args.count {
+            let word = args[index]
+            index += 1
+            if operands > 0 || word == "-" || !word.hasPrefix("-") {
+                operands += 1
+                continue
+            }
+            if word == "--" {
+                operands += args.count - index
+                break
+            }
+            if word.hasPrefix("--") {
+                let parts = word.split(separator: "=", maxSplits: 1).map(String.init)
+                if parts.count == 1, grepLongSwitches.contains(word) { continue }
+                if parts.count == 2, parts[0] == "--regexp" { patterns += 1; continue }
+                if parts.count == 2, grepLongCounts.contains(parts[0]), isCount(Substring(parts[1]), signed: false) { continue }
+                return false
+            }
+            let letters = Array(word.dropFirst())
+            for (offset, letter) in letters.enumerated() {
+                if grepSwitches.contains(letter) { continue }
+                guard "emABC".contains(letter) else { return false }
+                let rest = String(letters[(offset + 1)...])
+                let value: String
+                if rest.isEmpty {
+                    guard index < args.count else { return false }
+                    value = args[index]
+                    index += 1
+                } else {
+                    value = rest
+                }
+                if letter == "e" { patterns += 1 } else if !isCount(Substring(value), signed: false) { return false }
+                break
+            }
+        }
+        return patterns > 0 ? operands == 0 : operands == 1
+    }
+
+    static let jqLetters: Set<Character> = ["r", "j", "c", "e", "s", "n", "a", "S", "M", "C", "R"]
+    static let jqSwitches: Set<String> = [
+        "--raw-output", "--raw-output0", "--join-output", "--compact-output", "--exit-status", "--slurp", "--null-input", "--ascii-output", "--sort-keys",
+        "--monochrome-output", "--color-output", "--tab", "--raw-input", "--seq", "--stream", "--unbuffered",
+    ]
+    /// Builtins and keywords that read the environment or load modules from disk.
+    static let jqReaders: Set<String> = ["env", "$ENV", "import", "include", "modulemeta", "get_search_list"]
+
+    static func jqFilter(_ args: [String]) -> Bool {
+        var filters: [String] = []
+        var index = 0
+        var endOfOptions = false
+        while index < args.count {
+            let word = args[index]
+            index += 1
+            if endOfOptions || word == "-" || !word.hasPrefix("-") {
+                filters.append(word)
+                continue
+            }
+            if word == "--" {
+                endOfOptions = true
+            } else if word == "--arg" || word == "--argjson" {
+                guard index + 1 < args.count else { return false }
+                index += 2
+            } else if word == "--indent" {
+                guard index < args.count, isCount(Substring(args[index]), signed: false) else { return false }
+                index += 1
+            } else if word.hasPrefix("--") {
+                guard jqSwitches.contains(word) else { return false }
+            } else {
+                guard word.dropFirst().allSatisfy(jqLetters.contains) else { return false }
+            }
+        }
+        guard filters.count <= 1 else { return false }
+        return filters.first.map { !jqReadsOutside($0) } ?? true
+    }
+
+    static func jqReadsOutside(_ filter: String) -> Bool {
+        let scalars = Array(filter.unicodeScalars)
+        let isStart = { (scalar: Unicode.Scalar) in scalar == "_" || scalar.isASCII && scalar.properties.isAlphabetic }
+        var index = 0
+        while index < scalars.count {
+            guard isStart(scalars[index]) else {
+                index += 1
+                continue
+            }
+            let start = index
+            while index < scalars.count, isStart(scalars[index]) || ("0"..."9").contains(scalars[index]) { index += 1 }
+            let name = String(String.UnicodeScalarView(scalars[start..<index]))
+            let before = start > 0 ? scalars[start - 1] : " "
+            if before == "." { continue }
+            if jqReaders.contains(before == "$" ? "$" + name : name) { return true }
+        }
+        return false
+    }
+
+    static func cutFilter(_ args: [String]) -> Bool {
+        var index = 0
+        while index < args.count {
+            let word = args[index]
+            index += 1
+            guard word.count > 1, word.hasPrefix("-"), word != "--" else { return false }
+            let letters = Array(word.dropFirst())
+            for (offset, letter) in letters.enumerated() {
+                if letter == "s" || letter == "n" { continue }
+                guard "dfcb".contains(letter) else { return false }
+                let rest = String(letters[(offset + 1)...])
+                let value: String
+                if rest.isEmpty {
+                    guard index < args.count else { return false }
+                    value = args[index]
+                    index += 1
+                } else {
+                    value = rest
+                }
+                if letter != "d", value.isEmpty || !value.allSatisfy({ isDigit($0) || $0 == "," || $0 == "-" }) { return false }
+                break
+            }
+        }
+        return true
     }
 
     // MARK: Offsider commands
