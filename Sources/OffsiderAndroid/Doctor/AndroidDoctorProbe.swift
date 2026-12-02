@@ -236,6 +236,8 @@ public struct AndroidDoctorProbe {
             if facts.isPhysical {
                 facts.adbAuthorisationTimeout = AndroidAwakeState.value(of: "adb_allowed_connection_time", in: result.stdoutText)
                 facts.automaticUpdatesDisabled = AndroidAwakeState.value(of: "ota_disable_automatic_update", in: result.stdoutText)
+                facts.batteryLevel = AndroidAwakeState.value(of: "battery_level", in: result.stdoutText).flatMap { Int($0) }
+                facts.batteryTenthsCelsius = AndroidAwakeState.value(of: "battery_temperature", in: result.stdoutText).flatMap { Int($0) }
             }
         }
         if let listing = try? await client.deviceQuery("reverse:list-forward", on: serial) {
