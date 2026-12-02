@@ -136,6 +136,16 @@ public struct DeviceLeaseStore: Sendable {
         }
     }
 
+    /// Removes the lease only if, read again under its lock, it is still `expected`; a lease that replaced it stays.
+    public func remove(platform: DevicePlatform, key: String, ifStill expected: DeviceLease, now: Date = Date()) -> Bool {
+        let name = Self.fileName(platform: platform, key: key)
+        return (try? locked(name) { directory in
+            guard liveLease(named: name, now: now, locked: true) == expected else { return false }
+            unsafe unlink((directory as NSString).appendingPathComponent(name))
+            return true
+        }) ?? false
+    }
+
     /// Removes the device's lease only if, read again under its lock, it has expired; a fresh lease that replaced the one a reader saw stays.
     func removeExpired(named name: String, now: Date) {
         _ = try? locked(name) { directory in

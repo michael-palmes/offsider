@@ -102,7 +102,7 @@ struct ListDevices: AsyncParsableCommand, RunsWithoutSubcommand {
     }
 
     @MainActor
-    private static func listDevices(platform: DevicePlatform?, logger: OffsiderLogger) async throws -> (devices: [DeviceSummary], skipped: [ListingSkip]) {
+    static func listDevices(platform: DevicePlatform?, logger: OffsiderLogger) async throws -> (devices: [DeviceSummary], skipped: [ListingSkip]) {
         let backends = DeviceRouter.allBackends(logger: logger).filter { platform == nil || $0.platform == platform }
         var skipped: [ListingSkip] = []
         let devices = try await collect(from: backends, platformFilter: platform) { skipped.append($0) }

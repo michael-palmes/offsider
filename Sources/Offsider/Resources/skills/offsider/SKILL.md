@@ -9,7 +9,7 @@ Offsider drives iOS Simulators, Android Emulators and USB phones and iPads: it r
 ## Every session
 
 1. `offsider devices` finds it: simulators, iPhones and iPads by UDID, emulators and Android phones by serial, shut-down AVDs by name; `--json` adds `kind` and `connection` (`guide android`). Add a `physical` one: `offsider devices add --plan --json` has the user's command. Drive an added test device freely (ask if several); any other only when they name it, in words (`guide ios-device`).
-2. Boot with `offsider boot <AVD, simulator name or UDID>` (`--headless` hides an emulator): it waits and prints the ID. `offsider shutdown <name>` stops it. Never run `emulator -port` or `-grpc`.
+2. Boot with `offsider boot <AVD, simulator name or UDID>` (`--headless` hides an emulator): it waits and prints the ID. Never run `emulator -port` or `-grpc`.
 3. Run `offsider doctor --device <DEVICE_ID> --json` first and when input is ignored: 3 means warnings and 4 means failures; follow each `hint` (`guide errors`). Before a run alone: `doctor --unattended`.
 4. One plain `offsider` call per Bash call, with `--device <DEVICE_ID>`: no raw `adb` or `devicectl` (they prompt even in Auto), `cd`, exports, pipes or wrappers (`guide auto-mode`).
 5. If the repository has an `OFFSIDER.md`, read `offsider guide --project .` first.
@@ -35,7 +35,7 @@ offsider assert --id <id> --has-value <text> --device <DEVICE_ID>
 ## Rules
 
 - Wait on a condition: `wait --id`, `--gone` (`--stable-for`), `--has-value`, `--settled` (`--ignore-values` for ticking text, `--ignore-id` or `--ignore-region` for a live chart). Never tap to pass time.
-- `type` adds to the focused field. Tap the field (or pass `--into-id <id>`, `--nth` for twins), then `type --replace 'text'` sets it exactly (`''` clears it); a trailing newline presses Return; single quotes inline, `--stdin` or `--file` for shell-sensitive text; `keyboard hide` if it covers a target (`guide selectors`).
+- `type` adds to the focused field. Tap the field (or pass `--into-id <id>`, `--nth` for twins), then `type --replace 'text'` sets it exactly (`''` clears it); a trailing newline presses Return; single quotes inline, `--stdin` or `--file` for shell-sensitive text; `keyboard hide` if it covers one (`guide selectors`).
 - Secure fields read as bullets, one per character: find them by `--id` or `--label`, not `--value`. Secrets use `login` (sign-up: `--fill password`) or `type --stdin`, never arguments; screenshots mask password fields, keyboard text and what `offsider.mask.json` names (`guide screenshots`).
 - `run start <dir>` numbers screenshots and logs, masking passwords and emails (`guide evidence`).
 - `tap --verify` on a button, link or menu item sends once: a late effect plus a retry acts twice.
@@ -83,4 +83,4 @@ Input commands take `--json` (`guide verify`); a failure prints `exitCode` and `
 
 - Every command and flag is real.
 - Outcomes that matter were checked: `assert`, `wait`, `--verify` or a region compare.
-- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID>` ran before Appium or Maestro.
+- Any run was stopped with `run stop`; `session stop --device <DEVICE_ID>` ran before Appium or Maestro; `--shutdown --release-lease` ends a check.
