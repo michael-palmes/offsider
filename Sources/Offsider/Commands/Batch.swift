@@ -306,7 +306,7 @@ struct Batch: AsyncParsableCommand {
                 detail = result.detail
                 output.report(result)
                 if let unmet = result.unmet {
-                    failure = .init(error: ErrorPayload(reason: .conditionNotMet, message: unmet))
+                    failure = .init(error: ErrorPayload(reason: result.unmetReason, message: unmet))
                 }
             }
         } catch {

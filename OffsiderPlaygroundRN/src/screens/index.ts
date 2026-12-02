@@ -23,6 +23,7 @@ import { LiveChartTestScreen } from './LiveChartTestScreen';
 import { LiveTickerTestScreen } from './LiveTickerTestScreen';
 import { LongScrollTestScreen } from './LongScrollTestScreen';
 import { GapTabsTestScreen } from './GapTabsTestScreen';
+import { GoneMaskTestScreen } from './GoneMaskTestScreen';
 import { MaskRuleTestScreen } from './MaskRuleTestScreen';
 import { MaskSheetTestScreen } from './MaskSheetTestScreen';
 import { ModalNavigationTestScreen } from './ModalNavigationTestScreen';
@@ -83,6 +84,7 @@ export const screens: Record<RouteId, ComponentType> = {
   'sticky-footer-test': StickyFooterTestScreen,
   'parked-sheet-test': ParkedSheetTestScreen,
   'mask-sheet-test': MaskSheetTestScreen,
+  'gone-mask-test': GoneMaskTestScreen,
   'mask-rule-test': MaskRuleTestScreen,
   'gap-tabs-test': GapTabsTestScreen,
   'stack-test': StackTestScreen,

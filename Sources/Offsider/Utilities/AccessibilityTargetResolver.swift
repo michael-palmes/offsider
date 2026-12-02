@@ -77,6 +77,25 @@ indirect enum AccessibilityQuery {
         }
     }
 
+    /// Whether `node` could match were its hidden text any text of that shape, never judged on the text; `countsFields: false` leaves a masked text field to `--value` alone.
+    func couldMatch(_ node: UINode, hidden: (label: HiddenText, value: HiddenText), pattern: SpanPattern?, countsFields: Bool = true) -> Bool {
+        switch self {
+        case .id(let value):
+            return node.normalizedID == value || node.normalizedID?.hasSuffix(":id/" + value) == true
+        case .label(let value):
+            guard hidden.label.isHidden else { return matches(node) }
+            return (countsFields || !node.role.isTextInput) && hidden.label.couldEqual(value, pattern: pattern)
+        case .labelContains(let value):
+            guard hidden.label.isHidden else { return matches(node) }
+            return (countsFields || !node.role.isTextInput) && hidden.label.couldContain(value, pattern: pattern)
+        case .value(let value):
+            return hidden.value.isHidden ? !node.isSecure && hidden.value.couldEqual(value) : matches(node)
+        case .all(let primary, let refinements):
+            return primary.couldMatch(node, hidden: hidden, pattern: pattern)
+                && refinements.allSatisfy { $0.couldMatch(node, hidden: hidden, pattern: pattern) }
+        }
+    }
+
     var selectorDescription: String {
         guard case .all(let primary, let refinements) = self else {
             return "\(kind) '\(rawValue)'"
@@ -227,7 +246,7 @@ enum NearMissPhrase {
 
 enum ElementResolutionError: LocalizedError, UserFacingError, OffsiderFailure {
     /// `candidates` are the elements behind `suggestions`.
-    /// `maskHidesField`: a mask hides the field this selector reads on some element here, so those were never compared.
+    /// `maskHidesField`: a mask hides the field this selector reads on an element of the front page that could match, so those were never compared.
     case notFound(kind: String, value: String, suggestions: [SelectorText.NearMatch] = [], candidates: [MatchSummary] = [], maskHidesField: Bool = false)
     case filteredByElementType(kind: String, value: String, elementType: String, roles: [UIRole], candidates: [MatchSummary] = [])
     case offScreen(selector: String, frames: [UIFrame], viewport: UIFrame)
@@ -389,8 +408,23 @@ struct SelectorCandidates {
     let viewport: UIFrame?
     /// True when only the folded comparison (quotes, spaces, invisible marks) found the matches.
     let folded: Bool
-    /// The masks hide the field this selector reads on some element, so those were never compared; says nothing of their text.
-    var maskHidesField = false
+    /// A mask hides the field this selector reads on an element of the front page that passes `--element-type` and could match by the hidden text's shape, so a miss proves nothing; says nothing of the text.
+    var maskHidesField: Bool { maskReach.noted }
+    var maskReach = MaskReach()
+
+    /// Where elements a mask may hide a match on lie, by whether they are on screen.
+    struct MaskReach: Equatable {
+        /// For `--gone`, which leaves a masked text field to `--value`.
+        var onScreen = false
+        var offScreen = false
+        /// For the note on a miss, which counts a masked text field too.
+        var noted = false
+        /// Pre-order indexes of the on-screen ones, for a hit-test to judge as it judges a match.
+        var onScreenIndexes: [Int] = []
+
+        func reaches(allowingOffscreen: Bool) -> Bool { onScreen || (allowingOffscreen && offScreen) }
+    }
+
 }
 
 struct AccessibilityTargetResolver {
@@ -413,26 +447,28 @@ struct AccessibilityTargetResolver {
         roots: [UINode],
         query: AccessibilityQuery,
         elementType: String?,
-        masks: TreeValueMask? = OutputMasks.current.mask
+        masks: TreeValueMask? = OutputMasks.current.mask,
+        front: FrontReading? = nil
     ) -> SelectorCandidates {
         let masked = (query.readsLabel || query.readsValue) ? masks.flatMap { MaskedFields.of(roots, mask: $0) } : nil
-        return candidates(roots: roots, query: query, elementType: elementType, masked: masked)
+        return candidates(roots: roots, query: query, elementType: elementType, masked: masked, front: front)
     }
 
-    private static func candidates(roots: [UINode], query: AccessibilityQuery, elementType: String?, masked: MaskedFields?) -> SelectorCandidates {
+    private static func candidates(roots: [UINode], query: AccessibilityQuery, elementType: String?, masked: MaskedFields?, front: FrontReading? = nil) -> SelectorCandidates {
         var elements = roots.flatMap { $0.flattened() }
-        var hidden = false
+        var reach = SelectorCandidates.MaskReach()
         if let masked, masked.labels.count == elements.count {
-            let kept = elements.indices.filter { !query.readsHidden((masked.labels[$0], masked.values[$0])) }
-            hidden = kept.count < elements.count
-            elements = kept.map { elements[$0] }
+            let hidden = elements.indices.filter { query.readsHidden((masked.labels[$0], masked.values[$0])) }
+            reach = maskReach(of: hidden, in: elements, roots: roots, query: query, elementType: elementType, masked: masked, reading: front)
+            let dropped = Set(hidden)
+            elements = elements.indices.filter { !dropped.contains($0) }.map { elements[$0] }
         }
         if case .all(let primary, let refinements) = query {
             let found = candidates(roots: roots, query: primary, elementType: elementType, masked: nil)
             let allowed = { (node: UINode) in elements.contains { $0.isSameElement(as: node) } }
             let refine = { (nodes: [UINode]) in nodes.filter { node in allowed(node) && refinements.allSatisfy { $0.matches(node) } } }
             var refined = SelectorCandidates(matches: refine(found.matches), onScreen: refine(found.onScreen), viewport: found.viewport, folded: false)
-            refined.maskHidesField = hidden
+            refined.maskReach = reach
             return refined
         }
         if let elementType {
@@ -454,8 +490,36 @@ struct AccessibilityTargetResolver {
         let viewport = UITree.viewport(in: roots)
         let onScreen = viewport.map { viewport in matches.filter { $0.frame?.isVisible(in: viewport) == true } } ?? matches
         var found = SelectorCandidates(matches: matches, onScreen: onScreen, viewport: viewport, folded: folded)
-        found.maskHidesField = hidden
+        found.maskReach = reach
         return found
+    }
+
+    /// Where the hidden elements at `hidden` that could match lie: only those that pass `--element-type` and are on the front page count, and the hidden text's shape decides, never its content.
+    private static func maskReach(
+        of hidden: [Int], in elements: [UINode], roots: [UINode], query: AccessibilityQuery, elementType: String?, masked: MaskedFields, reading: FrontReading?
+    ) -> SelectorCandidates.MaskReach {
+        let typed = hidden.filter { index in elementType.map { elements[index].matches(elementType: $0) } ?? true }
+        guard !typed.isEmpty else { return .init() }
+        let viewport = UITree.viewport(in: roots)
+        var front: FrontPage?
+        var reach = SelectorCandidates.MaskReach()
+        for index in typed {
+            let node = elements[index]
+            let shapes = (masked.labelShape(at: index), masked.valueShapes[index])
+            guard query.couldMatch(node, hidden: shapes, pattern: masked.pattern) else { continue }
+            let page = front ?? FrontPage(roots: roots, viewport: viewport)
+            front = page
+            guard page.shows(index), reading?.reason(at: index) == nil else { continue }
+            reach.noted = true
+            guard query.couldMatch(node, hidden: shapes, pattern: masked.pattern, countsFields: false) else { continue }
+            if viewport.map({ node.frame?.isVisible(in: $0) == true }) ?? true {
+                reach.onScreen = true
+                reach.onScreenIndexes.append(index)
+            } else {
+                reach.offScreen = true
+            }
+        }
+        return reach
     }
 
     static func resolveElement(
@@ -1024,7 +1088,7 @@ struct AccessibilityTargetResolver {
             return .inLogBoxToast(kind: query.kind, value: query.rawValue, toast: toast.index)
         }
         let near = nearMatches(roots: roots, query: query, viewport: viewport)
-        let hidden = maskHidesField ?? candidates(roots: roots, query: query, elementType: nil).maskHidesField
+        let hidden = maskHidesField ?? candidates(roots: roots, query: query, elementType: elementType).maskHidesField
         return .notFound(kind: query.kind, value: query.rawValue, suggestions: near.map(\.match), candidates: near.compactMap(\.summary), maskHidesField: hidden)
     }
 

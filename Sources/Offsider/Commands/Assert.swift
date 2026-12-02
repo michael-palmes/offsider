@@ -128,7 +128,7 @@ struct Assert: AsyncParsableCommand {
     static func predicate(_ reason: String) -> String {
         if reason == "not found" || reason.hasPrefix("not found;") { return "was \(reason)" }
         if reason == ElementProbe.readCut { return "is not proved gone: \(reason), so it may be further down; scroll to it and check again" }
-        if ["off screen", "still", "under ", "beneath "].contains(where: reason.hasPrefix) { return "is \(reason)" }
+        if ["off screen", "still", "under ", "beneath ", "not proved gone"].contains(where: reason.hasPrefix) { return "is \(reason)" }
         return reason
     }
 }

@@ -80,11 +80,12 @@ struct GuessOracleTests {
         #expect(Screen.hidesEverySecret(message.replacingOccurrences(of: query.rawValue, with: "")))
     }
 
-    @Test("--gone by a label or value a mask hides never reports the element gone, whatever was asked", arguments: [["--label-contains", "Member"], ["--label-contains", "Zebra"], ["--value", "kiwi"]])
+    @Test("--gone by a label or value a mask hides whole on the front page never reports the element gone, whatever was asked", arguments: [["--label-contains", "Member"], ["--label-contains", "Zebra"], ["--value", "kiwi"]])
     func goneNeverMetOnHiddenField(arguments: [String]) async throws {
         let wait = try await Self.waitOutcome(arguments + ["--gone"])
         let assert = try await Self.assertOutcome(arguments + ["--gone"])
         #expect(!wait.met && !assert.met)
+        #expect(wait.maskUnprovable && assert.maskUnprovable)
         #expect(wait.reason.contains("select those by --id"), "\(wait.reason)")
     }
 
@@ -100,7 +101,9 @@ struct GuessOracleTests {
         #expect(try await Self.assertOutcome(["--label-contains", "Plan"]).met)
         #expect(try await Self.assertOutcome(["--value", "Standard yearly"]).met)
         let reason = try await Self.assertOutcome(["--label-contains", "Nothing like it"]).reason
-        #expect(reason.contains("select those by --id"), "a masked label anywhere adds the note, whatever was asked: \(reason)")
+        #expect(reason.contains("select those by --id"), "a whole-element mask on the front page adds the note, whatever was asked: \(reason)")
+        let typed = try await Self.assertOutcome(["--label-contains", "Nothing like it", "--element-type", "button"]).reason
+        #expect(!typed.contains("select those by --id"), "a masked element --element-type leaves out adds none: \(typed)")
     }
 
     @Test("a label a mask keeps whole, as an exact labels entry does, stays selectable")

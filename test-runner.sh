@@ -387,6 +387,7 @@ RN_SUITES=(
     "ReactNativeGestureTests"
     "ReactNativeEvidenceTests"
     "ReactNativeMaskRuleTests"
+    "ReactNativeGoneMaskTests"
     "ReactNativeLiveTests"
     "ReactNativeStackCoverTests"
     "ReactNativePageOverTests"

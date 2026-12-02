@@ -8,7 +8,7 @@ public struct WaitReport: Equatable, Sendable {
         self.outcome = outcome
     }
 
-    /// `{"met":true,"elapsedMs":1200,"reason":"on screen","match":{...},"matched":null,"nearest":[],"leaveOut":null,"sparse":false}`; `nearest` lists near misses after a not-found timeout, and `sparse` marks a `--settled` pass on a nearly empty tree.
+    /// `{"met":true,"elapsedMs":1200,"reason":"on screen","match":{...},"matched":null,"nearest":[],"leaveOut":null,"sparse":false,"maskUnprovable":false}`; `nearest` lists near misses after a not-found timeout, `sparse` marks a `--settled` pass on a nearly empty tree, and `maskUnprovable` a `--gone` a mask left unproved.
     public func jsonLine() -> String {
         UntrustedPaths.marked(.object([
             ("met", .bool(outcome.met)),
@@ -19,6 +19,7 @@ public struct WaitReport: Equatable, Sendable {
             ("nearest", Self.nearest(outcome)),
             ("leaveOut", .optional(outcome.movingPart) { .string($0.flag) }),
             ("sparse", .bool(outcome.sparse)),
+            ("maskUnprovable", .bool(outcome.maskUnprovable)),
         ]), Self.untrustedPaths).rendered(compact: true)
     }
 

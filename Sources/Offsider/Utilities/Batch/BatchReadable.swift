@@ -9,8 +9,9 @@ struct BatchReadResult {
     var output: String?
     /// A status line: stdout without `batch --json`, stderr with it.
     var note: String?
-    /// Why the condition was not met; the step then fails with exit 5.
+    /// Why the condition was not met; the step then fails with exit 5, or 64 when a mask left a `--gone` unproved.
     var unmet: String?
+    var unmetReason = FailureReason.conditionNotMet
 
     init(detail: BatchStepRecord.Detail, output: String? = nil, note: String? = nil, unmet: String? = nil) {
         self.detail = detail
@@ -25,6 +26,7 @@ struct BatchReadResult {
             note = success
         } else {
             unmet = failure.hasPrefix("✗ ") ? String(failure.dropFirst(2)) : failure
+            if outcome.maskUnprovable { unmetReason = .maskUnprovable }
         }
     }
 

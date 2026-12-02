@@ -64,7 +64,7 @@ public struct TreeValueMask: @unchecked Sendable {
         )
     }
 
-    private static let email = try! NSRegularExpression(pattern: PersonalData.emailPattern)
+    static let email = try! NSRegularExpression(pattern: PersonalData.emailPattern)
 
     /// The patterns as one alternation, so each string is scanned once; kept apart when one refers back to its own groups.
     static func joined(_ patterns: [NSRegularExpression]) -> [NSRegularExpression] {
@@ -196,6 +196,11 @@ public struct TreeValueMask: @unchecked Sendable {
         return UITree.redactText(text, mask: self, count: &count)
     }
 
+    /// Whether a label copies a masked element's text, which hides it whole.
+    func rewrites(_ label: String) -> Bool {
+        rewritten(label) != nil
+    }
+
     private func rewritten(_ label: String) -> String? {
         guard !nested.rewrites.isEmpty, let trimmed = Self.trimmed(label) else { return nil }
         return nested.rewrites[trimmed]
@@ -254,6 +259,13 @@ public struct TreeValueMask: @unchecked Sendable {
 public struct MaskedFields: Sendable {
     public let labels: [Bool]
     public let values: [Bool]
+    /// How each value is hidden, in the same order.
+    public let valueShapes: [HiddenText]
+    /// The value pattern a label's pattern spans matched, so a selector can check a span against it.
+    public let pattern: SpanPattern?
+    /// Each label a mask hides only in spans, as read; nil for one shown or hidden whole.
+    private let spanned: [String?]
+    private let emails: Bool
 
     /// Nil when `mask` hides nothing; else each element's label and value as the tree cache would keep them, against the raw read.
     public static func of(_ roots: [UINode], mask: TreeValueMask) -> MaskedFields? {
@@ -261,15 +273,30 @@ public struct MaskedFields: Sendable {
         let raw = roots.flatMap { $0.flattened() }
         let kept = UITree.redactedRoots(roots, mask: mask, scope: .cache).flatMap { $0.flattened() }
         guard raw.count == kept.count else { return nil }
-        var labels: [Bool] = []
-        var values: [Bool] = []
+        var labels: [Bool] = [], values: [HiddenText] = [], spanned: [String?] = []
         labels.reserveCapacity(raw.count)
         values.reserveCapacity(raw.count)
+        spanned.reserveCapacity(raw.count)
+        let spans = mask.patterns.count <= 1
         for (node, shown) in zip(raw, kept) {
-            labels.append(node.label != shown.label || node.label.map { mask.hidesLabel($0, id: node.normalizedID) } == true)
-            values.append(node.value != shown.value)
+            let hidden = node.label != shown.label || node.label.map { mask.hidesLabel($0, id: node.normalizedID) } == true
+            labels.append(hidden)
+            let byRule = node.label != shown.label || node.label.map { mask.masked($0, id: node.normalizedID) != nil || mask.rewrites($0) } == true
+            spanned.append(hidden && spans && !byRule ? node.label : nil)
+            values.append(node.value == shown.value ? .shown : shown.value == LogRedactor.emailMarker ? .holdingEmail : .whole)
         }
-        return MaskedFields(labels: labels, values: values)
+        return MaskedFields(
+            labels: labels, values: values.map(\.isHidden), valueShapes: values, pattern: mask.patterns.count == 1 ? SpanPattern.cached(mask.patterns[0]) : nil,
+            spanned: spanned, emails: mask.emails
+        )
+    }
+
+    /// How the label at `index` is hidden; addresses and value pattern matches cut out of a label no rule names are the only hiding whose shape is known, read only when asked.
+    public func labelShape(at index: Int) -> HiddenText {
+        guard index < labels.count, labels[index] else { return .shown }
+        guard let label = spanned[index],
+              let spans = HiddenText.spans(of: label, pattern: pattern?.regex, email: emails ? TreeValueMask.email : nil) else { return .whole }
+        return .spans(parts: spans.parts, holes: spans.holes)
     }
 
     /// The elements of `roots` whose label or value is hidden, in `flattened()` order.

@@ -80,6 +80,7 @@ enum FrontJudge {
             for match in found.onScreen {
                 indexes.formUnion(index.indexes(of: match))
             }
+            if found.onScreen.isEmpty { indexes.formUnion(found.maskReach.onScreenIndexes) }
         }
         guard !indexes.isEmpty else { return }
         await read(indexes.sorted(), in: &tree, index: index, backend: backend, device: device, everyPoint: everyPoint)

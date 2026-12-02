@@ -719,7 +719,7 @@ struct WaitLoopTests {
     @Test("the report is one compact object with the unique match or null")
     func reportShape() {
         let missed = WaitReport(WaitOutcome(met: false, elapsed: 10.0004, reason: "not found")).jsonLine()
-        #expect(missed == #"{"met":false,"elapsedMs":10000,"reason":"not found","match":null,"matched":null,"nearest":[],"leaveOut":null,"sparse":false}"#)
+        #expect(missed == #"{"met":false,"elapsedMs":10000,"reason":"not found","match":null,"matched":null,"nearest":[],"leaveOut":null,"sparse":false,"maskUnprovable":false}"#)
 
         let found = WaitReport(WaitOutcome(met: true, elapsed: 1.2, reason: "on screen", match: Self.save)).jsonLine()
         #expect(found.hasPrefix(#"{"met":true,"elapsedMs":1200,"reason":"on screen","match":{"role":"button","id":"save","label":"Save","#))
@@ -844,13 +844,13 @@ struct WaitLoopBlindReadTests {
         few.trees = [FakeUI.tree([FakeUI.node(.image, frame: FakeUI.frame(100, 300, 200, 200)), FakeUI.node(.text, label: "Loading")])]
         let sparse = try await WaitLoop.run(.settled(by: .tree, quiet: 0.5), timeout: 5, interval: 0.25, sources: few.sources)
         #expect(sparse.met && sparse.sparse)
-        #expect(WaitReport(sparse).jsonLine().hasSuffix(#""sparse":true}"#))
+        #expect(WaitReport(sparse).jsonLine().hasSuffix(#""sparse":true,"maskUnprovable":false}"#))
 
         let many = Script()
         many.trees = [FakeUI.tree((0..<40).map { FakeUI.node(.button, id: "row-\($0)", label: "Row \($0)", frame: FakeUI.frame(0, Double($0) * 20, 300, 20)) })]
         let full = try await WaitLoop.run(.settled(by: .tree, quiet: 0.5), timeout: 5, interval: 0.25, sources: many.sources)
         #expect(full.met && !full.sparse)
-        #expect(WaitReport(full).jsonLine().hasSuffix(#""sparse":false}"#))
+        #expect(WaitReport(full).jsonLine().hasSuffix(#""sparse":false,"maskUnprovable":false}"#))
     }
 }
 
