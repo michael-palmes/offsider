@@ -65,6 +65,7 @@ public enum StartPersonView {
     public static func runStarted(path: String, state: RunState, start: RunStart, home: String = NSHomeDirectory()) -> Page {
         var details = [TerminalText.homePath(path, home: home)]
         if let label = state.label { details.append(TerminalText.field(label, profile: .person)) }
+        if let devices = state.devices, !devices.isEmpty { details.append(TerminalText.field("for " + RunDevice.names(devices), profile: .person)) }
         let headline: String
         var notices: [Notice] = [.next("offsider run stop --summary")]
         switch start {
@@ -85,7 +86,7 @@ public enum StartPersonView {
     public static func runStopped(_ timeline: RunTimeline, summary: Bool, now: Date, timeZone: TimeZone = .current, home: String = NSHomeDirectory()) -> Page {
         let agent = summary
             ? timeline.text(now: now, timeZone: timeZone) + "\n"
-            : "Stopped the run in \(timeline.dir): \(RunTimeline.count(timeline.files, "file")), \(RunTimeline.count(timeline.failures, "failure")).\n"
+            : "Stopped the run in \(timeline.dir)\(RunDevice.phrase(timeline.state.devices)): \(RunTimeline.count(timeline.files, "file")), \(RunTimeline.count(timeline.failures, "failure")).\n"
         let counts = [RunTimeline.count(timeline.files, "file"), RunTimeline.count(timeline.failures, "failure"), "\(timeline.unrecorded.count) unrecorded"]
         var person: [Block] = []
         if summary {
@@ -95,7 +96,8 @@ public enum StartPersonView {
             person.append(.header(Header(.run, title, [span, RunClock.duration(from: timeline.state.startedAt, to: end)])))
             if !timeline.entries.isEmpty || !timeline.unrecorded.isEmpty { person.append(.table(runTable(timeline, timeZone: timeZone))) }
         }
-        person.append(.outcome(.done("Run stopped", details: [TerminalText.homePath(timeline.dir, home: home), counts.joined(separator: ", ")])))
+        let devices = timeline.state.devices.map { $0.isEmpty ? [] : [TerminalText.field("for " + RunDevice.names($0), profile: .person)] } ?? []
+        person.append(.outcome(.done("Run stopped", details: [TerminalText.homePath(timeline.dir, home: home)] + devices + [counts.joined(separator: ", ")])))
         return Page([.person(person), .agent(agent)])
     }
 
@@ -147,7 +149,11 @@ public enum StartPersonView {
         } + runs.map { run in
             Table.Row([
                 runName(run), Table.Cell(TerminalText.homePath(run.dir, home: home), untrusted: true),
-                Table.Cell("since \(RunClock.clock(run.startedAt, separator: ":", timeZone: timeZone))" + (run.expires.map { ", " + AllowScreen.until($0, now: now, timeZone: timeZone) } ?? "")),
+                Table.Cell(
+                    "since \(RunClock.clock(run.startedAt, separator: ":", timeZone: timeZone))" + (run.expires.map { ", " + AllowScreen.until($0, now: now, timeZone: timeZone) } ?? "")
+                        + (run.devices.isEmpty ? "" : ", for " + RunDevice.names(run.devices)),
+                    untrusted: !run.devices.isEmpty
+                ),
                 Table.Cell(RunTimeline.count(run.files, "file") + (run.personSteps == 0 ? "" : ", " + personSteps(run))),
             ], status: .on)
         }

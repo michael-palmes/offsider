@@ -102,14 +102,12 @@ public struct RunFolder: Equatable, Sendable {
         guard (info.st_mode & S_IFMT) == S_IFDIR else { throw RecordedFolderError(path: path, detail: "is not a directory (a link or a file stands there)") }
         guard info.st_uid == uid else { throw RecordedFolderError(path: path, detail: "belongs to another user") }
         guard info.st_mode & (S_IWGRP | S_IWOTH) == 0 else { throw RecordedFolderError(path: path, detail: "can be written by other users") }
-        let data: Data?
+        let state: RunState
         do {
-            data = try OffsiderPrivateDirectory.readOwnedFile(named: stateName, in: path, maxBytes: RunState.maximumBytes, uid: uid)
-        } catch {
-            throw RecordedFolderError(path: path, detail: "has a \(stateName) that is not a private file")
-        }
-        guard let data, let state = try? RunCoding.decoder.decode(RunState.self, from: data) else {
-            throw RecordedFolderError(path: path, detail: "has no readable \(stateName)")
+            guard let read = try RunFolder(path: path).readState(uid: uid) else { throw RecordedFolderError(path: path, detail: "has no \(stateName)") }
+            state = read
+        } catch let error as StateError {
+            throw RecordedFolderError(path: path, detail: "has a \(stateName) that \(error.detail)")
         }
         guard state.label == record.label, state.startedAt <= record.startedAt else {
             throw RecordedFolderError(path: path, detail: "holds another run's \(stateName)")
@@ -132,9 +130,48 @@ public struct RunFolder: Equatable, Sendable {
         return try body()
     }
 
-    public func readState() throws -> RunState? {
-        guard let data = try OffsiderPrivateDirectory.readOwnedFile(named: Self.stateName, in: path, maxBytes: RunState.maximumBytes) else { return nil }
-        return try RunCoding.decoder.decode(RunState.self, from: data)
+    /// Why `run.json` cannot be used, as one line that ends with its fix.
+    public struct StateError: LocalizedError, Equatable, Sendable {
+        public let path: String
+        public let detail: String
+        public var errorDescription: String? { "\(path) \(detail)" }
+    }
+
+    /// Nil when the folder has no `run.json`; a `StateError` naming the fix when it is not a private file this user owns or does not parse.
+    public func readState(uid: uid_t = getuid()) throws -> RunState? {
+        let target = file(Self.stateName)
+        let data: Data?
+        do {
+            data = try OffsiderPrivateDirectory.readOwnedFile(named: Self.stateName, in: path, maxBytes: RunState.maximumBytes, uid: uid)
+        } catch {
+            throw StateError(path: target, detail: Self.unusableState(target, uid: uid) ?? "cannot be read (\(error.localizedDescription)); \(restart)")
+        }
+        guard let data else { return nil }
+        do {
+            return try RunCoding.decoder.decode(RunState.self, from: data)
+        } catch {
+            throw StateError(path: target, detail: "is not a run.json Offsider wrote; \(restart)")
+        }
+    }
+
+    private var restart: String {
+        "move it aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))`"
+    }
+
+    /// What makes an existing `run.json` unsafe to trust, with its fix; nil when `lstat` finds nothing wrong.
+    static func unusableState(_ target: String, uid: uid_t) -> String? {
+        var info = stat()
+        guard unsafe lstat(target, &info) == 0 else { return nil }
+        let kind = info.st_mode & S_IFMT
+        if kind == S_IFLNK { return "is a link, not a file; remove it, then run `offsider run start` again" }
+        if kind != S_IFREG { return "is not a regular file; remove it, then run `offsider run start` again" }
+        if info.st_uid != uid { return "belongs to another user; remove it, then run `offsider run start` again" }
+        let mode = info.st_mode & 0o777
+        if mode & 0o077 != 0 {
+            return "is mode \(String(mode, radix: 8)), and Offsider reads only a private run.json: run `chmod 600 \(DeviceLeaseRules.shellWord(target))`"
+        }
+        if info.st_size > off_t(RunState.maximumBytes) { return "is over \(RunState.maximumBytes / 1024) KB; move it aside, then run `offsider run start` again" }
+        return nil
     }
 
     public func writeState(_ state: RunState) throws {

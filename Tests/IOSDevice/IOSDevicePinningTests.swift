@@ -80,7 +80,7 @@ struct IOSDevicePinningTests {
         "device-session serve", "android-session serve", "doctor", "logs", "notifications", "displays", "shake", "login", "credential", "rn prepare", "rn open",
         "orientation", "posture", "appearance", "content-size", "device-settings", "permission", "alert", "status-bar", "biometric", "stay-awake", "airplane", "screen-reader", "wake", "sleep", "unlock-code",
         "devices add", "devices status", "devices remove", "runner status", "runner build", "runner stop",
-        "session status", "session stop", "lease",
+        "session status", "session stop", "lease", "run start", "run stop", "run status",
     ]
 
     @Test("every command with --device takes --app unless it never reads or drives a phone's screen, as the refusal without one says")

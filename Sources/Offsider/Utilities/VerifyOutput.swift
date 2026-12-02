@@ -305,7 +305,7 @@ enum VerifyOutput {
     }
 
     nonisolated static func shellWord(_ text: String) -> String {
-        text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-:/".contains($0)) } ? text : DeviceLeaseRules.shellQuoted(text)
+        DeviceLeaseRules.shellWord(text)
     }
 
     static func holdLine(_ attempt: Verifier.Attempt, request: VerifyRequest) -> String {

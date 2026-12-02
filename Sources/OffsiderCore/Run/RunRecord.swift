@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Masks `run start` adds to every capture in the run.
@@ -40,7 +41,29 @@ public struct RunMasks: Codable, Equatable, Sendable {
     }
 }
 
-/// `runs/<ownerPid>-<ownerStartMicros>.json` under the private directory: which folder a session's run writes to.
+/// The device a run records, as commands route to it: a simulator's UDID, an emulator's serial or a phone's.
+public struct RunDevice: Codable, Equatable, Hashable, Sendable {
+    public var platform: DevicePlatform
+    public var id: String
+
+    public init(platform: DevicePlatform, id: String) {
+        self.platform = platform
+        self.id = id
+    }
+
+    public init(_ device: DeviceID) {
+        self.init(platform: device.platform, id: device.rawValue)
+    }
+
+    /// `emulator-5554`, or `emulator-5554 and 00000000-…` for a run's list.
+    public static func names(_ devices: [RunDevice]) -> String {
+        let ids = devices.map(\.id)
+        guard let last = ids.last else { return "every device" }
+        return ids.count == 1 ? last : ids.dropLast().joined(separator: ", ") + " and " + last
+    }
+}
+
+/// `runs/<ownerPid>-<ownerStartMicros>.json` under the private directory, with `-<folderKey>` for a run bound to devices: which folder a session's run writes to.
 public struct RunRecord: Codable, Equatable, Sendable {
     public static let maximumBytes = 64 * 1024
 
@@ -52,22 +75,44 @@ public struct RunRecord: Codable, Equatable, Sendable {
     public var owner: ProcessIdentity
     /// When the run ends on its own; nil in a record an older Offsider wrote.
     public var expires: Date?
+    /// The devices the run records; nil records every device of the session that no other run of it names.
+    public var devices: [RunDevice]?
 
-    public init(dir: String, label: String?, startedAt: Date, masks: RunMasks, owner: ProcessIdentity, expires: Date? = nil) {
+    public init(dir: String, label: String?, startedAt: Date, masks: RunMasks, owner: ProcessIdentity, expires: Date? = nil, devices: [RunDevice] = []) {
         self.dir = dir
         self.label = label
         self.startedAt = startedAt
         self.masks = masks
         self.owner = owner
         self.expires = expires
+        self.devices = devices.isEmpty ? nil : devices
     }
+
+    public var deviceList: [RunDevice] { devices ?? [] }
 
     public func isExpired(at now: Date) -> Bool {
         expires.map { $0 <= now } ?? false
     }
 
     public static func fileName(for owner: ProcessIdentity) -> String {
-        "\(owner.pid)-\(owner.startTime).json"
+        stem(for: owner) + ".json"
+    }
+
+    /// `<pid>-<startMicros>`, the session's part of every record and ended marker it owns.
+    public static func stem(for owner: ProcessIdentity) -> String {
+        "\(owner.pid)-\(owner.startTime)"
+    }
+
+    /// The session's stem, then `-<folderKey>` for a run bound to devices, so adding a device keeps its name and no name shows a serial or a path.
+    public var stem: String {
+        deviceList.isEmpty ? Self.stem(for: owner) : "\(Self.stem(for: owner))-\(Self.folderKey(dir))"
+    }
+
+    public var fileName: String { stem + ".json" }
+
+    /// 16 hex digits of SHA-256 of the folder.
+    static func folderKey(_ dir: String) -> String {
+        AuditRecord.hex(SHA256.hash(data: Data(dir.utf8)).prefix(8))
     }
 
     public func encoded() throws -> Data {
@@ -93,8 +138,13 @@ public struct RunState: Codable, Equatable, Sendable {
     public var endedBy: String?
     public var masks: RunMasks
     public var expires: Date?
+    /// The devices the folder's run records, as its record names them; nil for every device.
+    public var devices: [RunDevice]?
 
-    public init(label: String?, startedAt: Date, stoppedAt: Date? = nil, next: Int = 1, endedBy: String? = nil, masks: RunMasks = RunMasks(), expires: Date? = nil) {
+    public init(
+        label: String?, startedAt: Date, stoppedAt: Date? = nil, next: Int = 1, endedBy: String? = nil, masks: RunMasks = RunMasks(), expires: Date? = nil,
+        devices: [RunDevice] = []
+    ) {
         self.label = label
         self.startedAt = startedAt
         self.stoppedAt = stoppedAt
@@ -102,6 +152,7 @@ public struct RunState: Codable, Equatable, Sendable {
         self.endedBy = endedBy
         self.masks = masks
         self.expires = expires
+        self.devices = devices.isEmpty ? nil : devices
     }
 }
 
