@@ -81,6 +81,8 @@ Offsider enforces, whatever the agent does:
 
 `OFFSIDER_UNATTENDED=1` (also `true`, `yes` or `on`; any value but `0`, `false`, `no` or `off` counts as on) is for a Mac nobody sits at. Every person gate then refuses at once instead of showing a sheet or waiting: Touch ID and password confirms, terminal steps, an `ask` guard rule, `wake --unlock` on a phone that is not a test device, `login`'s wait for a Keychain prompt and `--wait-turnstile`, and `turnstile --wait`. Each exits 1 with `person_required` (or `turnstile_required`) and an `ask` naming the step, with the filled-in command when it holds no masked selector; in an [evidence run](capture.md#evidence-runs) it also writes a manifest line with that `ask`, and `run status` counts them. Keychain items this build may not read fail at once rather than raise a prompt. The variable only tightens, so an agent may set it; unset, nothing changes.
 
+Before leaving a Mac to run on its own, run `offsider doctor --unattended --for <hours>h`: it checks the session, sleep, the Keychain, saved logins that would still ask, every allowed device, the guard and Claude Code's prompt settings, and ends with the filled-in commands and settings lines a person applies first ([Before an unattended run](troubleshooting.md#before-an-unattended-run)).
+
 A locked login Keychain is named, with or without the variable: a saved login or unlock code that cannot be read exits 1 with `keychain_locked` and asks the person to unlock it, and a seal that cannot be read refuses every phone with `seal_unreadable`, never as a list changed outside Offsider, so nobody has to allow the device again. `doctor` reports an unlock code it cannot check as unknown, never as not saved.
 
 ## Managed harnesses
@@ -114,6 +116,7 @@ Auto mode also lets a plain `offsider` call run without asking, but may block a 
 | `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>`, once |
 | a pipe that picks or cuts output | `--json`, `describe-ui --summary` or `--diff` |
 | raw `adb`, `simctl` or `devicectl` | `offsider devices --json`, `boot`, `app info`, `app stop`, `app launch --restart`, `screenshot --output <path> --region x,y,w,h` and the rest |
+| `session stop`, `shutdown`, `lease release` and a listing in a row | `offsider session stop --device <id> --shutdown --release-lease --json` |
 
 The bundled skill tells agents the same (`offsider guide auto-mode`), and Offsider's own hints never suggest an export, a prefix or a chained command. `OFFSIDER_RUN=<dir>` has no flag yet; `offsider run start <dir>` starts a run instead.
 

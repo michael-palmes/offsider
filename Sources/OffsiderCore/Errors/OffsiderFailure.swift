@@ -136,6 +136,8 @@ public protocol OffsiderFailure: Error {
     var users: [FailureUser] { get }
     /// What to ask the user when only their hands can clear this; `PersonAsk.devicePlaceholder` is filled in when it is reported.
     var ask: String? { get }
+    /// The device's own code for the failure, when it gave one.
+    var deviceCode: String? { get }
 }
 
 extension OffsiderFailure {
@@ -144,5 +146,6 @@ extension OffsiderFailure {
     public var candidates: [FailureCandidate] { [] }
     public var coveredBy: CoverReport? { nil }
     public var users: [FailureUser] { [] }
+    public var deviceCode: String? { nil }
     public var exitCode: OffsiderExitCode { reason.exitCode }
 }

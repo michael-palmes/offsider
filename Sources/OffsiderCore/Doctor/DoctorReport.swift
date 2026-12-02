@@ -185,6 +185,8 @@ public struct DoctorReport: Codable, Equatable, Sendable {
     public let host: HostFacts?
     /// Only for a physical device: whether the allow-list and managed policy let Offsider drive it.
     public let policy: DoctorPolicy?
+    /// Only for `--unattended`: the commands and settings lines a person runs or applies before leaving, filled in.
+    public let beforeYouLeave: [String]?
 
     public init(
         offsiderVersion: String,
@@ -196,7 +198,8 @@ public struct DoctorReport: Codable, Equatable, Sendable {
         checks: [DoctorCheckResult],
         fixes: [DoctorFixResult] = [],
         host: HostFacts? = nil,
-        policy: DoctorPolicy? = nil
+        policy: DoctorPolicy? = nil,
+        beforeYouLeave: [String]? = nil
     ) {
         self.version = Self.schemaVersion
         self.offsiderVersion = offsiderVersion
@@ -209,6 +212,7 @@ public struct DoctorReport: Codable, Equatable, Sendable {
         self.fixes = fixes
         self.host = host
         self.policy = policy
+        self.beforeYouLeave = beforeYouLeave
     }
 
     public var status: CheckStatus {
@@ -234,11 +238,11 @@ public struct DoctorReport: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, offsiderVersion, udid, device, xcode, booted, android, checks, fixes, host, policy
+        case version, offsiderVersion, udid, device, xcode, booted, android, checks, fixes, host, policy, beforeYouLeave
     }
 
     private enum EncodingKeys: String, CodingKey {
-        case version, offsiderVersion, status, udid, device, xcode, booted, android, checks, fixes, host, policy
+        case version, offsiderVersion, status, udid, device, xcode, booted, android, checks, fixes, host, policy, beforeYouLeave
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -255,6 +259,7 @@ public struct DoctorReport: Codable, Equatable, Sendable {
         try container.encode(fixes, forKey: .fixes)
         try container.encode(host, forKey: .host)
         try container.encodeIfPresent(policy, forKey: .policy)
+        try container.encodeIfPresent(beforeYouLeave, forKey: .beforeYouLeave)
     }
 }
 

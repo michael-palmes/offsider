@@ -71,6 +71,8 @@ enum ScreenStateHint {
     struct Fix: Equatable {
         let text: String
         let hint: String?
+        /// The step is `wake --unlock` typing a saved code, which an agent runs itself.
+        var typesSavedCode = false
     }
 
     /// `wake` lights a dark screen and clears a swipe; a PIN or password needs its saved code typed, or a person, so `wake` alone would only loop.
@@ -83,7 +85,7 @@ enum ScreenStateHint {
         let report = LockReport(reading, savedCode: saved, lastAttempt: ledger.lastAttempt(key))
         let unlock = "offsider wake --unlock --device \(serial)"
         let hint = reading.credential == "pattern" ? nil : saved && report.blockingAttempt == nil ? unlock : UnlockCodeScreen.setCommand(key)
-        return Fix(text: report.unlockHint(deviceID: serial, codeKey: key), hint: hint)
+        return Fix(text: report.unlockHint(deviceID: serial, codeKey: key), hint: hint, typesSavedCode: report.typesSavedCode)
     }
 
     static func sentence(name: String, reading: AwakeReading, fix: Fix) -> String {

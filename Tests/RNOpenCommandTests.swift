@@ -21,7 +21,7 @@ struct RNOpenCommandTests {
     final class NamedAppBackend: FakeDeviceBackend, AppLifecycleControlling {
         var name: String?
 
-        func appInfo(_ app: String, on id: DeviceID) async throws -> AppInfo { AppInfo(app: app, name: name) }
+        func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo { AppInfo(app: app, name: name) }
         func launchApp(_ app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch { AppLaunch(app: app, start: .cold, restarted: restart, pid: nil) }
         func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop { AppStop(app: app, wasRunning: false) }
         func openLink(_ url: String, in app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch { AppLaunch(app: app, start: .cold, restarted: restart, pid: nil) }

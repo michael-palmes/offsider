@@ -20,6 +20,9 @@ public struct InputReport: Equatable, Sendable {
     public var screenshots: [HeldScreenshot]
     /// True for `tap --dry-run`, which found and judged the target and sent nothing.
     public var dryRun: Bool
+    /// The ways `keyboard hide` tried, in order, and the one that closed the keyboard.
+    public var tried: [String]
+    public var worked: String?
     /// From the command's start to the report, in seconds.
     public let elapsed: TimeInterval
     public let error: ErrorPayload?
@@ -28,9 +31,12 @@ public struct InputReport: Equatable, Sendable {
         command: String, target: String, dispatched: DispatchState,
         point: UIPoint? = nil, percent: Double? = nil, value: String? = nil,
         holdMs: Int? = nil, screenshots: [HeldScreenshot] = [], dryRun: Bool = false,
+        tried: [String] = [], worked: String? = nil,
         elapsed: TimeInterval = 0, error: ErrorPayload? = nil
     ) {
         self.dryRun = dryRun
+        self.tried = tried
+        self.worked = worked
         self.command = command
         self.target = target
         self.dispatched = dispatched
@@ -62,6 +68,8 @@ public struct InputReport: Equatable, Sendable {
         }
         if let percent { members.append(("percent", .number(Self.rounded(percent)))) }
         if let value { members.append(("value", .string(value))) }
+        if !tried.isEmpty { members.append(("tried", .array(tried.map { .string($0) }))) }
+        if let worked { members.append(("worked", .string(worked))) }
         if let holdMs { members.append(("holdMs", .integer(holdMs))) }
         if dryRun { members.append(("dryRun", .bool(true))) }
         if !screenshots.isEmpty { members.append(("screenshots", .array(screenshots.map(\.jsonValue)))) }

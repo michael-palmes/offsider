@@ -144,6 +144,9 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
                 StartPersonView.bootProgress(line, console: console)
             }
         }
+        if !alreadyRunning, !BootRecords.noteBooted(platform: .ios, key: simulator.udid.uppercased(), id: simulator.udid) {
+            console.notice(BootRecords.untiedNotice(simulator.udid))
+        }
         guard !json else {
             return console.data(SimulatorBootReport(udid: simulator.udid, name: simulator.name, alreadyRunning: alreadyRunning).jsonLine() + "\n")
         }
@@ -171,6 +174,9 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
             let reading = await booter.settledState(serial: result.serial)
             return (result, reading, await booter.bootPINPromptShowing(serial: result.serial))
         }
+        if !result.alreadyRunning, !BootRecords.noteBooted(platform: .android, key: avd, id: result.serial) {
+            console.hold(BootRecords.untiedNotice(avd))
+        }
         let lock = Self.lockReport(reading, key: avd, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger())
         let bootedBy = booter.bootedBy(serial: result.serial)
         var report = BootReport(
@@ -183,7 +189,7 @@ struct Boot: AsyncParsableCommand, JSONReportingCommand {
         if atBootPIN { console.hold(BootPINPrompt.notice(name: avd)) }
         if let failure = BootReport.firstUnlockFailure(avd: avd, serial: result.serial, alreadyRunning: result.alreadyRunning, reading: reading, lock: lock) {
             ErrorReporter.noteDeviceName(avd)
-            let error = CLIError(errorDescription: failure.message, reason: .deviceLocked, hint: failure.hint, ask: failure.ask)
+            let error = CLIError(errorDescription: failure.message, reason: .deviceLocked, hint: failure.hint, ask: failure.ask, asksPerson: failure.ask != nil)
             guard json else { throw error }
             report.error = ErrorReporter.payload(for: error)
             console.data(report.jsonLine() + "\n")

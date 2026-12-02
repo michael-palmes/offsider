@@ -3,11 +3,19 @@ import Foundation
 /// Optional capability: reading, launching, stopping and sending a link to one installed app, and nothing else on the device.
 @MainActor
 public protocol AppLifecycleControlling: DeviceBackend {
-    func appInfo(_ app: String, on id: DeviceID) async throws -> AppInfo
+    /// `process` adds whether the app runs and is in front, which costs a read more on each platform.
+    func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo
     func launchApp(_ app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch
     func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop
     /// Delivers `url` to `app` alone, never to the device's default handler, except on an iOS simulator.
     func openLink(_ url: String, in app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch
+}
+
+extension AppLifecycleControlling {
+    /// What is installed, without the process reads.
+    public func appInfo(_ app: String, on id: DeviceID) async throws -> AppInfo {
+        try await appInfo(app, process: false, on: id)
+    }
 }
 
 /// What one installed app reports about itself; nil wherever the platform does not say.
@@ -23,10 +31,19 @@ public struct AppInfo: Equatable, Sendable {
     /// Android 13 and later: whether the app may post notifications.
     public var notifications: Bool?
     public var debuggable: Bool?
+    /// Whether the app's main process runs now.
+    public var running: Bool?
+    /// The main process's id; nil when it is not running, or the platform names none or several.
+    public var pid: Int?
+    /// Whether this app is the one in front; false whenever it is not running.
+    public var front: Bool?
+    /// Android: the resumed activity's class while the app is in front.
+    public var activity: String?
 
     public init(
         app: String, name: String? = nil, version: String? = nil, build: String? = nil, installer: String? = nil,
-        firstInstalled: Date? = nil, lastUpdated: Date? = nil, notifications: Bool? = nil, debuggable: Bool? = nil
+        firstInstalled: Date? = nil, lastUpdated: Date? = nil, notifications: Bool? = nil, debuggable: Bool? = nil,
+        running: Bool? = nil, pid: Int? = nil, front: Bool? = nil, activity: String? = nil
     ) {
         self.app = app
         self.name = name
@@ -37,6 +54,10 @@ public struct AppInfo: Equatable, Sendable {
         self.lastUpdated = lastUpdated
         self.notifications = notifications
         self.debuggable = debuggable
+        self.running = running
+        self.pid = pid
+        self.front = front
+        self.activity = activity
     }
 }
 
@@ -76,10 +97,34 @@ public struct AppStop: Equatable, Sendable {
     public var app: String
     /// Nil when the platform cannot tell.
     public var wasRunning: Bool?
+    /// True once no process of the app runs after the stop, false when one still did at the end of the wait, nil when the platform cannot tell.
+    public var stopped: Bool?
 
-    public init(app: String, wasRunning: Bool?) {
+    public init(app: String, wasRunning: Bool?, stopped: Bool? = nil) {
         self.app = app
         self.wasRunning = wasRunning
+        self.stopped = stopped
+    }
+}
+
+/// The bounded wait after a stop for the app's process to go.
+public enum AppStopConfirmation {
+    public static let within: Duration = .seconds(5)
+
+    /// `stillRunning` reads once a try: true while a process remains, nil when the read could not tell. True only when the last read still saw one.
+    public static func wait(
+        every: Duration,
+        within: Duration = within,
+        clock: ContinuousClock = ContinuousClock(),
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        stillRunning: () async throws -> Bool?
+    ) async throws -> Bool? {
+        let deadline = clock.now + within
+        while true {
+            let running = try await stillRunning()
+            if running != true || clock.now + every > deadline { return running }
+            try await sleep(every)
+        }
     }
 }
 
@@ -97,14 +142,20 @@ public struct AppLifecycleError: Error, Equatable, Sendable, CustomStringConvert
         case notDebuggable
         case broadcastRefused
         case receiverNotFound
+        case stillRunning
     }
 
     public let kind: Kind
     public let message: String
+    /// The device's own code for the refusal, such as Android's `INSTALL_FAILED_VERSION_DOWNGRADE`.
+    public let deviceCode: String?
+    public let hint: String?
 
-    public init(_ kind: Kind, _ message: String) {
+    public init(_ kind: Kind, _ message: String, deviceCode: String? = nil, hint: String? = nil) {
         self.kind = kind
         self.message = message
+        self.deviceCode = deviceCode
+        self.hint = hint
     }
 
     public var description: String { message }
@@ -112,7 +163,12 @@ public struct AppLifecycleError: Error, Equatable, Sendable, CustomStringConvert
 
     /// The same failure, saying `app` was stopped when `stopped`, since `--restart` stops it before the link is sent.
     public func noting(stopped: Bool, app: String) -> AppLifecycleError {
-        stopped ? AppLifecycleError(kind, "\(message) \(app) was stopped first.") : self
+        stopped ? AppLifecycleError(kind, "\(message) \(app) was stopped first.", deviceCode: deviceCode, hint: hint) : self
+    }
+
+    /// The same failure with `tail` after the message and another hint.
+    public func adding(_ tail: String, hint: String?) -> AppLifecycleError {
+        AppLifecycleError(kind, "\(message) \(tail)", deviceCode: deviceCode, hint: hint)
     }
 }
 
@@ -148,7 +204,7 @@ public enum AppReport {
         [("version", .integer(1)), ("action", .string(action)), ("device", .string(device.rawValue)), ("platform", .string(device.platform.rawValue)), ("app", .string(app))]
     }
 
-    static let infoUntrusted = ["name", "appVersion", "build", "installer"]
+    static let infoUntrusted = ["name", "appVersion", "build", "installer", "activity"]
 
     public static func info(_ info: AppInfo, on device: DeviceID) -> String {
         let date: (Date?) -> OrderedJSON = { value in .optional(value) { .string(ProcessStamp.timestamp($0)) } }
@@ -161,6 +217,10 @@ public enum AppReport {
             ("lastUpdated", date(info.lastUpdated)),
             ("notifications", .optional(info.notifications) { .string($0 ? "granted" : "denied") }),
             ("debuggable", .optional(info.debuggable) { .bool($0) }),
+            ("running", .optional(info.running) { .bool($0) }),
+            ("pid", .optional(info.pid) { .integer($0) }),
+            ("front", .optional(info.front) { .bool($0) }),
+            ("activity", .optional(info.activity) { .string($0) }),
         ])
         return UntrustedPaths.marked(document, infoUntrusted).rendered(compact: true)
     }
@@ -185,6 +245,7 @@ public enum AppReport {
     public static func stop(_ stop: AppStop, on device: DeviceID) -> String {
         OrderedJSON.object(header("stop", app: stop.app, device: device) + [
             ("wasRunning", .optional(stop.wasRunning) { .bool($0) }),
+            ("stopped", .optional(stop.stopped) { .bool($0) }),
         ]).rendered(compact: true)
     }
 }

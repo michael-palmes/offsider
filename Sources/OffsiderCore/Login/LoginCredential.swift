@@ -28,16 +28,40 @@ public struct LoginCredential: Equatable, Sendable, CustomStringConvertible, Cus
     /// First character of a Keychain account that links another bundle id to an app. It stores no password.
     public static let linkMark: Character = "\u{2}"
 
-    public let username: String
+    /// Nil for a password-only login, whose email or username `login --identity` gives for each account.
+    public let username: String?
     public let password: String
 
     /// Nil unless both values are printable US-keyboard text `type` can send. The username is trimmed. The password is not.
     public init?(username: String, password: String) {
-        let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.usernameLengths.contains(username.count), TextToHIDEvents.validateText(username) else { return nil }
-        guard Self.passwordLengths.contains(password.count), TextToHIDEvents.validateText(password) else { return nil }
+        guard let username = Self.identity(username), Self.typeablePassword(password) else { return nil }
         self.username = username
         self.password = password
+    }
+
+    /// A password with no email or username, shared by test accounts that each sign up with their own.
+    public init?(passwordOnly password: String) {
+        guard Self.typeablePassword(password) else { return nil }
+        self.username = nil
+        self.password = password
+    }
+
+    public var isPasswordOnly: Bool { username == nil }
+
+    /// This login's password with `identity` as its email or username; nil when `identity` cannot be typed.
+    public func signingIn(as identity: String) -> LoginCredential? {
+        LoginCredential(username: identity, password: password)
+    }
+
+    /// `raw` trimmed, when it is an email or username `type` can send.
+    public static func identity(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard usernameLengths.contains(text.count), TextToHIDEvents.validateText(text) else { return nil }
+        return text
+    }
+
+    private static func typeablePassword(_ password: String) -> Bool {
+        passwordLengths.contains(password.count) && TextToHIDEvents.validateText(password)
     }
 
     public var description: String { "<credential withheld>" }
@@ -74,7 +98,7 @@ public struct LoginCredential: Equatable, Sendable, CustomStringConvertible, Cus
         return member
     }
 
-    /// Version 2 data with default settings. A save that keeps settings goes through `StoredLogin`.
+    /// Version 2 data with default settings, or version 3 for a password-only login. A save that keeps settings goes through `StoredLogin`.
     public func storageData() -> Data {
         StoredLogin(credential: self).storageData()
     }
@@ -96,6 +120,8 @@ public enum LoginDeviceScope: String, Equatable, Sendable, CaseIterable {
 /// `links` are the other app ids a person confirmed with `credential join`; the unencrypted link items are only an index.
 public struct StoredLogin: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public static let version = 2
+    /// A password-only login's version, so an Offsider that reads only version 2 refuses it rather than finds no username.
+    public static let passwordOnlyVersion = 3
 
     public var credential: LoginCredential
     /// Sorted and unique.
@@ -119,9 +145,9 @@ public struct StoredLogin: Equatable, Sendable, CustomStringConvertible, CustomD
         self.webLogin = webLogin
     }
 
-    /// Whether `login` asks a person first; `wholeDevice` is a test device, which asks only for a login marked always.
-    public func asksFirst(wholeDevice: Bool) -> Bool {
-        confirmAlways || (confirm && !wholeDevice)
+    /// Whether `login` asks a person first; `nothingPersonal` is a simulator, an emulator or a test device, which asks only for a login marked always.
+    public func asksFirst(nothingPersonal: Bool) -> Bool {
+        confirmAlways || (confirm && !nothingPersonal)
     }
 
     public var description: String { "<saved login withheld>" }
@@ -136,11 +162,10 @@ public struct StoredLogin: Equatable, Sendable, CustomStringConvertible, CustomD
         links.removeAll { $0 == member }
     }
 
-    /// `{"v":2,"username","password","links","confirm","confirmAlways","devices","webLogin"}`.
+    /// `{"v":2,"username","password","links","confirm","confirmAlways","devices","webLogin"}`, or for a password-only login `"v":3` and `"passwordOnly":true` with no `username`.
     public func storageData() -> Data {
-        let object: [String: Any] = [
+        var object: [String: Any] = [
             "v": Self.version,
-            "username": credential.username,
             "password": credential.password,
             "links": links,
             "confirm": confirm,
@@ -148,21 +173,33 @@ public struct StoredLogin: Equatable, Sendable, CustomStringConvertible, CustomD
             "devices": devices.rawValue,
             "webLogin": webLogin,
         ]
+        if let username = credential.username {
+            object["username"] = username
+        } else {
+            object["v"] = Self.passwordOnlyVersion
+            object["passwordOnly"] = true
+        }
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 
-    /// Version 1 (`{"username","password"}`) reads with no links, no confirmation and virtual devices only; version 2 saved before `confirmAlways` reads as not always. A newer version is nil.
+    /// Version 1 reads with no links, no confirmation and virtual devices; version 2 before `confirmAlways` as not always; version 3 is password-only, with no username; a newer one is nil.
     public init?(storageData: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: storageData) as? [String: Any],
-              let username = object["username"] as? String,
-              let password = object["password"] as? String,
-              let credential = LoginCredential(username: username, password: password)
+              let password = object["password"] as? String
         else { return nil }
+        let credential: LoginCredential
+        if let number = object["v"] as? Int, number == Self.passwordOnlyVersion {
+            guard object["username"] == nil, Self.flag(object["passwordOnly"]) == true, let passwordOnly = LoginCredential(passwordOnly: password) else { return nil }
+            credential = passwordOnly
+        } else {
+            guard object["passwordOnly"] == nil, let username = object["username"] as? String, let named = LoginCredential(username: username, password: password) else { return nil }
+            credential = named
+        }
         guard let version = object["v"] else {
             self.init(credential: credential)
             return
         }
-        guard let number = version as? Int, number == Self.version else { return nil }
+        guard let number = version as? Int, number == Self.version || (number == Self.passwordOnlyVersion && credential.isPasswordOnly) else { return nil }
         guard let links = (object["links"] ?? [String]()) as? [String],
               let confirm = Self.flag(object["confirm"]),
               let confirmAlways = Self.flag(object["confirmAlways"]),
@@ -202,7 +239,7 @@ public struct LoginSettingsEdit: Equatable, Sendable {
         if confirm == false {
             phrases.append("be typed without asking you first")
         } else if confirmAlways == false {
-            phrases.append("be typed on test devices without asking you first")
+            phrases.append("be typed on simulators, emulators and test devices without asking you first")
         }
         if webLogin == true { phrases.append("be typed into web views") }
         return phrases
@@ -231,11 +268,12 @@ public struct LoginSettingsEdit: Equatable, Sendable {
 /// A saved credential as `status` may print it: the key and the username, never the password.
 public struct LoginCredentialSummary: Equatable, Sendable {
     public var key: String
-    public var username: String
+    /// Nil for a password-only login.
+    public var username: String?
     /// True for the login `login` uses when no name is passed.
     public var isDefault: Bool
 
-    public init(key: String, username: String, isDefault: Bool = false) {
+    public init(key: String, username: String?, isDefault: Bool = false) {
         self.key = key
         self.username = username
         self.isDefault = isDefault

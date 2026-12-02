@@ -65,6 +65,22 @@ struct IOSDeviceSettingsTests {
         }
     }
 
+    @Test("device-settings reads the style and size in one devicectl call, an unknown value as unreadable, and a reply with none as a failure")
+    func deviceSettingsSnapshot() async throws {
+        let (backend, devicectl) = Self.backend(replies: ["appearance": try Self.appearanceReply(style: "dark")])
+        let snapshot = try await backend.deviceSettings(on: Self.device)
+        #expect(snapshot[.appearance] == .text("dark"))
+        #expect(snapshot[.contentSize] == .text("medium"))
+        #expect(snapshot[.reduceMotion] == nil && snapshot.unreadable.isEmpty)
+        #expect(devicectl.calls.count == 1)
+
+        let (unknown, _) = Self.backend(replies: ["appearance": try Self.appearanceReply(textSize: "Gigantic")])
+        #expect(try await unknown.deviceSettings(on: Self.device).unreadableInOrder == [.appearance, .contentSize])
+
+        let (empty, _) = Self.backend(replies: ["appearance": "{}"])
+        await #expect(throws: IOSDeviceError.self) { _ = try await empty.deviceSettings(on: Self.device) }
+    }
+
     @Test("an unknown size name is refused before anything reaches the device")
     func unknownRequestedSizeRefused() {
         #expect(throws: DeviceSettingsError.self) { try ContentSizeCategory.parse("gigantic") }

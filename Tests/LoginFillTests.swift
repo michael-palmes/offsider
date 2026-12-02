@@ -239,8 +239,10 @@ private final class FillScript {
         )
     }
 
-    func fill(_ target: LoginFillTarget = .password, intoID: String? = nil, replace: Bool = false, profile: LoginProfile? = nil, webLogin: Bool = false) async throws -> LoginFillReport {
-        let credential = try #require(LoginCredential(username: SignUp.username, password: SignUp.password))
+    func fill(
+        _ target: LoginFillTarget = .password, intoID: String? = nil, replace: Bool = false, profile: LoginProfile? = nil, webLogin: Bool = false, credential: LoginCredential? = nil
+    ) async throws -> LoginFillReport {
+        let credential = try credential ?? #require(LoginCredential(username: SignUp.username, password: SignUp.password))
         return try await LoginFlow.fill(
             target, app: "com.example.app", key: "dev", credential: credential, profile: profile, webLogin: webLogin, intoID: intoID, replace: replace, services: services
         )
@@ -379,6 +381,34 @@ struct LoginFillFlowTests {
         #expect(report.filled.map(\.name) == ["id=signup-email"])
     }
 
+    @Test("--fill identity --identity types only the given email into the one field, as plain text, reads it back, and taps nothing")
+    func identityGiven() async throws {
+        let given = "ada+7@example.com"
+        let shared = try #require(LoginCredential(passwordOnly: SignUp.password))
+        var typed = SignUp.emailStep
+        typed.roots[0].children[0].value = given
+        let script = FillScript([SignUp.emailStep, typed])
+        let report = try await script.fill(.identity, credential: try #require(shared.signingIn(as: given)))
+        #expect(script.typed == [given])
+        #expect(script.secrecy == [false])
+        #expect(script.taps.isEmpty)
+        #expect(report.filled.map(\.name) == ["id=signup-email"])
+        #expect(!report.jsonLine().contains(given))
+
+        let none = FillScript([SignUp.emailStep])
+        let refused = try #require(await #expect(throws: CLIError.self) { try await none.fill(.identity, credential: shared) })
+        #expect(refused.exitCode == .usage)
+        #expect(none.typed.isEmpty && none.reads == 0)
+    }
+
+    @Test("--fill password on a password-only login types the password alone into password and confirm")
+    func passwordOnlyFillsPassword() async throws {
+        let script = FillScript([SignUp.screen(), SignUp.screen(password: SignUp.bullets), SignUp.screen(password: SignUp.bullets, confirm: SignUp.bullets)])
+        _ = try await script.fill(credential: try #require(LoginCredential(passwordOnly: SignUp.password)))
+        #expect(script.typed == [SignUp.password, SignUp.password])
+        #expect(script.secrecy == [true, true])
+    }
+
     @Test("a stopped fill's JSON names its screen-quoting message as untrusted and says which field was filled")
     func failureJSON() async throws {
         let script = FillScript([SignUp.screen(), SignUp.screen(password: SignUp.bullets)])
@@ -462,15 +492,18 @@ struct LoginFillGateTests {
     }
 
     /// The gate a fill runs, which is the one a sign-in runs; nil once every check passed.
-    private func gate(_ store: MemoryLoginCredentialStore, package: String = "com.example.app", device: String = "emulator-5554", presence: FakePresence = FakePresence()) async -> (any Error)? {
+    private func gate(
+        _ store: MemoryLoginCredentialStore, package: String = "com.example.app", device: String = "emulator-5554", presence: FakePresence = FakePresence(),
+        identity: String? = nil, needsIdentity: Bool = true
+    ) async -> (any Error)? {
         let id = DeviceID(rawValue: device, platform: .android)
         let root = UINode(role: .application, frame: UIFrame(x: 0, y: 0, width: 400, height: 800), native: .android(AndroidNativeAttributes(package: package)))
         let backend = FakeDeviceBackend(platform: .android, trees: [UITree(platform: .android, device: device, roots: [root])])
         do {
             _ = try await PersonPresence.$current.withValue(presence) {
                 try await LoginCommand.gate(
-                    on: DeviceRouter.Route(backend: backend, device: id), profile: nil, key: "dev", where: [], waitTurnstile: nil, logger: OffsiderLogger(), store: store,
-                    wholeDevice: false, step: { _, _ in }, ask: { _ in }, onPrepared: {}, keychainWillRead: { _ in }, keychainDidRead: {}, recordingLive: { _ in false }
+                    on: DeviceRouter.Route(backend: backend, device: id), profile: nil, key: "dev", where: [], identity: identity, needsIdentity: needsIdentity, filling: true,
+                    waitTurnstile: nil, logger: OffsiderLogger(), store: store, step: { _, _ in }, ask: { _ in }, onPrepared: {}, keychainWillRead: { _ in }, keychainDidRead: {}, recordingLive: { _ in false }
                 )
             }
             return nil
@@ -479,13 +512,18 @@ struct LoginFillGateTests {
         }
     }
 
-    @Test("a browser in front, a login saved with confirm and a phone outside the login's scope stop the shared gate")
+    @Test("a browser in front, a login saved to always confirm and a phone outside the login's scope stop the shared gate")
     func sharedGates() async throws {
         let store = MemoryLoginCredentialStore()
         try store.save(try credential(), app: "com.android.chrome", key: "dev", isDefault: true)
         #expect((await gate(store, package: "com.android.chrome") as? CLIError)?.reason == .appNotAllowed)
 
+        let plain = FakePresence()
         try store.saveStored(StoredLogin(credential: try credential(), confirm: true), app: "com.example.app", key: "dev", isDefault: true, context: LoginContext(confirm: true))
+        #expect(await gate(store, presence: plain) == nil)
+        #expect(plain.reasons.isEmpty, "an emulator holds nothing personal")
+
+        try store.saveStored(StoredLogin(credential: try credential(), confirmAlways: true), app: "com.example.app", key: "dev", isDefault: true, context: LoginContext(confirmAlways: true))
         let person = FakePresence()
         #expect(await gate(store, presence: person) == nil)
         #expect(person.reasons == ["type the saved login dev into com.example.app on emulator-5554"])
@@ -497,10 +535,29 @@ struct LoginFillGateTests {
         #expect(await gate(store) == nil)
     }
 
+    @Test("a password-only login's fill needs --identity for the email step only, refused before the password is read, and never overrides a saved email")
+    func identityGates() async throws {
+        let shared = StoredLogin(credential: try #require(LoginCredential(passwordOnly: SignUp.password)))
+        let store = MemoryLoginCredentialStore()
+        try store.saveStored(shared, app: "com.example.app", key: "dev", isDefault: true, context: LoginContext().mirroring(shared))
+        let missing = try #require(await gate(store) as? CLIError)
+        #expect(missing.exitCode == .usage)
+        #expect(missing.hint == "offsider login dev --fill identity --identity '<email>' --device emulator-5554")
+        #expect(store.decrypts == 0)
+        #expect(await gate(store, needsIdentity: false) == nil, "--fill password needs no email")
+        #expect(await gate(store, identity: "ada+7@example.com") == nil)
+
+        try store.saveStored(StoredLogin(credential: try credential()), app: "com.example.app", key: "dev", isDefault: true, context: LoginContext())
+        let overriding = try #require(await gate(store, identity: "ada+7@example.com") as? CLIError)
+        #expect(overriding.exitCode == .usage)
+        #expect(overriding.failureMessage.contains("cannot replace it"))
+        #expect(await gate(store) == nil)
+    }
+
     @Test("a screen the fill would refuse stops it before the Keychain is read, so it costs no Touch ID")
     func refusedBeforeTheKeychain() async throws {
         let store = MemoryLoginCredentialStore()
-        try store.saveStored(StoredLogin(credential: try credential(), confirm: true), app: "com.example.app", key: "dev", isDefault: true, context: LoginContext(confirm: true))
+        try store.saveStored(StoredLogin(credential: try credential(), confirmAlways: true), app: "com.example.app", key: "dev", isDefault: true, context: LoginContext(confirmAlways: true))
         var reads = 0
         store.onRead = { reads += 1 }
         let id = DeviceID(rawValue: "emulator-5554", platform: .android)
@@ -531,7 +588,7 @@ struct LoginFillGateTests {
         var live = false
         let gated = try await LoginCommand.gate(
             on: DeviceRouter.Route(backend: backend, device: id), profile: nil, key: "dev", where: [], waitTurnstile: nil, logger: OffsiderLogger(), store: store,
-            wholeDevice: false, step: { _, _ in }, ask: { _ in }, onPrepared: {}, keychainWillRead: { _ in }, keychainDidRead: {}, recordingLive: { _ in live }
+            step: { _, _ in }, ask: { _ in }, onPrepared: {}, keychainWillRead: { _ in }, keychainDidRead: {}, recordingLive: { _ in live }
         )
         try gated.services.refuseRecording()
         live = true

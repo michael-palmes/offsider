@@ -103,6 +103,20 @@ struct BootReportTests {
         #expect(try #require(BootReport.firstUnlockFailure(avd: "Pixel_PIN", serial: "emulator-5560", alreadyRunning: false, reading: Self.pinLocked, lock: saved)).ask == nil)
     }
 
+    @Test("a boot waiting for its first unlock asks a person only when no saved code will be typed")
+    func firstUnlockAsk() throws {
+        let unsaved = try #require(BootReport.firstUnlockFailure(
+            avd: "Pixel_PIN", serial: "emulator-5560", alreadyRunning: false, reading: Self.pinLocked, lock: LockReport(Self.pinLocked, savedCode: false, lastAttempt: nil)
+        ))
+        let saved = try #require(BootReport.firstUnlockFailure(
+            avd: "Pixel_PIN", serial: "emulator-5560", alreadyRunning: false, reading: Self.pinLocked, lock: LockReport(Self.pinLocked, savedCode: true, lastAttempt: nil)
+        ))
+
+        #expect(unsaved.ask == FailureReason.deviceLocked.personAsk)
+        #expect(CLIError(errorDescription: saved.message, reason: .deviceLocked, hint: saved.hint, ask: saved.ask, asksPerson: saved.ask != nil).ask == nil)
+        #expect(saved.hint == "Run `offsider wake --unlock --device emulator-5560` once to type the saved code; on a phone that is not a test device it asks for Touch ID first.")
+    }
+
     @Test("a device with no credential never reads the Keychain")
     func noCredentialSkipsKeychain() throws {
         let store = MemoryUnlockCodeStore()
@@ -137,12 +151,24 @@ struct BootReportTests {
         #expect(stamp.summary(now: started.addingTimeInterval(-5), timeZone: utc) == "pid 4242, started 0 s ago at 14:13:20")
     }
 
-    @Test("a simulator that refuses to boot is named with its runtime, and the simctl command that may still boot it")
+    @Test("a simulator neither Offsider nor simctl boots names its runtime, both causes and a person's fix, and never a raw simctl command")
     func simulatorBootFailure() {
         let udid = "00000000-0000-0000-0000-000000000001"
-        let failure = SimulatorBootTarget.bootFailure(name: "Old Phone", udid: udid, runtime: "iOS 26.5", detail: "The operation couldn’t be completed. Invalid argument\n")
-        #expect(failure.message == "Old Phone (\(udid), iOS 26.5) did not boot: The operation couldn’t be completed. Invalid argument. Xcode's own tool can boot a runtime this path cannot: run `xcrun simctl boot \(udid)`, then `offsider boot \(udid)` to wait until it is ready.")
-        #expect(failure.hint == "xcrun simctl boot \(udid)")
-        #expect(SimulatorBootTarget.bootFailure(name: "Old Phone", udid: udid, runtime: nil, detail: "").message.hasPrefix("Old Phone (\(udid)) did not boot. "))
+        let failure = SimulatorBootTarget.bootFailure(
+            name: "Old Phone", udid: udid, runtime: "iOS 26.5",
+            offsider: SimulatorBootTarget.cause("The operation couldn’t be completed. Invalid argument\n"),
+            simctl: "Unable to boot device because we cannot determine the runtime bundle."
+        )
+        #expect(failure.message == """
+        Old Phone (\(udid), iOS 26.5) did not boot, through Offsider or simctl.
+        Offsider: The operation couldn’t be completed. Invalid argument
+        simctl: Unable to boot device because we cannot determine the runtime bundle.
+        Its runtime, iOS 26.5, may need installing or repairing: a person can check Xcode > Settings > Components. Or boot a simulator on another runtime: `offsider devices` lists them.
+        """)
+        #expect(failure.hint == "offsider devices")
+        #expect(!failure.message.contains("xcrun"))
+
+        let bare = SimulatorBootTarget.bootFailure(name: "Old Phone", udid: udid, runtime: nil, offsider: SimulatorBootTarget.cause(" \n"), simctl: "exit status 1").message
+        #expect(bare.hasPrefix("Old Phone (\(udid)) did not boot, through Offsider or simctl.\nOffsider: no reason given\nsimctl: exit status 1\nIts runtime may need installing or repairing: "))
     }
 }

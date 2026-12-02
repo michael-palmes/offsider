@@ -6,9 +6,57 @@ enum AndroidAppPackage {
     static let marker = "offsider:"
     static let zoneMarker = "offsider: zone"
 
-    static func infoScript(package: String) -> String {
+    static let processesMarker = "offsider: processes"
+    static let topMarker = "offsider: top"
+
+    /// The package's dump, then its processes, then the resumed activity only while one runs, so an app that is not running pays no `dumpsys activity`.
+    static func infoScript(package: String, process: Bool) -> String {
         let quoted = ExpoDevClient.shellQuote(package)
-        return "dumpsys package \(quoted); echo '\(zoneMarker)'; getprop persist.sys.timezone; getprop ro.build.version.sdk"
+        let installed = "dumpsys package \(quoted); echo '\(zoneMarker)'; getprop persist.sys.timezone; getprop ro.build.version.sdk"
+        guard process else { return installed }
+        return installed + "; o=$(pidof \(quoted) 2>/dev/null); echo \"\(processesMarker) $? $o\"; "
+            + "if [ -n \"$o\" ]; then echo \"\(topMarker) $(\(topRead))\"; fi"
+    }
+
+    static let topRead = "dumpsys activity activities | grep -m1 -E '^ *(topResumedActivity|mResumedActivity|ResumedActivity)'"
+
+    /// After `am force-stop`, whether a process of the app is left, read in the same round trip.
+    static let afterStopMarker = "offsider: after"
+
+    /// `pidof`'s ids by its exit status: status 0 with ids, or 1 with none; nil for a failed `pidof` or anything that is not a list of positive ids.
+    static func processIDs(status: Int32, _ text: Substring) -> [Int]? {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let ids = words.compactMap { Int($0) }.filter { $0 > 0 }
+        guard ids.count == words.count else { return nil }
+        switch status {
+        case 0: return ids.isEmpty ? nil : ids
+        case 1: return ids.isEmpty ? ids : nil
+        default: return nil
+        }
+    }
+
+    /// A script line's `<status> <ids>`, as `echo "<marker> $? $o"` prints it after `o=$(pidof ...)`.
+    static func processIDs(line text: Substring) -> [Int]? {
+        let words = text.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        guard let first = words.first, let status = Int32(first) else { return nil }
+        return processIDs(status: status, words.count > 1 ? words[1] : "")
+    }
+
+    /// Running, its one pid (nil for several), front and the resumed activity, from the info script's last lines; nil members where it printed none.
+    static func process(_ output: String, package: String) -> (running: Bool?, pid: Int?, front: Bool?, activity: String?) {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let index = lines.lastIndex(where: { $0 == processesMarker || $0.hasPrefix(processesMarker + " ") }),
+              let ids = processIDs(line: lines[index].dropFirst(processesMarker.count)) else { return (nil, nil, nil, nil) }
+        guard !ids.isEmpty else { return (false, nil, false, nil) }
+        let pid = ids.count == 1 ? ids[0] : nil
+        let top = lines[(index + 1)...].last { $0.hasPrefix(topMarker) }.map { String($0.dropFirst(topMarker.count)) }
+        guard let top else { return (true, pid, nil, nil) }
+        guard let component = AndroidForeground.component(top) else {
+            return (true, pid, top.trimmingCharacters(in: .whitespaces).isEmpty ? false : nil, nil)
+        }
+        let parts = component.split(separator: "/", maxSplits: 1).map(String.init)
+        let front = parts[0] == package
+        return (true, pid, front, front ? parts[1] : nil)
     }
 
     /// Whether the app is installed and running, then the optional stop, so one round trip answers both.
@@ -52,7 +100,16 @@ enum AndroidAppPackage {
     }
 
     static func stopScript(package: String) -> String {
-        preamble(ExpoDevClient.shellQuote(package), stop: true)
+        preamble(ExpoDevClient.shellQuote(package), stop: true) + "\n" + afterStopLine
+    }
+
+    static let afterStopLine = "o=$(pidof \"$p\" 2>/dev/null); echo \"\(afterStopMarker) $? $o\""
+
+    /// Whether a process was left after the stop script's force-stop; nil when the line is missing or unreadable.
+    static func leftRunning(_ output: String) -> Bool? {
+        let line = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { $0 == afterStopMarker || $0.hasPrefix(afterStopMarker + " ") }
+        return line.flatMap { processIDs(line: $0.dropFirst(afterStopMarker.count)) }.map { !$0.isEmpty }
     }
 
     /// The trailing package limits the intent to that app; the link is single-quoted, so `&`, `?` and `;` reach it whole. A restart asks Android first, so a link it would refuse or send to a chooser stops nothing.
@@ -215,6 +272,7 @@ enum AndroidAppPackage {
             }
         }
         if let sdk, sdk < 33 { info.notifications = nil }
+        (info.running, info.pid, info.front, info.activity) = process(output, package: package)
         return info
     }
 

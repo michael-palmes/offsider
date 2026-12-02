@@ -53,7 +53,7 @@ struct CredentialAddContext: Sendable {
 }
 
 extension CredentialCommand {
-    /// `add` for several apps, or for the apps a person picks: one username and password, saved for each.
+    /// `add` for several apps, or for the apps a person picks: one username and password, or a password alone, saved for each.
     @MainActor
     func addMany(key: String?, settings: LoginSettingsEdit, store: any LoginCredentialStoring, styled: TerminalOutput?, context: CredentialAddContext = .current) async throws {
         let console = Console.current
@@ -63,9 +63,7 @@ extension CredentialCommand {
             if !settings.loosening.isEmpty {
                 try await PersonPresence.confirm(reason: Self.looseningReason(key: key, apps: targets.map(\.id), settings: settings))
             }
-            let read = stdin ? Self.readFromStandardInput : {
-                throw CLIError(errorDescription: "credential add asks for the username on a terminal. Without one, pass --stdin.", reason: .usage)
-            }
+            let read = stdin ? { try Self.readFromStandardInput(passwordOnly: passwordOnly) } : { throw Self.needsTerminal(passwordOnly: passwordOnly) }
             console.data(try Self.performMany(
                 targets, key: key, update: update, edit: edit, settings: settings, personConfirmed: !settings.loosening.isEmpty, json: json, styled: styled, store: store,
                 warn: { console.line(Self.warning, person: .warning(Self.personWarning)) }, readCredential: read
@@ -90,7 +88,7 @@ extension CredentialCommand {
                 try await PersonPresence.confirm(reason: Self.looseningReason(key: key, apps: targets.map(\.id), settings: chosen))
                 prompt.rewind(to: start)
             }
-            let questions = TerminalCredentialQuestions(prompt: prompt)
+            let questions = TerminalCredentialQuestions(prompt: prompt, passwordOnly: passwordOnly)
             if targets.count == 1 {
                 return try Self.perform(
                     .set, app: targets[0].id, key: key, update: update, edit: edit, settings: chosen, personConfirmed: loosening,

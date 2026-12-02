@@ -18,11 +18,15 @@ extension IOSBackend: DeviceSettingsControlling {
     }
 
     func contentSize(on id: DeviceID) async throws -> ContentSizeReading {
+        try Self.contentSizeReading(iosIndex: try await contentSizeIndex(on: id), on: id)
+    }
+
+    /// The simulator's raw index, 1 to 12 for a known size.
+    func contentSizeIndex(on id: DeviceID) async throws -> Int {
         let simulator = try await simulator(for: id)
-        let raw = try await settingsCall("read the content size of", id) {
+        return try await settingsCall("read the content size of", id) {
             try await simulator.currentContentSizeCategory().rawValue
         }
-        return try Self.contentSizeReading(iosIndex: raw, on: id)
     }
 
     /// The simulator's index as a category; an index outside 1 to 12 is an error, never a guess.
