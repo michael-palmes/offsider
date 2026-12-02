@@ -418,6 +418,41 @@ struct TypeHeldTests {
         #expect(backend.text == "hello")
     }
 
+    @Test("with --verify the command reads its field back too, so a dropped key is typed again and the check passes")
+    func verifyReadsBack() async throws {
+        let backend = Self.dropping("l")
+        try await TreeCacheFixture().run {
+            try await DispatchTracker.$current.withValue(DispatchTracker()) {
+                try await Type.parse(["hello", "--verify", "--device", Self.simulator.rawValue])
+                    .execute(on: DeviceRouter.Route(backend: backend, device: Self.simulator), progress: VerifyProgress(), logger: OffsiderLogger())
+            }
+        }
+        #expect(backend.text == "hello")
+    }
+
+    @Test("a masked field that still differs names assert --has-value, which prints none of its text, never a read that shows only the mask")
+    func maskedFieldMismatch() async throws {
+        let backend = Self.dropping("l", times: 100)
+        let error = await #expect(throws: CLIError.self) {
+            try await OutputMasks.$current.withValue(OutputMasks { TreeValueMask(ids: ["code"]) }) {
+                try await Self.type(["--replace", "hello"], on: backend)
+            }
+        }
+        #expect(error?.reason == .textNotAccepted)
+        #expect(error?.userFacingDescription.contains("`offsider assert --has-value`") == true)
+        #expect(error?.userFacingDescription.contains("Read the field") == false)
+        #expect(error?.userFacingDescription.contains("hello") == false)
+    }
+
+    @Test("output hides the typed text when the email mask matches it or a mask names the field, and only then")
+    func masksText() {
+        let field = FakeUI.node(.textField, id: "login-email", frame: FakeUI.frame(0, 0, 300, 40))
+        #expect(Type.masksText("avery@example.com", field: field, mask: TreeValueMask(emails: true)))
+        #expect(Type.masksText("hello", field: field, mask: TreeValueMask(ids: ["login-email"])))
+        #expect(!Type.masksText("hello", field: field, mask: TreeValueMask(emails: true)))
+        #expect(!Type.masksText("avery@example.com", field: field, mask: .none))
+    }
+
     @Test("a batch type step reads its field back as the command does")
     func batchStep() async throws {
         let healed = Self.dropping("l")

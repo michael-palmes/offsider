@@ -62,6 +62,33 @@ struct ErrorEnvelopeTests {
         #expect(result.stderr.contains("Usage: offsider screenshot"))
     }
 
+    @Test("every usage error under --json prints its envelope as well as the stderr line, even one that names --json", arguments: [
+        ("tap --id a --json --jsonn --device 00000000-0000-0000-0000-000000000001", "Unknown option '--jsonn'. Did you mean '--json'?", "Usage: offsider tap"),
+        ("tap --id --json --device 00000000-0000-0000-0000-000000000001", "Missing value for '--id <id>'", "Usage: offsider tap"),
+        ("tap --json --retries 2 --device 00000000-0000-0000-0000-000000000001", "--verify-timeout and --retries require --verify.", "Usage: offsider tap"),
+        ("tap --x 100 --y 200 --json --device 00000000-0000-0000-0000-000000000001", "Use -x and -y, not --x and --y.", "Error: Use -x and -y, not --x and --y."),
+        ("wait --id a --json --verify-timeout 5 --device 00000000-0000-0000-0000-000000000001", "wait takes --timeout <seconds>, not --verify-timeout.", "Error: wait takes --timeout"),
+        ("guide --json", "Unknown option '--json'", "Usage: offsider guide"),
+    ])
+    func usageEnvelopeNamesTheCause(command: String, message: String, stderr: String) async throws {
+        let result = try await TestHelpers.runOffsiderCommandSeparated(command)
+
+        #expect(result.exitCode == 64)
+        let json = try Self.envelope(result.stdout)
+        #expect(json["ok"] as? Bool == false && json["exitCode"] as? Int == 64)
+        let error = try #require(json["error"] as? [String: Any])
+        #expect(error["reason"] as? String == "usage")
+        #expect(error["message"] as? String == message)
+        #expect(result.stderr.contains(stderr))
+    }
+
+    @Test("--json after -- is text, so a usage error prints no envelope")
+    func jsonAsTextPrintsNoEnvelope() async throws {
+        let result = try await TestHelpers.runOffsiderCommandSeparated("tap --id --device 00000000-0000-0000-0000-000000000001 -- --json")
+        #expect(result.exitCode == 64)
+        #expect(result.stdout.isEmpty)
+    }
+
     @Test("a malformed device ID exits 64")
     func malformedDeviceID() async throws {
         let result = try await TestHelpers.runOffsiderCommandSeparated("describe-ui --device a/b")

@@ -38,7 +38,7 @@ enum ErrorReporter {
 
     static func prepare(command: (any ParsableCommand)?, arguments: [String]) {
         let name = command.map { CommandPath.of($0) } ?? arguments.first { !$0.hasPrefix("-") }
-        let wantsJSON = (command as? any JSONReportingCommand)?.wantsJSON ?? arguments.contains("--json")
+        let wantsJSON = (command as? any JSONReportingCommand)?.wantsJSON ?? ArgumentHints.asksForJSON(arguments)
         context = Context(
             command: name, wantsJSON: wantsJSON, device: deviceArgument(in: arguments) ?? DeviceDefault.resolve(explicit: nil)?.id,
             action: (command as? any AuditsAction)?.auditedAction
@@ -94,11 +94,7 @@ enum ErrorReporter {
             writeErrorLine(OffsiderCommand.message(for: error), hint: payload.hint, ask: payload.ask)
             Darwin.exit(failure.exitCode.rawValue)
         }
-        let payload = payload(for: error)
-        // When `--json` itself is the mistake, the command never promised JSON.
-        if payload.reason != .usage || !payload.message.contains("--json") {
-            writeEnvelopeIfWanted(payload)
-        }
+        writeEnvelopeIfWanted(payload(for: error))
         OffsiderCommand.exit(withError: error)
     }
 

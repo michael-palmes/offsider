@@ -123,7 +123,7 @@ extension Screenshot: BatchReadable {
         let report = try await PhoneRead.$overSystemWindow.withValue(true) {
             try await take(try request(), on: context.route, masks: masks) {
                 guard let reader = context.backend as? any MaskTreeReading else {
-                    return try await context.backend.readingWithGaps(on: context.device) { try await context.accessibilityTree() }
+                    return try await context.backend.readingWithGaps(on: context.device) { try await context.maskTree() }
                 }
                 return try await reader.maskTree(for: context.device)
             }

@@ -35,10 +35,17 @@ final class BatchContext {
     let cachedRecord: TreeCacheRecord?
 
     private var cachedTree: UITree?
-    /// The latest tree any step read, kept when the cache is dropped so the guard can compare against it.
+    private var cachedTreeAt: Date?
+    /// True while the cached tree is a tap's change read, which may show a screen still moving.
+    private var cachedFromCheck = false
+    /// The latest tree any step read, kept when the cache is dropped so the guard can compare against it; a tap's change check never sets it.
     private var lastTree: UITree?
     private var lastTreeAt: Date?
     private var lastInputAt: Date?
+    /// The latest selector tap step's change check, for the step to report.
+    private var tapCheck: TapCheck?
+    /// Selector tap steps that changed nothing, until a later tap proves they missed or the screen moves on.
+    var misses = TapMissLedger()
 
     init(
         backend: any DeviceBackend,
@@ -69,32 +76,49 @@ final class BatchContext {
     }
 
     func accessibilityTree(forceRefresh: Bool = false) async throws -> UITree {
-        switch axCachePolicy {
-        case .perStep, .none:
-            let tree = try await backend.accessibilityTree(for: device)
-            lastTree = tree
-            lastTreeAt = TreeCacheEnvironment.current.now()
-            return tree
-        case .perBatch:
-            if !forceRefresh, let cachedTree {
-                return cachedTree
-            }
-            let tree = try await backend.accessibilityTree(for: device)
-            // Only describe-ui and screenshot may read under a system window, so no later step gets this tree from the cache.
-            cachedTree = tree.systemWindow == nil ? tree : nil
-            lastTree = tree
-            lastTreeAt = TreeCacheEnvironment.current.now()
-            return tree
+        try await timedTree(forceRefresh: forceRefresh).tree
+    }
+
+    /// The tree and when it was read, which for a cached tree is when its read ended.
+    func timedTree(forceRefresh: Bool = false) async throws -> (tree: UITree, readAt: Date) {
+        if axCachePolicy == .perBatch, !forceRefresh, let cachedTree {
+            let readAt = cachedTreeAt ?? TreeCacheEnvironment.current.now()
+            lastTree = cachedTree
+            lastTreeAt = readAt
+            return (cachedTree, readAt)
         }
+        let tree = try await backend.accessibilityTree(for: device)
+        let readAt = TreeCacheEnvironment.current.now()
+        if axCachePolicy == .perBatch { cache(tree, readAt: readAt) }
+        lastTree = tree
+        lastTreeAt = readAt
+        return (tree, readAt)
+    }
+
+    private func cache(_ tree: UITree, readAt: Date, fromCheck: Bool = false) {
+        // Only describe-ui and screenshot may read under a system window, so no later step gets this tree from the cache.
+        cachedTree = tree.systemWindow == nil ? tree : nil
+        cachedTreeAt = readAt
+        cachedFromCheck = fromCheck
+    }
+
+    /// A screenshot's mask tree: never a tap's change read, so its frames describe the pixels about to be captured.
+    func maskTree() async throws -> UITree {
+        try await accessibilityTree(forceRefresh: cachedFromCheck)
     }
 
     /// Reads for one polling step: the first read may reuse the cache, later reads are fresh and become the cache.
     func pollingTreeSource() -> Wait.TreeSource {
+        let source = timedTreeSource()
+        return { try await source().tree }
+    }
+
+    func timedTreeSource() -> @MainActor () async throws -> (tree: UITree, readAt: Date) {
         var isFirstFetch = true
         return { [self] in
             let forceRefresh = !isFirstFetch
             isFirstFetch = false
-            return try await accessibilityTree(forceRefresh: forceRefresh)
+            return try await timedTree(forceRefresh: forceRefresh)
         }
     }
 
@@ -119,6 +143,46 @@ final class BatchContext {
         if sentInput {
             lastInputAt = TreeCacheEnvironment.current.now()
         }
+    }
+
+    /// After a step that may have changed the screen: a tap whose check read after it keeps that read's input time and, in `perBatch`, the read that showed its change.
+    func endInputStep(sentInput: Bool) {
+        guard let check = tapCheck, let tappedAt = check.tappedAt else {
+            invalidateTree(sentInput: sentInput)
+            return
+        }
+        cachedTree = nil
+        lastInputAt = tappedAt
+        if axCachePolicy == .perBatch, check.changed == true, let shown = check.after {
+            cache(shown.tree, readAt: shown.readAt, fromCheck: true)
+        }
+    }
+
+    /// Runs a selector tap step's change check, unless `--no-settle` turns it off.
+    func checkTap(_ check: TapCheck, stepOptedOut: Bool) async throws {
+        guard !noSettle, !stepOptedOut, DispatchTracker.current.state == .yes else { return }
+        var check = check
+        try await Timings.measure("change-check") {
+            try await check.watch(environment: TreeCacheEnvironment.current) { try await backend.accessibilityTree(for: device) }
+        }
+        tapCheck = check
+    }
+
+    /// The change check the step that just ran made, if any.
+    func takeTapCheck() -> TapCheck? {
+        defer { tapCheck = nil }
+        return tapCheck
+    }
+
+    /// What a tap step's target must show on already to act at once: this batch's latest earlier read, else the record from before it; nil roots (none, or a cut read) show nothing.
+    func holdBaseline(stepOptedOut: Bool) -> HoldBaseline? {
+        guard !noSettle, !stepOptedOut else { return nil }
+        if let lastTree { return HoldBaseline(roots: lastTree.sourceTruncated ? nil : lastTree.roots) }
+        return HoldBaseline(roots: cachedRecord.flatMap { $0.truncated ? nil : $0.roots })
+    }
+
+    struct HoldBaseline {
+        let roots: [UINode]?
     }
 
     /// A step's `--app` stays for later steps, as for later commands; trees read for another app are dropped.

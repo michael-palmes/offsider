@@ -55,7 +55,7 @@ public struct BootReport: Equatable, Sendable {
         ]).rendered(compact: true)
     }
 
-    /// The `device_locked` message and hint when the device is set up with a credential and has not been unlocked since boot.
+    /// The `device_locked` message and hint when the device is set up with a credential and has not been unlocked since boot; no ask when `wake --unlock` types a saved code.
     public static func firstUnlockFailure(avd: String, serial: String, alreadyRunning: Bool, reading: AwakeReading?, lock: LockReport) -> (message: String, hint: String, ask: String?)? {
         guard let reading, reading.awaitsFirstUnlock else { return nil }
         let how = alreadyRunning ? "is running" : "booted"
@@ -63,7 +63,7 @@ public struct BootReport: Equatable, Sendable {
         if let attempt = lock.blockingAttempt {
             return ("\(waiting)\n\(attempt.message(name: avd, device: avd))", UnlockCodeScreen.setCommand(avd), attempt.ask(device: avd))
         }
-        return (waiting, lock.unlockHint(deviceID: serial, codeKey: avd), nil)
+        return (waiting, lock.unlockHint(deviceID: serial, codeKey: avd), lock.typesSavedCode ? nil : FailureReason.deviceLocked.personAsk)
     }
 
     /// A note for an unlocked device whose screen is off or lock screen is up, so input would not reach the app.

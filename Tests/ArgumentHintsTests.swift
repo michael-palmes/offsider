@@ -120,6 +120,73 @@ struct ArgumentHintsTests {
         #expect(session.calls.isEmpty)
     }
 
+    @Test("--x for a one-dash option names the right flag, and the one-dash form parses", arguments: [
+        (["tap", "--x", "100", "--y", "200"], "Use -x and -y, not --x and --y.", ["tap", "-x", "100", "-y", "200"]),
+        (["tap", "-x", "100", "--y=200"], "Use -y, not --y.", ["tap", "-x", "100", "-y", "200"]),
+        (["touch", "--x", "10", "-y", "20", "--down"], "Use -x, not --x.", ["touch", "-x", "10", "-y", "20", "--down"]),
+    ])
+    func oneDashOptionHint(wrong: [String], message: String, fixed: [String]) throws {
+        #expect(CommandHints.hint(for: wrong) == ArgumentHints.Hint(message: message, isLegacy: false))
+        #expect(throws: (any Error).self) { _ = try OffsiderCommand.parseAsRoot(wrong + ["--device", "X"]) }
+        _ = try OffsiderCommand.parseAsRoot(fixed + ["--device", "X"])
+    }
+
+    @Test("--x is left to the parser where no option is -x, after --, or once written right", arguments: [
+        ["swipe", "--x", "1"], ["type", "--device", "X", "--", "--x"], ["tap", "-x", "1", "-y", "2"], ["tap", "--xy", "1"], ["describe-ui", "--x"],
+    ])
+    func oneDashLeftAlone(arguments: [String]) {
+        #expect(CommandHints.hint(for: arguments) == nil)
+    }
+
+    @Test("every command's one-dash options get the hint, read from the parser, so a new one needs no list")
+    func everyOneDashOptionHinted() {
+        var found: [String: Set<Character>] = [:]
+        func walk(_ command: any ParsableCommand.Type, path: [String]) {
+            let letters = CommandHints.oneDashLetters(of: command)
+            if !letters.isEmpty { found[path.joined(separator: " ")] = letters }
+            for letter in letters {
+                #expect(CommandHints.hint(for: path + ["--\(letter)", "1"])?.message == "Use -\(letter), not --\(letter).", "\(path) -\(letter)")
+            }
+            for sub in command.configuration.subcommands { walk(sub, path: path + [sub._commandName]) }
+        }
+        walk(OffsiderCommand.self, path: [])
+        #expect(found["tap"] == ["x", "y"])
+        #expect(found["touch"] == ["x", "y"])
+    }
+
+    @Test("a letter another option takes with two dashes, or one with a long name too, is not one-dash only")
+    func oneDashNeedsNoLongName() {
+        #expect(CommandHints.oneDashLetters(of: OneDashFixture.self) == ["x"])
+        #expect(CommandHints.hint(for: ["fixture", "--x", "1", "--y", "2", "--z", "3"], root: OneDashFixtureRoot.self)?.message == "Use -x, not --x.")
+        #expect(CommandHints.hint(for: ["fixture", "--y", "2"], root: OneDashFixtureRoot.self) == nil)
+    }
+
+    @Test("double-dashed letters come before any --, in order and once each")
+    func doubleDashedLetters() {
+        #expect(ArgumentHints.doubleDashedLetters(["tap", "--y", "1", "--x=2", "--y", "3", "-x", "4", "--xy", "--1", "--", "--z"]) == ["y", "x"])
+        #expect(ArgumentHints.oneDashHint(written: ["y", "z"], oneDashOnly: ["x", "y"]) == ArgumentHints.Hint(message: "Use -y, not --y.", isLegacy: false))
+        #expect(ArgumentHints.oneDashHint(written: ["z"], oneDashOnly: ["x"]) == nil)
+    }
+
+    @Test("a batch step with --x fails with the one-dash hint before anything is sent")
+    func batchStepOneDashHint() async throws {
+        let session = RecordingInputSession()
+        let context = BatchContext(backend: StubBackend(session: session), device: session.device, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 1)
+        let error = await #expect(throws: ReportedFailure.self) {
+            try await Batch.runSteps(["tap --x 10 --y 20"], context: context, session: session, continueOnError: false, logger: OffsiderLogger())
+        }
+        #expect(error?.exitCode == .usage)
+        #expect(error?.userFacingDescription.contains("Use -x and -y, not --x and --y.") == true)
+        #expect(session.calls.isEmpty)
+    }
+
+    @Test("--json counts only before --, where it is an option and not text")
+    func asksForJSON() {
+        #expect(ArgumentHints.asksForJSON(["tap", "--id", "a", "--json"]))
+        #expect(!ArgumentHints.asksForJSON(["type", "--device", "X", "--", "--json"]))
+        #expect(!ArgumentHints.asksForJSON(["batch", "--step", "tap --json"]))
+    }
+
     @Test("wait takes --wait-timeout as --timeout, the name tap uses")
     func waitTakesWaitTimeout() throws {
         #expect(try Wait.parse(["--id", "a", "--wait-timeout", "5", "--device", "X"]).timeout == 5)
@@ -130,6 +197,7 @@ struct ArgumentHintsTests {
         ("tap -x 1 -y 1 --udid X", "Error: --udid was renamed to --device in 0.3.0. Run offsider devices to find device IDs.\n"),
         ("list-simulators", "Error: list-simulators was renamed to list-devices in 0.3.0.\n"),
         ("credential --app com.example.app remove qa", "Error: \(ArgumentHints.credentialActionFirst)\n"),
+        ("tap --x 100 --y 200", "Error: Use -x and -y, not --x and --y.\n"),
     ])
     func binaryPrintsHint(command: String, expected: String) async throws {
         let result = try await TestHelpers.runOffsiderCommandSeparated(command)
@@ -138,4 +206,17 @@ struct ArgumentHintsTests {
         #expect(result.stderr == expected)
         #expect(result.stdout.isEmpty)
     }
+}
+
+private struct OneDashFixtureRoot: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "fixture-root", subcommands: [OneDashFixture.self])
+}
+
+private struct OneDashFixture: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "fixture")
+
+    @Option(name: .customShort("x")) var pointX: Int?
+    @Option(name: .customShort("y")) var shortY: Int?
+    @Option(name: .customLong("y")) var longY: Int?
+    @Option(name: [.customShort("z"), .customLong("zed")]) var zed: Int?
 }

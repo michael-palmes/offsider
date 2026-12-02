@@ -4,7 +4,7 @@ description: Provides Offsider CLI guidance for automating iOS and Android simul
 ---
 # Offsider
 
-Offsider drives iOS Simulators, Android Emulators and USB phones and iPads: it reads the accessibility tree, then taps, types, swipes and captures, all on this Mac. `offsider guide <topic>` prints each topic below; read one before guessing.
+Offsider drives iOS Simulators, Android Emulators and USB phones and iPads: it reads the accessibility tree, then taps, types, swipes and captures, on this Mac. `offsider guide <topic>` prints each topic below; read one before guessing.
 
 ## Every session
 
@@ -44,7 +44,7 @@ offsider assert --id <id> --has-value <text> --device <DEVICE_ID>
 - `appearance`, `content-size`, `orientation`, `permission`, `status-bar`, `biometric`, `stay-awake`, `posture`, `airplane` and `screen-reader` stay changed: read first, set back after; permission prompt: `alert show|accept|deny --app <id>` (`guide device-state`).
 - A physical iPhone or iPad works over USB only, unlocked, with UI Automation on, inside one app: pass `--app` to every screen command (not on a test device). Input starts a session: `session stop --device <UDID>` after each check, `--clean` when done (`guide ios-device`).
 - React Native debug builds: `rn open` (Metro, `--restart`), `rn logbox status|open|dismiss` (`--index n`), `rn devmenu` (also a batch step), `logs --rn --app <id>` (`guide react-native`). `logs` reads the project's app, `--all` every app.
-- Screen off or locked: `wake --device <DEVICE_ID>`; exit 7 `device_locked` means a passcode: ask the user to unlock.
+- Screen off or locked: `wake --device <DEVICE_ID>`; exit 7 `device_locked`: run its `wake --unlock` hint once, else ask.
 
 ## Exit codes
 
