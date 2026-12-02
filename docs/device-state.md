@@ -146,6 +146,35 @@ offsider session stop --device <DEVICE_ID>
 - TalkBack a person turned on is left alone. On an emulator run `screen-reader on` once anyway: it changes nothing but notes that TalkBack is on, so Offsider's input goes past it. Without that, an emulator's tap only selects, as `doctor` warns.
 - A phone that is unplugged with a recorded reader on keeps its record: `session stop` names it, and turns TalkBack off once it is back.
 
+## Device settings
+
+`offsider device-settings --device <DEVICE_ID>` reads the settings a test run checks, all at once, so a run can confirm animations are off or the text is large before it starts, with no raw `adb shell settings get`. It is read only: no device lock, nothing changed, the same reads `appearance`, `content-size` and `stay-awake` make. It reads a fixed list and nothing else; there is no way to name another setting.
+
+```bash
+offsider device-settings --device <DEVICE_ID> --json
+```
+
+`--json` prints `{"version":1,"device":...,"platform":...,"settings":{...},"unreadable":[...]}` with every key below, `null` where the platform does not report it. A value the device gave in a form Offsider does not recognise reads `null`, is listed in `unreadable`, and a note on stderr names it. On Android a setting never written reads as Android's default (1 for a scale, off for a switch).
+
+| Key | Type | Android | iOS simulator | iPhone or iPad |
+| --- | --- | --- | --- | --- |
+| `appearance` | string | `light`, `dark`, or `auto` or `custom` for a schedule | `light` or `dark` | `light` or `dark` |
+| `contentSize` | string | the size nearest the font scale | Dynamic Type size | Dynamic Type size |
+| `fontScale` | number | `font_scale` | null | null |
+| `windowAnimationScale` | number | `window_animation_scale` | null | null |
+| `transitionAnimationScale` | number | `transition_animation_scale` | null | null |
+| `animatorDurationScale` | number | `animator_duration_scale` | null | null |
+| `reduceMotion` | bool | null | Reduce Motion | null |
+| `increaseContrast` | bool | null | Increase Contrast | null |
+| `highTextContrast` | bool | High contrast text | null | null |
+| `colourInversion` | bool | Colour inversion | Smart Invert | null |
+| `colourCorrection` | bool | Colour correction | null | null |
+| `colourCorrectionMode` | string | `greyscale`, `protanomaly`, `deuteranomaly` or `tritanomaly` while correction is on, else null | null | null |
+| `stayAwake` | bool | Developer options > Stay awake, as `stay-awake` reads it | null | null |
+| `screen` | string | `on`, `off`, `dozing` or `dreaming` | null | null |
+
+Android reads them in one shell round trip. A simulator never sleeps, so `screen` and `stayAwake` are null there; an iPhone or iPad reports only what `devicectl device info appearance` gives.
+
 ## Orientation
 
 `orientation` reads or sets the device orientation, waiting until the device has turned: `portrait`, `landscape-left`, `landscape-right`, `portrait-upside-down`, or `--rotation 0|90|180|270` in degrees anticlockwise. The names say how the device is turned, as Maestro and devicectl name them: `landscape-left` is turned 90 degrees anticlockwise, home edge on the right, which React Native's and UIKit's interface orientation call `landscape-right`. `describe-ui` and `screenshot --json` report the shape as `orientation` and the turn as `rotation`. An iOS simulator can hold a turn its screen never showed, which a later app or fold takes, so Offsider tells it the orientation even when its screen already shows it, and turns back a turn that times out. When a simulator's turn times out, the error also says what to try next: press Home, turn to portrait and launch the app again, which clears an app that has stopped following turns.

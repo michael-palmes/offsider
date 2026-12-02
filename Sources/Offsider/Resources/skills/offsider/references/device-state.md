@@ -4,6 +4,10 @@ Every setter here changes the device and it stays changed. Read the current valu
 
 A phone's `posture` override stays too: run `offsider posture reset --device <serial>` when done (`guide foldables`).
 
+## Reading them all
+
+`offsider device-settings --device <DEVICE_ID> --json` reads, in one call with no device lock: `appearance`, `contentSize`, `fontScale`, `windowAnimationScale`, `transitionAnimationScale`, `animatorDurationScale`, `reduceMotion`, `increaseContrast`, `highTextContrast`, `colourInversion`, `colourCorrection`, `colourCorrectionMode`, `stayAwake` and `screen`, under `settings`, `null` where the platform does not report one. Use it to check animations are off or the text size before a run, never `adb shell settings get` (an ask rule stops it for approval). It reads that list only; there is no way to read another setting. A key in `unreadable` came back in a form Offsider does not know: say so rather than guess.
+
 ## Appearance and text size
 
 - `offsider appearance light|dark --device <DEVICE_ID>` sets the appearance. On Android a reading can be `auto` or `custom` when night mode follows a schedule; setting light or dark replaces it. Apps with their own theme setting follow `appearance` only when that setting is on automatic.

@@ -39,8 +39,8 @@ offsider assert --id <id> --has-value <text> --device <DEVICE_ID>
 - Secure fields read as bullets, one per character: find them by `--id` or `--label`, not `--value`. Secrets use `login` (sign-up: `--fill password`) or `type --stdin`, never arguments; screenshots mask password fields, keyboard text and what `offsider.mask.json` names (`guide screenshots`).
 - `run start <dir>` numbers screenshots and logs, masking passwords and emails (`guide evidence`).
 - `tap --verify` on a button, link or menu item sends once: a late effect plus a retry acts twice.
-- One agent per device: input commands lock it; exit 8 (`device_busy`): wait, or rerun with `--wait-lock <s>`; never resend in a loop or kill the holder (`guide errors`).
-- Screenshots are in pixels; taps and frames in points (dp on Android). `screenshot --scale points` matches them.
+- One agent per device: input commands lock it; `device_busy`: wait, or rerun with `--wait-lock <s>`; never resend in a loop or kill the holder (`guide errors`).
+- Screenshots are in pixels, taps and frames in points (dp on Android): `screenshot --scale points` matches.
 - `appearance`, `content-size`, `orientation`, `permission`, `status-bar`, `biometric`, `stay-awake`, `posture`, `airplane` and `screen-reader` stay changed: read first, set back after; permission prompt: `alert show|accept|deny --app <id>` (`guide device-state`).
 - A physical iPhone or iPad works over USB only, unlocked, with UI Automation on, inside one app: pass `--app` to every screen command (not on a test device). Input starts a session: `session stop --device <UDID>` after each check, `--clean` when done (`guide ios-device`).
 - React Native debug builds: `rn open` (Metro, `--restart`), `rn logbox status|open|dismiss` (`--index n`), `rn devmenu` (also a batch step), `logs --rn --app <id>` (`guide react-native`). `logs` reads the project's app, `--all` every app.
@@ -54,7 +54,7 @@ Input commands take `--json` (`guide verify`); a failure prints `exitCode` and `
 
 ## Commands
 
-`doctor`, `init`, `guide`, `boot`, `shutdown`, `devices` (`add`, `remove`, `status`), `describe-ui`, `tap`, `turnstile`, `login`, `credential`, `guard`, `slider`, `swipe`, `drag`, `gesture`, `touch`, `type`, `button`, `key`, `key-sequence`, `key-combo`, `keyboard`, `wait`, `assert`, `batch`, `run`, `screenshot`, `logs`, `notifications`, `appearance`, `content-size`, `permission`, `alert`, `app`, `status-bar`, `biometric`, `stay-awake`, `airplane`, `screen-reader`, `wake`, `sleep`, `unlock-code`, `lease`, `orientation`, `displays`, `posture`, `shake`, `rn` (`prepare`, `open`, `logbox`, `devmenu`, `tools off`), `record-video`, `stream-video`, `runner`, `session`, `xcode`. `<command> --help` lists every option.
+`doctor`, `init`, `guide`, `boot`, `shutdown`, `devices` (`add`, `remove`, `status`), `describe-ui`, `tap`, `turnstile`, `login`, `credential`, `guard`, `slider`, `swipe`, `drag`, `gesture`, `touch`, `type`, `button`, `key`, `key-sequence`, `key-combo`, `keyboard`, `wait`, `assert`, `batch`, `run`, `screenshot`, `logs`, `notifications`, `device-settings`, `appearance`, `content-size`, `permission`, `alert`, `app`, `status-bar`, `biometric`, `stay-awake`, `airplane`, `screen-reader`, `wake`, `sleep`, `unlock-code`, `lease`, `orientation`, `displays`, `posture`, `shake`, `rn` (`prepare`, `open`, `logbox`, `devmenu`, `tools off`), `record-video`, `stream-video`, `runner`, `session`, `xcode`. `<command> --help` lists every option.
 
 ## Topics
 
