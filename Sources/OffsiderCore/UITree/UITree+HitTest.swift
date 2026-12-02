@@ -186,9 +186,9 @@ extension UITree {
         return nil
     }
 
-    /// A scroll view shows what it holds only inside its frame, so a row scrolled past an edge takes no touch beyond it.
+    /// An Android scroll view shows what it holds only inside its frame, so a row scrolled past an edge takes no touch beyond it.
     private static func clipsAway(_ point: UIPoint, at node: UINode) -> Bool {
-        guard [.scrollView, .list].contains(node.role), let frame = node.frame, frame.width > 0, frame.height > 0 else { return false }
+        guard node.isAndroidNode, [.scrollView, .list].contains(node.role), let frame = node.frame, frame.width > 0, frame.height > 0 else { return false }
         return !frame.contains(point)
     }
 

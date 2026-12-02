@@ -10,13 +10,11 @@ public enum OwnContent {
         guard !node.isSameElement(as: target), let frame = node.frame, let mine = target.frame, frame.width > 0, frame.height > 0,
               !node.contains(where: { $0.isSameElement(as: target) }), !target.contains(where: { $0.isSameElement(as: node) }) else { return false }
         if node.role.isActionable || node.role.isTextInput {
-            // A scrim spans the screen; a wrapper is the size of what it wraps.
             let screen = tree.roots.first?.frame
             guard node.role.isActionable, !node.role.isTextInput, !target.role.isActionable || target.role.isTextInput, frame.isWithinTolerance(of: mine),
                   screen.map({ frame.width * frame.height < 0.5 * $0.width * $0.height }) ?? true,
                   !node.children.contains(where: { $0.contains { $0.role.isActionable || $0.role.isTextInput } }) else { return false }
         } else {
-            // Android nests a view's own text and orders the rest by drawing, so only a simulator's flat listing needs this.
             guard !node.isAndroidNode, node.normalizedLabel != nil, !node.contains(where: { $0.role.isActionable || $0.role.isTextInput }),
                   mine.encloses(frame, tolerance: TransitionGuard.frameTolerance), frame.width >= fillShare * mine.width else { return false }
             if let label = target.normalizedLabel {
@@ -39,7 +37,6 @@ extension UINode {
     public var drawsNothing: Bool {
         guard case .android(let attributes) = native, children.isEmpty, attributes.text?.isEmpty != false,
               ![.image, .textField, .secureTextField, .keyboard, .slider, .switch, .checkbox, .radioButton].contains(role) else { return false }
-        // React Native names a view by its role, so an empty `Pressable` reads as a `Button` with no text, which a real one always draws.
         return attributes.className.map { ["android.view.View", "android.view.ViewGroup", "android.widget.Button"].contains($0) || $0.hasPrefix("com.facebook.react.views.view.") } ?? false
     }
 
