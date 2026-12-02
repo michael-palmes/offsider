@@ -1,0 +1,260 @@
+import Foundation
+@testable import Offsider
+@testable import OffsiderCore
+import Testing
+
+/// Android's saved-password sheet over a sign-in form, in made-up trees: the system's own ids, a header as an autofill service draws it, and the playground's package.
+@MainActor
+@Suite("login past a saved-password sheet")
+struct LoginPasswordSheetTests {
+    static let app = "com.mpalmes.offsider.playground.rn"
+    static let username = "tester@example.com"
+    static let password = "correct-horse"
+    static let title = "Use your saved password for Playground?"
+    static let cancel = UIPoint(x: 101, y: 822)
+
+    static func node(_ role: UIRole, id: String? = nil, label: String? = nil, frame: UIFrame, package: String = "android", children: [UINode] = []) -> UINode {
+        UINode(role: role, id: id, label: label, frame: frame, enabled: true, native: .android(AndroidNativeAttributes(resourceId: id, package: package)), children: children)
+    }
+
+    /// The sheet as Android lays it out; `decline` nil leaves out its no button.
+    static func sheet(decline: String? = "Cancel") -> UINode {
+        var children = [
+            node(.text, id: "com.google.android.gms:id/title", label: title, frame: FakeUI.frame(16, 520, 370, 30)),
+            node(.list, id: "android:id/autofill_dialog_list", frame: FakeUI.frame(16, 560, 370, 120), children: [
+                node(.text, label: username, frame: FakeUI.frame(16, 570, 370, 40)),
+            ]),
+            node(.button, id: "android:id/autofill_dialog_yes", label: "Continue", frame: FakeUI.frame(216, 800, 170, 44)),
+        ]
+        if let decline { children.append(node(.button, id: "android:id/autofill_dialog_no", label: decline, frame: FakeUI.frame(16, 800, 170, 44))) }
+        return node(.window, id: "android:id/autofill_dialog_picker", frame: FakeUI.frame(0, 500, 402, 374), children: children)
+    }
+
+    /// Another Play services window over the form, which Offsider names and never taps.
+    static func otherPlayServicesWindow() -> UINode {
+        node(.window, frame: FakeUI.frame(0, 500, 402, 374), package: "com.google.android.gms", children: [
+            node(.text, id: "com.google.android.gms:id/title", label: "Choose an account", frame: FakeUI.frame(16, 520, 370, 30), package: "com.google.android.gms"),
+            node(.button, id: "com.google.android.gms:id/cancel", label: "Cancel", frame: FakeUI.frame(16, 800, 170, 44), package: "com.google.android.gms"),
+        ])
+    }
+
+    /// The sign-in form in the playground's window, with `over` drawn on top.
+    static func screen(emailValue: String? = nil, passwordValue: String? = nil, submitEnabled: Bool = false, over: UINode? = nil) -> UITree {
+        let form = SignInFixture.tree(emailValue: emailValue, passwordValue: passwordValue, submitEnabled: submitEnabled)
+        let window = node(.application, frame: FakeUI.frame(0, 0, 402, 874), package: app, children: form.roots.map(inApp))
+        return UITree(platform: .android, device: "emulator-5554", roots: [window] + (over.map { [$0] } ?? []))
+    }
+
+    /// The fixture's node as the playground's own, with its id as the resource id.
+    static func inApp(_ node: UINode) -> UINode {
+        var copy = node
+        copy.native = .android(AndroidNativeAttributes(resourceId: node.id, package: app))
+        copy.children = node.children.map(inApp)
+        return copy
+    }
+
+    static var bullets: String { String(repeating: String(SecureText.bullet), count: password.count) }
+
+    func run(_ script: LoginScript) async throws -> LoginReport {
+        script.foregrounds = [Self.app]
+        let credential = try #require(LoginCredential(username: Self.username, password: Self.password))
+        return try await LoginFlow.run(app: Self.app, key: "dev", credential: credential, profile: nil, timeout: 15, services: script.services)
+    }
+
+    @Test("--fill declines a sheet over the form before it types, as a sign-in does")
+    func fillDeclinesFirst() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(over: Self.sheet()),
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+        ])
+        script.foregrounds = [Self.app]
+        let credential = try #require(LoginCredential(username: Self.username, password: Self.password))
+        _ = try await LoginFlow.fill(.identity, app: Self.app, key: "dev", credential: credential, profile: nil, intoID: nil, replace: false, services: script.services)
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(script.typed == [Self.username])
+    }
+
+    @Test("a sheet over the form before typing is declined by its own Cancel alone, then the login types and submits")
+    func declinedBeforeTyping() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(over: Self.sheet()),
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        let report = try await run(script)
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(script.typed == [Self.username, Self.password])
+        #expect(script.tapsBeforeType.first == 1)
+        #expect(report.passwordSheet == .declined)
+        #expect(report.jsonLine().contains(#""passwordSheet":"declined""#))
+        #expect(report.textLine().contains("declined the saved-password sheet"))
+    }
+
+    @Test("a sheet whose window stops the first read, as on a test device held to the app, is read behind and declined")
+    func declinedBehindRefusedRead() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(over: Self.sheet()),
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        script.nextReadError = CLIError(errorDescription: "A system window covers the app.", reason: .commandFailed)
+        let report = try await run(script)
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(report.passwordSheet == .declined)
+    }
+
+    @Test("a decline the gate made is reported, though the flow saw no sheet")
+    func gateDeclineReported() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        script.foregrounds = [Self.app]
+        let credential = try #require(LoginCredential(username: Self.username, password: Self.password))
+        let report = try await LoginFlow.run(app: Self.app, key: "dev", credential: credential, profile: nil, timeout: 15, sheetDeclined: true, services: script.services)
+        #expect(report.passwordSheet == .declined)
+        #expect(script.declineTaps.isEmpty)
+    }
+
+    @Test("a sheet that opens as the field takes focus is declined, and the same text is typed once more")
+    func declinedAfterFocus() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(),
+            Self.screen(over: Self.sheet()),
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        let report = try await run(script)
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(script.typed == [Self.username, Self.password])
+        #expect(report.passwordSheet == .declined)
+        #expect(report.submitted)
+    }
+
+    @Test("a sheet with no decline control is named with its fix in place of no_focused_field, and nothing on it is tapped")
+    func notClosable() async throws {
+        let script = LoginScript(trees: [Self.screen(), Self.screen(over: Self.sheet(decline: nil))])
+        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
+        #expect(stopped.reason == .systemPromptInFront)
+        #expect(stopped.failureMessage.contains(Self.title))
+        #expect(stopped.failureMessage.contains("never picks a saved login"))
+        #expect(stopped.ask == "Can you close the \"\(Self.title)\" sheet on \(PersonAsk.devicePlaceholder)?")
+        #expect(script.taps.isEmpty)
+        #expect(script.typed.isEmpty)
+        #expect(script.deviceNotes == 1)
+    }
+
+    @Test("a sheet already up with no decline stops the login before anything is typed")
+    func notClosableBeforeTyping() async throws {
+        let script = LoginScript(trees: [Self.screen(over: Self.sheet(decline: nil))])
+        let error = try #require(await #expect(throws: CLIError.self) { try await self.run(script) })
+        #expect(error.reason == .systemPromptInFront)
+        #expect(error.ask?.contains("Can you close") == true)
+        #expect(script.taps.isEmpty)
+        #expect(script.typed.isEmpty)
+    }
+
+    @Test("a decline that leaves the sheet up says so and stops with the ask")
+    func sheetStays() async throws {
+        let stuck = Self.screen(over: Self.sheet())
+        let script = LoginScript(trees: [stuck, stuck])
+        let error = try #require(await #expect(throws: CLIError.self) { try await self.run(script) })
+        #expect(error.reason == .systemPromptInFront)
+        #expect(error.userFacingDescription.contains("tapped Cancel and the sheet stayed"))
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(script.typed.isEmpty)
+    }
+
+    @Test("another Play services window over the form is named after the focus fails, never tapped")
+    func otherPlayServicesNamed() async throws {
+        let script = LoginScript(trees: [Self.screen(), Self.screen(over: Self.otherPlayServicesWindow())])
+        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
+        #expect(stopped.reason == .systemPromptInFront)
+        #expect(stopped.failureMessage.contains("Choose an account"))
+        #expect(script.taps.isEmpty)
+    }
+
+    @Test("on a phone in personal use nothing changes: the sheet is never read or tapped, and no_focused_field stands")
+    func personalPhoneUnchanged() async throws {
+        let script = LoginScript(trees: [Self.screen(over: Self.sheet()), Self.screen(over: Self.sheet())])
+        script.declinesPrompts = false
+        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
+        #expect(stopped.reason == .noFocusedField)
+        #expect(script.taps.isEmpty)
+        #expect(script.declineTaps.isEmpty)
+    }
+
+    @Test("with no sheet the login runs as before, its report naming none")
+    func noSheetUnchanged() async throws {
+        let script = LoginScript(trees: [
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        let report = try await run(script)
+        #expect(script.declineTaps.isEmpty)
+        #expect(report.passwordSheet == nil)
+        #expect(!report.jsonLine().contains("passwordSheet"))
+    }
+
+    @Test("no_focused_field with no sheet on screen is the error it was")
+    func focusFailureWithoutSheet() async throws {
+        let script = LoginScript(trees: [Self.screen(), Self.screen()])
+        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
+        #expect(stopped.reason == .noFocusedField)
+        #expect(script.taps.isEmpty)
+    }
+
+    // MARK: The reader
+
+    @Test("the sheet is found by Android's own ids: its decline is the no button, its title the header, never a saved login's row")
+    func readsTheSheet() throws {
+        let found = try #require(SavePrompts.fillDialog(in: Self.screen(over: Self.sheet())))
+        #expect(found.kind == .fill)
+        #expect(found.declineLabel == "Cancel")
+        #expect(found.decline == Self.cancel)
+        #expect(found.title == Self.title)
+        #expect(found.summary.contains(Self.username) == false)
+        #expect(found.ask.contains(Self.username) == false)
+    }
+
+    @Test("a header that names the account is redacted in the summary and the ask")
+    func headerRedacted() throws {
+        var sheet = Self.sheet()
+        sheet.children[0].label = "Use the password saved for \(Self.username)?"
+        let found = try #require(SavePrompts.fillDialog(in: Self.screen(over: sheet)))
+        #expect(found.summary.contains(Self.username) == false)
+        #expect(found.ask.contains(Self.username) == false)
+    }
+
+    @Test("a button's own text read before the header never becomes the sheet's title")
+    func titleIsTheHeader() throws {
+        var sheet = Self.sheet()
+        sheet.children.insert(Self.node(.text, label: "No thanks", frame: FakeUI.frame(16, 760, 170, 30)), at: 0)
+        let found = try #require(SavePrompts.fillDialog(in: Self.screen(over: sheet)))
+        #expect(found.title == Self.title)
+    }
+
+    @Test("no sheet without an app's window beneath it, none from an app's own ids, and no decline that lasts")
+    func readerRefuses() throws {
+        let alone = UITree(platform: .android, device: "emulator-5554", roots: [Self.sheet()])
+        #expect(SavePrompts.fillDialog(in: alone) == nil)
+        let imitation = Self.node(.window, id: "android:id/autofill_dialog_picker", frame: FakeUI.frame(0, 500, 402, 374), package: Self.app, children: [
+            Self.node(.button, id: "android:id/autofill_dialog_no", label: "Cancel", frame: FakeUI.frame(16, 800, 170, 44), package: Self.app),
+        ])
+        #expect(SavePrompts.fillDialog(in: Self.screen(over: imitation)) == nil)
+        let lasting = try #require(SavePrompts.fillDialog(in: Self.screen(over: Self.sheet(decline: "Never"))))
+        #expect(lasting.decline == nil)
+        #expect(SavePrompts.fillDialog(in: Self.screen()) == nil)
+    }
+}

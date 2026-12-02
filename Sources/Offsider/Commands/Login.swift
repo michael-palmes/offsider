@@ -282,6 +282,7 @@ struct LoginCommand: AsyncParsableCommand {
         let credential: LoginCredential
         let services: LoginFlow.Services
         let turnstileWait: LoginFlow.TurnstileWait?
+        var sheetDeclined = false
     }
 
     /// One lock, already held by the caller. A macOS prompt can hold the Keychain reads, so they run between the keychain callbacks, which are called twice: around choosing the login, then around Touch ID and the password.
@@ -315,7 +316,7 @@ struct LoginCommand: AsyncParsableCommand {
             report = try await InputSecrecy.$keysOnly.withValue(route.device.isPhysicalIOSDevice) {
                 try await LoginFlow.run(
                     app: gated.app, key: gated.entry.key, credential: gated.credential, profile: profile, webLogin: gated.saved.webLogin, timeout: timeout,
-                    turnstileWait: gated.turnstileWait, services: gated.services,
+                    turnstileWait: gated.turnstileWait, sheetDeclined: gated.sheetDeclined, services: gated.services,
                     lastSignIn: {
                         tracker?.last(app: canonical, deviceID: deviceID).map {
                             LoginFlow.LastSignIn(key: $0.record.key, since: $0.record.since, restarted: $0.restarted, deviceID: deviceID)
@@ -374,7 +375,7 @@ struct LoginCommand: AsyncParsableCommand {
         }
     }
 
-    /// Every check `login` makes before it types, in order: no recording, the app in front and the deny list, `preflight`, the saved login, Turnstile, Touch ID, the join, the device scope and `--identity`.
+    /// Every check `login` makes before it types, in order: no recording, a saved-password sheet a test device's read stops at, the app in front and the deny list, `preflight`, the saved login, Turnstile, Touch ID, the join, the device scope and `--identity`.
     @MainActor
     static func gate(
         on route: DeviceRouter.Route,
@@ -399,7 +400,23 @@ struct LoginCommand: AsyncParsableCommand {
         try RecordingMarker.refuseTyping("a password", command: "login", on: route.device, recordingLive: recordingLive)
         try await route.backend.prepare()
         onPrepared()
-        let tree = try await route.backend.accessibilityTree(for: route.device)
+        let nothingPersonal = holdsNothingPersonal(route)
+        let tree: UITree
+        var sheetDeclined = false
+        do {
+            tree = try await route.backend.accessibilityTree(for: route.device)
+        } catch {
+            // On a test device held to the app, a saved-password sheet already up stops this read; it is declined as the flow would.
+            guard nothingPersonal, error.isOtherAppInFront, route.device.isPhysicalAndroidDevice,
+                  let held = (route.backend as? any AppTargetSelecting)?.selectedApp(on: route.device),
+                  let screen = await screenBehind(on: route), let sheet = SavePrompts.fillDialog(in: screen) else { throw error }
+            try refuseDeniedApp(held, platform: route.device.platform)
+            if let requiredApp, requiredApp != held { throw error }
+            let early = services(on: route, app: nil, logger: logger, nothingPersonal: nothingPersonal, step: step, ask: ask, recordingLive: recordingLive)
+            guard let past = try await LoginFlow.pastFillSheet((sheet, screen), services: early) else { throw error }
+            tree = past
+            sheetDeclined = true
+        }
         let app = try ForegroundAppLookup.identifier(in: tree, forLogin: true)
         try refuseDeniedApp(app, platform: route.device.platform)
         if let requiredApp, requiredApp != app {
@@ -408,39 +425,7 @@ struct LoginCommand: AsyncParsableCommand {
                 reason: .foregroundChanged
             )
         }
-        let device = route.device
-        let nothingPersonal = holdsNothingPersonal(route)
-        let services = LoginFlow.Services(
-            readTree: { try await route.backend.accessibilityTree(for: route.device) },
-            typeText: { text, field in
-                var typing = try Self.typingCommand(text: text, field: field, deviceID: route.device.rawValue)
-                defer { typing.text = nil }
-                try await typing.execute(on: route, progress: nil, logger: logger)
-            },
-            tap: { point, tree in
-                let physical = try await route.backend.deviceCoordinates(for: [(x: point.x, y: point.y)], tree: tree, on: route.device)[0]
-                try await route.backend.performTracked(.tapAt(x: physical.x, y: physical.y), on: route.device)
-            },
-            readTurnstile: { tree in await Turnstile.phase(in: tree, on: route) },
-            hideKeyboard: { tree in try await Self.hideKeyboard(in: tree, on: route) },
-            clock: .live,
-            foregroundApp: { tree in try ForegroundAppLookup.identifier(in: tree, forLogin: true) },
-            bundleForPID: ForegroundAppLookup.bundleIdentifier(pid:),
-            hitTest: { point in
-                guard route.device.platform == .ios, let tester = route.backend as? any PointHitTesting else { return nil }
-                return try? await tester.hitTest(at: point, on: route.device, appPIDs: [])
-            },
-            noteDevice: { await route.noteNameForAsk() },
-            turnstileWatch: Turnstile.waitCommand(app: route.allowance == nil ? nil : app),
-            device: route.device.rawValue,
-            savePrompt: { tree in await Self.savePrompt(in: tree, app: app, on: route) },
-            promptBehind: { error in await Self.promptBehind(error, app: app, on: route) },
-            declinesPrompts: nothingPersonal,
-            step: step,
-            ask: ask,
-            refuseRecording: { try RecordingMarker.refuseTyping("a password", command: "login", on: device, recordingLive: recordingLive) },
-            revealedSecrets: { await TreeCache.revealedSecrets(for: device, backend: route.backend) }
-        )
+        let services = services(on: route, app: app, logger: logger, nothingPersonal: nothingPersonal, step: step, ask: ask, recordingLive: recordingLive)
         try await preflight(tree, services)
         let canonical: String
         let entry: LoginEntry
@@ -477,7 +462,71 @@ struct LoginCommand: AsyncParsableCommand {
         let credential = try typedCredential(
             saved.credential, identity: identity, needsIdentity: needsIdentity, key: entry.key, app: app, device: route.device, fill: filling, appArgument: route.appArgument
         )
-        return Gated(app: app, canonical: canonical, entry: entry, saved: saved, credential: credential, services: services, turnstileWait: turnstileWait)
+        return Gated(app: app, canonical: canonical, entry: entry, saved: saved, credential: credential, services: services, turnstileWait: turnstileWait, sheetDeclined: sheetDeclined)
+    }
+
+    /// What the flow reads and sends through. With no `app` yet, nothing that names the app is read.
+    @MainActor
+    static func services(
+        on route: DeviceRouter.Route, app: String?, logger: OffsiderLogger, nothingPersonal: Bool,
+        step: @escaping (_ what: String, _ shown: Bool) -> Void, ask: @escaping (String) -> Void, recordingLive: @escaping (DeviceLockKey) -> Bool
+    ) -> LoginFlow.Services {
+        let device = route.device
+        return LoginFlow.Services(
+            readTree: { try await route.backend.accessibilityTree(for: route.device) },
+            typeText: { text, field in
+                var typing = try Self.typingCommand(text: text, field: field, deviceID: route.device.rawValue)
+                defer { typing.text = nil }
+                try await typing.execute(on: route, progress: nil, logger: logger)
+            },
+            tap: { point, tree in
+                let physical = try await route.backend.deviceCoordinates(for: [(x: point.x, y: point.y)], tree: tree, on: route.device)[0]
+                try await route.backend.performTracked(.tapAt(x: physical.x, y: physical.y), on: route.device)
+            },
+            readTurnstile: { tree in await Turnstile.phase(in: tree, on: route) },
+            hideKeyboard: { tree in try await Self.hideKeyboard(in: tree, on: route) },
+            clock: .live,
+            foregroundApp: { tree in try ForegroundAppLookup.identifier(in: tree, forLogin: true) },
+            bundleForPID: ForegroundAppLookup.bundleIdentifier(pid:),
+            hitTest: { point in
+                guard route.device.platform == .ios, let tester = route.backend as? any PointHitTesting else { return nil }
+                return try? await tester.hitTest(at: point, on: route.device, appPIDs: [])
+            },
+            noteDevice: { await route.noteNameForAsk() },
+            turnstileWatch: Turnstile.waitCommand(app: route.allowance == nil ? nil : app),
+            device: route.device.rawValue,
+            savePrompt: { tree in
+                guard let app else { return nil }
+                return await Self.savePrompt(in: tree, app: app, on: route)
+            },
+            promptBehind: { error in
+                guard let app else { return nil }
+                return await Self.promptBehind(error, app: app, on: route)
+            },
+            declinesPrompts: nothingPersonal,
+            readBehindSheet: { await Self.screenBehind(on: route) },
+            declineTap: { point, tree in
+                try await PhoneInput.$declinesSystemSheet.withValue(true) {
+                    let physical = try await route.backend.deviceCoordinates(for: [(x: point.x, y: point.y)], tree: tree, on: route.device)[0]
+                    try await route.backend.performTracked(.tapAt(x: physical.x, y: physical.y), on: route.device)
+                }
+            },
+            step: step,
+            ask: ask,
+            refuseRecording: { try RecordingMarker.refuseTyping("a password", command: "login", on: device, recordingLive: recordingLive) },
+            revealedSecrets: { await TreeCache.revealedSecrets(for: device, backend: route.backend) }
+        )
+    }
+
+    /// The screen now. On a phone held to one app a system window stops the read, so it is made again as one that only looks, as `describe-ui` would; nil when neither reads.
+    @MainActor
+    static func screenBehind(on route: DeviceRouter.Route) async -> UITree? {
+        do {
+            return try await route.backend.accessibilityTree(for: route.device)
+        } catch {
+            guard error.isOtherAppInFront, route.device.isPhysicalAndroidDevice else { return nil }
+            return try? await PhoneRead.$overSystemWindow.withValue(true, operation: { try await route.backend.accessibilityTree(for: route.device) })
+        }
     }
 
     /// Simulators, emulators and test devices hold nothing personal, so a saved login types there without asking unless it is marked always; any other phone or tablet asks.

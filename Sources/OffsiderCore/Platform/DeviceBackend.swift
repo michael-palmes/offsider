@@ -69,6 +69,11 @@ public enum PhoneRead {
     @TaskLocal public static var overSystemWindow = false
 }
 
+public enum PhoneInput {
+    /// Set around one tap on a password sheet's own decline control, read and checked just before: on a test device held to one app, that tap may reach a window android owns. A phone in personal use refuses it as before.
+    @TaskLocal public static var declinesSystemSheet = false
+}
+
 /// A backend whose phone reads can go ahead under a system window, and can name it.
 @MainActor
 public protocol SystemWindowReporting: AnyObject {

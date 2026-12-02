@@ -21,7 +21,7 @@ extension LoginFlow {
             )
         }
         if target == .identity, credential.isPasswordOnly { throw identityMissing }
-        var tree = try await services.readTree()
+        var tree = try await readPastSheet(services: services).0
         let (fields, revealed) = try await fillTargets(target, intoID: intoID, replace: replace, in: tree, services: services)
         let origin = LoginForm.Origin(foreground: app, bundleForPID: services.bundleForPID)
         for field in fields { try refuseWebField(field, in: tree, origin: origin, app: app, key: key, profile: profile, webLogin: webLogin) }
@@ -50,7 +50,7 @@ extension LoginFlow {
                 case .password:
                     let length = credential.password.count
                     try await InputSecrecy.$isSecret.withValue(true) {
-                        try await services.typeText(credential.password, field)
+                        _ = try await type(credential.password, into: field, services: services)
                     }
                     tree = try await readUntil({ LoginForm.match(field, in: $0).map { masked($0.value, length: length) } == true }, services: services)
                     guard let now = LoginForm.match(field, in: tree) else {
@@ -61,7 +61,7 @@ extension LoginFlow {
                     }
                 case .identity:
                     guard let username = credential.username else { throw identityMissing }
-                    try await services.typeText(username, field)
+                    try await type(username, into: field, services: services)
                     tree = try await readUntil({ LoginForm.match(field, in: $0)?.value == username }, services: services)
                     guard LoginForm.match(field, in: tree)?.value == username else {
                         throw CLIError(errorDescription: "\(LoginFill.name(field)) did not keep the email or username that was typed.", reason: .textNotAccepted)
