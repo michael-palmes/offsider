@@ -17,13 +17,26 @@ struct ReactNativeAppCommandTests {
         #expect(info["appVersion"] as? String == "1.0.0")
         #expect(info["build"] as? String == "1")
         #expect(info["app"] as? String == Self.app)
+        #expect(info["running"] as? Bool == true)
+        #expect((info["pid"] as? Int).map { $0 > 0 } == true)
+        #expect(info["front"] as? Bool == true)
+        if platform == .android { #expect((info["activity"] as? String)?.hasPrefix("\(Self.app).") == true) }
+
+        try await app.run("button home")
+        let behind = try Self.json(try await app.run("app info --app \(Self.app) --json"))
+        #expect(behind["running"] as? Bool == true)
+        #expect(behind["front"] as? Bool == false)
+        #expect(behind["activity"] is NSNull)
     }
 
     @Test("stop ends the app, launch then starts it cold on its menu, and a second launch is warm", arguments: RNPlatform.enabled)
     func stopThenLaunch(platform: RNPlatform) async throws {
         let app = RNApp(platform)
         try await app.open("rows-test")
-        #expect(try Self.json(try await app.run("app stop --app \(Self.app) --json"))["wasRunning"] as? Bool == true)
+        let stop = try Self.json(try await app.run("app stop --app \(Self.app) --json"))
+        #expect(stop["wasRunning"] as? Bool == true && stop["stopped"] as? Bool == true)
+        let gone = try Self.json(try await app.run("app info --app \(Self.app) --json"))
+        #expect(gone["running"] as? Bool == false && gone["pid"] is NSNull && gone["front"] as? Bool == false)
         #expect(try Self.json(try await app.run("app stop --app \(Self.app) --json"))["wasRunning"] as? Bool == false)
 
         let cold = try Self.json(try await app.run("app launch --app \(Self.app) --json"))

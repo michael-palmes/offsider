@@ -21,7 +21,7 @@ ALLOWED_AVDS="${OFFSIDER_ANDROID_E2E_AVD:-Offsider_E2E} ${OFFSIDER_ANDROID_FOLD_
 KNOWN_SCENARIOS="android-describe android-describe-first android-describe-uiautomator android-tap-id android-tap-id-first android-tap-id-verify \
 android-tap-id-verify-live android-batch-describe-5 \
 android-tap-xy android-tap-xy-input android-tap-xy-helper android-tap-physical android-swipe android-type-ascii android-type-ascii-helper \
-android-screenshot android-screenshot-json android-screenshot-raw android-screenshot-helper android-batch-tap-5 android-wait-settled \
+android-screenshot android-screenshot-json android-screenshot-raw android-screenshot-helper android-batch-tap-5 android-wait-settled android-app-info \
 ios-describe ios-tap-id ios-tap-id-first ios-tap-id-verify ios-tap-id-verify-live ios-tap-xy ios-tap-xy-first ios-batch-tap-no-settle \
 android-describe-summary android-describe-summary-drawer android-describe-summary-long android-describe-summary-keyboard \
 ios-describe-summary ios-describe-summary-drawer ios-describe-summary-long ios-describe-summary-keyboard"
@@ -343,7 +343,7 @@ export BENCH_DIRTY="$DIRTY" BENCH_PAIRS="$PAIRS" BENCH_WARMUP="$WARMUP" BENCH_SE
 export BENCH_ALLOW_OUTPUT_CHANGE="$ALLOW_OUTPUT_CHANGE" BENCH_LOAD_START="$LOAD"
 BENCH_XCODE="$(xcodebuild -version 2>/dev/null | head -n 1 || true)"
 BENCH_MACOS="$(sw_vers -productVersion)"
-export BENCH_XCODE BENCH_MACOS BENCH_SCRATCH="$SCRATCH" BENCH_PHONE="$PHONE"
+export BENCH_XCODE BENCH_MACOS BENCH_SCRATCH="$SCRATCH" BENCH_PHONE="$PHONE" BENCH_PLAYGROUND="$PLAYGROUND_RN"
 export BENCH_MODEL="$DEVICE_MODEL" BENCH_API="$DEVICE_API" BENCH_USB_LINK_SPEED="$USB_LINK_SPEED"
 export BENCH_BATTERY_START="$BATTERY_START" BENCH_THERMAL_START="$THERMAL_START"
 
@@ -422,6 +422,7 @@ commands["android-screenshot"] = (shot, {})
 commands["android-screenshot-json"] = (shot + ["--json"], {})
 commands["android-screenshot-raw"] = (shot, {"OFFSIDER_ANDROID_CAPTURE": "raw"})
 commands["android-screenshot-helper"] = (shot, {"OFFSIDER_ANDROID_CAPTURE": "helper"})
+commands["android-app-info"] = (["app", "info", "--app", os.environ["BENCH_PLAYGROUND"], "--json", "--device", device], {})
 arguments, extra = commands[scenario]
 environment = dict(os.environ, OFFSIDER_TIMINGS="1", ADB_MDNS="0", **extra)
 timing_line = re.compile(r"^offsider timing: (\S+) (\d+) ms$")

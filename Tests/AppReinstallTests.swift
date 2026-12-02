@@ -27,7 +27,7 @@ final class FakeAppManager: FakeDeviceBackend, AppManaging, AppLifecycleControll
         return AppUninstall(app: app, wasInstalled: true)
     }
 
-    func appInfo(_ app: String, on id: DeviceID) async throws -> AppInfo {
+    func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         calls.append("info")
         return AppInfo(app: app, installer: installer)
     }

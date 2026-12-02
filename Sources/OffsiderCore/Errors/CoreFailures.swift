@@ -56,6 +56,7 @@ extension AppLifecycleError: OffsiderFailure {
         case .notDebuggable: return .notDebuggable
         case .broadcastRefused: return .broadcastRefused
         case .receiverNotFound: return .receiverNotFound
+        case .stillRunning: return .stateNotReached
         }
     }
     public var failureMessage: String { message }

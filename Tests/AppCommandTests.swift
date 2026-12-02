@@ -74,6 +74,98 @@ struct AppCommandTests {
         #expect(object["pid"] is NSNull)
     }
 
+    @Test("info JSON and text carry running, pid, front and the activity, which is marked untrusted")
+    func infoProcessFields() throws {
+        let info = AppInfo(app: "com.example.app", running: true, pid: 4242, front: true, activity: "com.example.app.MainActivity")
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(AppReport.info(info, on: Self.phone).utf8)) as? [String: Any])
+        #expect(object["running"] as? Bool == true)
+        #expect(object["pid"] as? Int == 4242)
+        #expect(object["front"] as? Bool == true)
+        #expect(object["activity"] as? String == "com.example.app.MainActivity")
+        #expect((object["untrusted"] as? [String])?.contains("activity") == true)
+        let text = AppInfoCommand.lines(info)
+        #expect(text.contains("Running: yes, pid 4242"))
+        let front = try #require(text.split(separator: "\n").first { $0.contains("In front: yes, ") })
+        #expect(front.contains("com.example.app.MainActivity"))
+    }
+
+    @Test("a platform that cannot read the process leaves running, pid and front null and prints no row for them")
+    func infoProcessUnknown() throws {
+        let info = AppInfo(app: "com.example.app", version: "2.1")
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(AppReport.info(info, on: Self.simulator).utf8)) as? [String: Any])
+        #expect(object["running"] is NSNull && object["pid"] is NSNull && object["front"] is NSNull && object["activity"] is NSNull)
+        #expect(!AppInfoCommand.lines(info).contains("Running"))
+        #expect(AppInfoCommand.lines(AppInfo(app: "com.example.app", running: false, front: false)).contains("Running: no"))
+    }
+
+    /// A device whose app reads and stops are scripted.
+    final class FakeAppBackend: FakeDeviceBackend, AppLifecycleControlling {
+        var info = AppInfo(app: "com.example.app")
+        var stop = AppStop(app: "com.example.app", wasRunning: true, stopped: true)
+        private(set) var processReads: [Bool] = []
+
+        func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
+            processReads.append(process)
+            return info
+        }
+        func launchApp(_ app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch { AppLaunch(app: app, start: .cold, restarted: restart) }
+        func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop { stop }
+        func openLink(_ url: String, in app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch { AppLaunch(app: app, start: .cold, restarted: restart) }
+    }
+
+    @Test("app info asks the backend for the process reads, which the cheaper internal reads skip")
+    @MainActor
+    func infoAsksForProcess() async throws {
+        let backend = FakeAppBackend(platform: .android, trees: [])
+        backend.info = AppInfo(app: "com.example.app", running: false, front: false)
+        let route = DeviceRouter.Route(backend: backend, device: Self.phone)
+        #expect(try await AppInfoCommand.read("com.example.app", route: route).running == false)
+        _ = try await backend.appInfo("com.example.app", on: Self.phone)
+        #expect(backend.processReads == [true, false])
+    }
+
+    @Test("stop prints whether the app was running and that no process is left", arguments: [
+        (AppStop(app: "com.example.app", wasRunning: true, stopped: true), "Stopped com.example.app; no process is left."),
+        (AppStop(app: "com.example.app", wasRunning: false, stopped: true), "com.example.app was not running; nothing to stop."),
+        (AppStop(app: "com.example.app", wasRunning: true, stopped: nil), "Stopped com.example.app; Offsider could not read whether its process ended."),
+    ])
+    @MainActor
+    func stopReport(stop: AppStop, line: String) async throws {
+        let backend = FakeAppBackend(platform: .android, trees: [])
+        backend.stop = stop
+        let route = DeviceRouter.Route(backend: backend, device: Self.phone)
+        let result = try await AppStopCommand.stop("com.example.app", route: route)
+        #expect(try AppStopCommand.report(result, json: false, on: Self.phone) == line)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(AppStopCommand.report(result, json: true, on: Self.phone).utf8)) as? [String: Any])
+        #expect(object["wasRunning"] as? Bool == stop.wasRunning)
+        #expect(stop.stopped == nil ? object["stopped"] is NSNull : object["stopped"] as? Bool == stop.stopped)
+    }
+
+    @Test("a process left after the wait fails state_not_reached with the full app info command as its hint, not a quiet success")
+    @MainActor
+    func stopStillRunningFails() async throws {
+        let backend = FakeAppBackend(platform: .android, trees: [])
+        backend.stop = AppStop(app: "com.example.app", wasRunning: true, stopped: false)
+        let route = DeviceRouter.Route(backend: backend, device: Self.phone)
+        let result = try await AppStopCommand.stop("com.example.app", route: route)
+        let error = #expect(throws: AppLifecycleError.self) { try AppStopCommand.report(result, json: true, on: Self.phone) }
+        #expect(error?.reason == .stateNotReached)
+        #expect(error?.hint == "offsider app info --app com.example.app --device \(Self.phone.rawValue)")
+        #expect(error?.message.contains("still had a process") == true)
+    }
+
+    @Test("the stop wait reads until the process goes, gives up at its limit, and passes on a read that cannot tell")
+    func stopWait() async throws {
+        var reads: [Bool?] = [true, true, false]
+        let gone = try await AppStopConfirmation.wait(every: .milliseconds(1), sleep: { _ in }) { reads.removeFirst() }
+        #expect(gone == false && reads.isEmpty)
+        var count = 0
+        let left = try await AppStopConfirmation.wait(every: .milliseconds(1), within: .zero, sleep: { _ in }) { count += 1; return true }
+        #expect(left == true && count == 1)
+        let unknown = try await AppStopConfirmation.wait(every: .milliseconds(1), sleep: { _ in }) { nil }
+        #expect(unknown == nil)
+    }
+
     // MARK: Simulators
 
     /// `simctl appinfo`'s output for an app, trimmed.
