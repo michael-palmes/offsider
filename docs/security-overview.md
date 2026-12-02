@@ -50,19 +50,19 @@ What goes on each path, and the file that enforces it: [SECURITY.md, Network](..
 | Register a device with your Apple team | No | Yes, in `devices add` with a team chosen, or `runner build --register-device` | `offsider runner build --device <UDID> --register-device < /dev/null` exits 1, `person_required` |
 | Pair a device, tap Trust, type a passcode or connect over Wi-Fi | Never | Never | Offsider does none of these, for anyone |
 
-A test device is a phone a person marked as holding nothing personal. On one, an agent may drive any app, browsers and Settings included, with no front-app check, and answer an app's permission prompts with `alert` ([Test devices](device-access.md#test-devices)). A configuration profile can turn test devices off.
+A test device is a phone a person marked as holding nothing personal. On one, an agent may drive any app, browsers and Settings included, with no front-app check, answer an app's permission prompts and decline save-password prompts with `alert`, and replace an app with `app install --reinstall`, which deletes its data ([Test devices](device-access.md#test-devices)). A configuration profile can turn test devices off.
 
 ## What stays on the Mac
 
 | Where | Holds | Clear it |
 | --- | --- | --- |
-| A private 0700 folder in the per-user temp directory | Device locks, the last screen tree (masked, deleted by the next command once 10 minutes old), broker records and logs | `offsider session stop`, then delete the folder |
+| A private 0700 folder in the per-user temp directory | Device locks, lease and boot records, the last screen tree (masked, deleted by the next command once 10 minutes old), broker records and logs | `offsider session stop`, then delete the folder |
 | `~/.config/offsider/allowed-devices.json` | The devices a person allowed, each with its expiry | `offsider devices remove` |
 | `~/.config/offsider/guards.json` | The app guard rules a person approved | No command yet: delete it and its Keychain seal together |
 | `~/.config/offsider/device-audit.log` | The audit trail of physical-device commands: command, hashed device, app and outcome; a copy goes to the unified log | Delete it and `device-audit.log.1` |
 | The login Keychain, never synced | Test logins, unlock codes, and the seals of the allow-list and the guard approvals | `offsider credential remove`, `offsider unlock-code remove` |
 | `~/Library/Caches/offsider/runner/` | The iPhone runner's build | `offsider session stop --device <UDID> --clean` |
-| The agent's skill folder and permission rules | What `offsider init` installed | `offsider init --uninstall` |
+| The agent's skill folder, permission rules and Claude Code hook | What `offsider init` installed | `offsider init --uninstall` |
 
 Every store, with where it lives and how long it lasts: [Privacy, What Offsider keeps](privacy.md#what-offsider-keeps-on-your-mac).
 
@@ -71,7 +71,7 @@ Every store, with where it lives and how long it lasts: [Privacy, What Offsider 
 | Where | What | Removed by |
 | --- | --- | --- |
 | Android device | A helper dex in `/data/local/tmp`, Offsider's own code, checked by SHA-256 on every start | A newer helper replaces it; `adb -s <serial> shell rm /data/local/tmp/offsider-helper-*.dex` removes it |
-| Android device | Settings a command changed (status bar, stay awake, permissions, airplane mode, screen reader, posture) | Each command's reset; `session stop` and `devices remove` undo the airplane mode, screen reader and posture Offsider set |
+| Android device | Settings a command changed (status bar, stay awake, permissions, airplane mode, screen reader, posture), Android's autofill Never that `alert deny` chose, and an app's data `app install --reinstall` deleted | Each command's reset; `session stop` and `devices remove` undo the airplane mode, screen reader and posture Offsider set |
 | Android phone | An `adb reverse` for a Metro port a person chose | `session stop`, `devices remove`, or unplugging it |
 | iPhone or iPad | Two runner apps, `<prefix>.runner` and `<prefix>.runner.uitests.xctrunner` | `offsider session stop --device <UDID> --clean` |
 | iPhone or iPad | A developer disk image mount, as Xcode makes | The device, when it restarts |
@@ -92,7 +92,7 @@ A configuration profile in the domain `com.mpalmes.offsider` sets a ceiling over
 - The release is published immutable with `SHA256SUMS` and a GitHub build provenance attestation; the Homebrew tap updates only through its own checked pull request.
 - From 0.18.0 it also attaches the provenance bundle for offline checks, a CycloneDX SBOM attested on the tarball, its build record and the `SECURITY.md` it shipped with, and a tag is refused unless that file names its version.
 
-Every job of the 0.17.0 release ran on a GitHub-hosted runner. To check a copy yourself: [Verify an install](../SECURITY.md#verify-an-install).
+Every job of the 0.18.0 release ran on a GitHub-hosted runner. To check a copy yourself: [Verify an install](../SECURITY.md#verify-an-install).
 
 ## What it is built from
 

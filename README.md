@@ -146,7 +146,7 @@ For your security team: [one page](docs/security-overview.md) · [threat model](
 - **Offsider sends nothing off your Mac.** No telemetry, accounts or update checks. Apple's `xcodebuild` reaches Apple when it builds the iPhone runner.
 - **Your agent sees what the screen shows,** and sends it to its model provider. On a real phone, turn on Do Not Disturb or a Focus first.
 - **Passwords stay hidden.** Password fields read as bullets, screenshots paint them black, and video checks for one before it starts.
-- **Logs are redacted by pattern.** Tokens, keys, emails, card numbers and one-time codes read `[redacted]`.
+- **Logs are redacted by pattern.** Tokens, keys, JWTs, secret URL parameters, emails, card numbers and one-time codes read `[redacted]`.
 - **Evidence stays out of git.** Evidence runs mask emails too, and their folder gets a `.gitignore` of `*`.
 
 In plain words, with how to clear each thing Offsider keeps: [Privacy](docs/privacy.md).

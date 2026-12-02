@@ -74,7 +74,7 @@ Your organisation limits the apps on this Mac (allowedBundleIDs).
 ## What it does not cover
 
 - **Driving simulators and emulators.** `deniedBundleIDs` reaches them on `login` and `credential`, and `forceMasks`, `allowSavedLogins`, `allowFileInput` and `allowUnlockCodes` hold on every device. No key turns simulators or emulators off.
-- **The agent itself.** Its permission rules and its harness's managed settings stay with your agent's vendor. [Managed harnesses](agents.md#managed-harnesses) has the fragments that keep Offsider's rules in a locked-down Claude Code or Codex.
+- **The agent itself.** Its permission rules and its harness's managed settings stay with your agent's vendor. [Managed harnesses](agents.md#managed-harnesses) has the fragments that keep Offsider's rules and agent hook in a locked-down Claude Code or Codex.
 - **Installing Offsider.** Use your endpoint tool to allow or block the `offsider` binary.
 - **`alert` on a test device.** It answers a system permission prompt whatever `allowPhonePermissionChanges` says; leave `allowTestDevices` unset to keep test devices off.
 - **`screen-reader on` on a test device.** It grants TalkBack its notification permission whatever `allowPhonePermissionChanges` says, and `off` puts it back; leave `allowTestDevices` unset to keep test devices off.
