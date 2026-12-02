@@ -97,7 +97,6 @@ public enum LogRedactor {
 
     private static func redactValuePatterns(_ text: String, shapes: ValueShapes, count: inout Int) -> String {
         var result = text
-        // A JWT first, so no address pattern takes part of one and leaves the rest.
         if shapes.jwtStart {
             result = replace(jwt, in: result, template: jwtMarker, count: &count)
         }

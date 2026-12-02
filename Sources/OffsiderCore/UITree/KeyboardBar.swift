@@ -125,7 +125,6 @@ public enum KeyboardBar {
             let from = max(viewport?.y ?? 0, top - band)
             return Placement(frames: [UIFrame(x: span.x, y: from, width: span.width, height: top - from)], unplaced: true)
         }
-        // No keys on screen: a field still in focus after the keyboard went shows nothing to paint, but a bar listed with no frame does.
         guard unframed else { return Placement() }
         guard let viewport else { return Placement(frames: [nil], unplaced: true) }
         let height = min(viewport.height, band + bottomMargin)
