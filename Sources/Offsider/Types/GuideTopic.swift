@@ -20,6 +20,7 @@ enum GuideTopic: String, CaseIterable, ExpressibleByArgument {
     case migrate
     case autoMode = "auto-mode"
     case longRuns = "long-runs"
+    case explore
 
     var readItWhen: String {
         switch self {
@@ -42,6 +43,7 @@ enum GuideTopic: String, CaseIterable, ExpressibleByArgument {
         case .migrate: "You know idb, Maestro or agent-device and want the Offsider equivalent"
         case .autoMode: "You run under Auto mode or unattended, or a call was blocked"
         case .longRuns: "You test for hours with nobody at the Mac"
+        case .explore: "You hunt bugs unattended"
         }
     }
 }
