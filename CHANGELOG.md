@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
+- `offsider guide explore`: a hands-off bug hunt for an agent. It plans short charters, runs each with plain calls, appends findings to `findings.jsonl` in the evidence run with the numbered captures that show them, stops on a step cap, a clock or three fruitless charters, and proves each finding with a fresh launch and a `batch --file` ending in `assert`, so only replayed defects reach the morning report.
 
 ### Fixed
 
