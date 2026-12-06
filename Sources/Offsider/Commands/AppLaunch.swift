@@ -52,6 +52,6 @@ struct AppLaunchCommand: AsyncParsableCommand {
             ? AppReport.launch(launch, action: "launch", ready: ready?.report, on: route.device)
             : AppTarget.launchLine(verb, launch, ready: ready?.line)
         DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch), [ready?.line]), console: .current)
-        try await LaunchReadyOption.finish(ready, on: route)
+        try await LaunchReadyOption.finish(ready)
     }
 }

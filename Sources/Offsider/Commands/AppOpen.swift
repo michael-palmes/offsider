@@ -73,7 +73,7 @@ struct AppOpenCommand: AsyncParsableCommand {
         if launch.linkHandled == nil, ready == nil {
             Console.current.notice(.note("iOS does not say if a screen took the link. Check with `offsider describe-ui --device \(route.device.rawValue)`."))
         }
-        try await LaunchReadyOption.finish(ready, on: route)
+        try await LaunchReadyOption.finish(ready)
     }
 
     /// Says only what the platform showed: a delivered link is not an opened screen.

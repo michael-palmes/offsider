@@ -97,6 +97,13 @@ struct HoldStillTests {
         #expect(outcome.reason == WaitLoop.stillMoving)
         let line = try Wait.parse(["--id", "go", "--timeout", "1", "--device", "emulator-5554"]).failureLine(outcome)
         #expect(line.contains("--no-settle"), "\(line)")
+
+        let json = JSONEnvelope.stamp(WaitReport(outcome, failure: line).jsonLine()).text
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let error = try #require(object["error"] as? [String: Any])
+        #expect(object["ok"] as? Bool == false)
+        #expect(error["reason"] as? String == "condition_not_met")
+        #expect((error["message"] as? String)?.contains("--no-settle") == true, "\(json)")
     }
 
     @Test("--timeout 0 still answers on its one read, and --no-settle takes the first read that finds it")
@@ -120,6 +127,19 @@ struct HoldStillTests {
         #expect(holds && !optedHolds)
         #expect(throws: (any Error).self) { try Wait.parse(["--id", "go", "--gone", "--no-settle", "--device", "emulator-5554"]) }
         #expect(throws: (any Error).self) { try Wait.parse(["--settled", "--no-settle", "--device", "emulator-5554"]) }
+    }
+
+    @Test("--no-settle and --screenshot-on-fail go together on wait and on tap --verify")
+    func noSettleWithFailureScreenshot() throws {
+        let wait = try Wait.parse(["--id", "go", "--no-settle", "--screenshot-on-fail", "--device", "emulator-5554"])
+        guard case .element(_, _, _, _, let holds) = wait.condition else {
+            Issue.record("not an element wait")
+            return
+        }
+        #expect(!holds && wait.screenshotOnFail)
+
+        let tap = try Tap.parse(["--id", "go", "--no-settle", "--verify", "--screenshot-on-fail", "--device", "emulator-5554"])
+        #expect(tap.noSettle && tap.verification.screenshotOnFail)
     }
 
     // MARK: Selector taps

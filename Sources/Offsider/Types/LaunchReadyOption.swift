@@ -31,9 +31,12 @@ struct LaunchReadyOption: ParsableArguments {
         let wait: Wait
         let outcome: WaitOutcome
         let id: String
+        /// The redacted `✗` line and nearest element when the wait was not met.
+        var failure: String? = nil
+        var hint: String? = nil
 
         var report: AppReport.Ready {
-            AppReport.Ready(id: id, met: outcome.met, milliseconds: Int((outcome.elapsed * 1000).rounded()))
+            AppReport.Ready(id: id, met: outcome.met, milliseconds: Int((outcome.elapsed * 1000).rounded()), failure: failure, hint: hint)
         }
 
         /// `Ready: --id 'home' on screen after 1.2 s`, for the launch's own output; nil when it was not met.
@@ -55,16 +58,18 @@ struct LaunchReadyOption: ParsableArguments {
                 try await wait.evaluate(on: route, logger: logger, probesOnMiss: true, notesOtherApp: true, onPrepared: ready)
             }
         }
-        return Ready(wait: wait, outcome: outcome, id: waitFor)
+        guard !outcome.met else { return Ready(wait: wait, outcome: outcome, id: waitFor) }
+        let mask = try await AmbientMasks.shownMask(on: route)
+        let shown = Wait.shown(outcome, mask: mask)
+        let failure = mask.redactedText(wait.failureLine(shown, phone: route.device.isPhysicalAndroidDevice))
+        return Ready(wait: wait, outcome: outcome, id: waitFor, failure: failure, hint: shown.nearMiss?.summary)
     }
 
     /// After the launch's output: a wait that timed out prints why on stderr and exits 5.
     @MainActor
-    static func finish(_ ready: Ready?, on route: DeviceRouter.Route) async throws {
+    static func finish(_ ready: Ready?) throws {
         guard let ready, !ready.outcome.met else { return }
-        let mask = try await AmbientMasks.shownMask(on: route)
-        let failure = ready.wait.failureLine(Wait.shown(ready.outcome, mask: mask), phone: route.device.isPhysicalAndroidDevice)
-        Console.current.data(mask.redactedText(failure) + "\n", to: .err)
+        Console.current.data((ready.failure ?? "") + "\n", to: .err)
         throw ExitCode(OffsiderExitCode.unverified.rawValue)
     }
 }

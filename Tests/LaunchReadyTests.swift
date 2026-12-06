@@ -39,4 +39,26 @@ struct LaunchReadyTests {
         #expect(ready.contains(#""ready":{"id":"home","met":true,"milliseconds":1200}"#), "\(ready)")
         #expect(!AppReport.launch(launch, action: "launch", on: Self.device).contains(#""ready""#))
     }
+
+    @Test("--json reads ok false with a condition_not_met error when the element did not show in time, and ok true with a null error when it did")
+    func failedReadyCarriesTheError() throws {
+        let launch = AppLaunch(app: "com.example.app", start: .warm, restarted: false)
+        let missed = AppReport.Ready(id: "home", met: false, milliseconds: 10_000, failure: "✗ Timed out after 10 s waiting for --id 'home' (last: on screen but still moving).", hint: "--id 'home' at (0, 900)")
+        let failed = try Self.stamped(AppReport.launch(launch, action: "open", url: "myapp://home", ready: missed, on: Self.device))
+        let error = try #require(failed["error"] as? [String: Any])
+        #expect(failed["ok"] as? Bool == false)
+        #expect(error["reason"] as? String == "condition_not_met")
+        #expect((error["message"] as? String)?.contains("still moving") == true)
+        #expect(error["hint"] as? String == "--id 'home' at (0, 900)")
+        #expect((failed["untrusted"] as? [String])?.contains("error.message") == true)
+
+        let passed = try Self.stamped(AppReport.launch(launch, action: "launch", ready: .init(id: "home", met: true, milliseconds: 1200), on: Self.device))
+        #expect(passed["ok"] as? Bool == true)
+        #expect(passed["error"] is NSNull)
+    }
+
+    static func stamped(_ json: String) throws -> [String: Any] {
+        let text = JSONEnvelope.stamp(json).text
+        return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
 }
