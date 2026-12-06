@@ -39,7 +39,7 @@ Five to fifteen calls, then the next charter.
 4. When a defect is on screen, capture it at once: `screenshot --json --device <DEVICE_ID>`. In a run, `path` is the numbered file, such as `004-screenshot-03.12.40.png`: the capture number is `004`.
 5. End with a note in `charters.md`: the charter's number, its outcome (`found`, `nothing`, `blocked`) and one line on why.
 
-Never send the same failed call more than twice, and never tap to pass time: `wait --id`, `wait --gone` or `wait --settled` (`guide verify`). Password fields refuse text in an argument: fill them with `login --fill password --device <DEVICE_ID>` from a saved test user (`guide login`). With none saved, put a made-up value in a file outside the run folder, use `type --file <path> --into-id <id>`, and delete the file when the hunt ends.
+Never send the same failed call more than twice, and never tap to pass time: `wait --id`, `wait --gone` or `wait --settled` (`guide verify`). Password fields refuse text in an argument: fill them with `login --fill password --device <DEVICE_ID>` from a saved test user (`guide login`). With none saved, put a made-up value in a file in a private temporary folder (never the run folder or the repository), use `type --file <path> --into-id <id>`, and delete the file when the hunt ends.
 
 ## What counts
 
