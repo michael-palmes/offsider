@@ -67,6 +67,15 @@ struct PersonRequiredAskTests {
         #expect(!ask.contains("hunter2"))
     }
 
+    @Test("text typed into the device never reaches an ask, from the terminal step or a refused Touch ID")
+    func typedTextStaysOut() {
+        let typed = ["type", "plain words", "--device", "emulator-5554"]
+        let ask = Unattended.$arguments.withValue({ typed }) { PersonPresence.terminalAsk() }
+        #expect(ask == "Can you run this Offsider step again in your own terminal?")
+        let error = Unattended.$arguments.withValue({ typed }) { PersonPresence.error(for: .userCancel) }
+        #expect(error.ask?.contains("plain words") == false)
+    }
+
     @Test("a cancelled or failed Touch ID asks for the rerun at the Mac", arguments: [LAError.Code.userCancel, .notInteractive, .authenticationFailed, nil] as [LAError.Code?])
     func touchID(code: LAError.Code?) {
         let error = Unattended.$arguments.withValue({ Self.arguments }) { PersonPresence.error(for: code) }

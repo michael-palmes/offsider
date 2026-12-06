@@ -8,10 +8,13 @@ enum Unattended {
     /// The arguments after `offsider`; tests bind them.
     @TaskLocal static var arguments: @Sendable () -> [String] = { Array(CommandLine.arguments.dropFirst()) }
 
-    /// This command as a person would type it, or nil when its arguments hold a selector a run manifest would hide.
+    /// Commands whose arguments carry text typed into the device, which an ask never repeats.
+    static let typedTextCommands: Set<String> = ["type"]
+
+    /// This command as a person would type it, or nil when its arguments hold a selector a run manifest would hide or text typed into the device.
     static func currentCommand() -> String? {
         let arguments = arguments()
-        guard !arguments.isEmpty, SelectorRedaction.redacted(arguments) == arguments, arguments.allSatisfy({ LogRedactor.redact($0).text == $0 }) else { return nil }
+        guard let first = arguments.first, !typedTextCommands.contains(first), SelectorRedaction.redacted(arguments) == arguments, arguments.allSatisfy({ LogRedactor.redact($0).text == $0 }) else { return nil }
         return (["offsider"] + arguments.map(VerifyOutput.shellWord)).joined(separator: " ")
     }
 
