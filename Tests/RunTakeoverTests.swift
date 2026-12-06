@@ -104,6 +104,51 @@ struct RunTakeoverTests {
         #expect(try RunRegistry.sessionRecords(of: Self.newEnvironment(fixture)).isEmpty)
     }
 
+    @Test("a deleted run folder is not made again by a refused takeover")
+    func deletedFolder() async throws {
+        let fixture = try RunFixture()
+        try await Self.endedRun(fixture)
+        _ = try RunRegistry.endStale(in: Self.newEnvironment(fixture))
+        try FileManager.default.removeItem(atPath: fixture.folder())
+        let error = #expect(throws: CLIError.self) { try RunRegistry.start(fixture.folder(), label: nil, masks: .defaults, in: Self.newEnvironment(fixture)) }
+        #expect(error?.reason == .runUnavailable)
+        #expect(!FileManager.default.fileExists(atPath: fixture.folder()))
+    }
+
+    @Test("a video from a new session refuses on a device whose run ended, as a capture does, and records where a live run or no ended run covers it")
+    func videoRefuses() async throws {
+        let fixture = try RunFixture()
+        try await Self.endedRun(fixture)
+        try await fixture.command(EvidenceRecorder(environment: Self.newEnvironment(fixture), command: "record-video", arguments: [])) {
+            let error = #expect(throws: CLIError.self) { try EvidenceRecorder.current.refuseEndedRun(Self.emulator) }
+            #expect(error?.reason == .runEnded)
+            #expect(error?.hint == "offsider run start \(fixture.folder()) --device emulator-5554")
+            try EvidenceRecorder.current.refuseEndedRun(Self.simulator)
+        }
+        _ = try RunRegistry.start(fixture.folder(), label: nil, masks: .defaults, in: Self.newEnvironment(fixture))
+        try await fixture.command(EvidenceRecorder(environment: Self.newEnvironment(fixture), command: "record-video", arguments: [])) {
+            try EvidenceRecorder.current.refuseEndedRun(Self.emulator)
+        }
+    }
+
+    @Test("a run that cannot be taken over says so in its refusal, rather than promising its masks")
+    func notResumable() async throws {
+        let fixture = try RunFixture()
+        try await Self.endedRun(fixture)
+        _ = try RunRegistry.endStale(in: Self.newEnvironment(fixture))
+        let runs = fixture.runsDirectory
+        for name in try FileManager.default.contentsOfDirectory(atPath: runs) where name.hasSuffix(EndedRunMarker.suffix) {
+            let path = (runs as NSString).appendingPathComponent(name)
+            var marker = try #require(EndedRunMarker(data: try Data(contentsOf: URL(fileURLWithPath: path))))
+            marker.masks = nil
+            try #require(marker.encoded()).write(to: URL(fileURLWithPath: path))
+        }
+        let error = await #expect(throws: CLIError.self) { _ = try await Self.capture(fixture, on: Self.emulator) }
+        #expect(error?.reason == .runEnded)
+        #expect(error?.userFacingDescription.contains("cannot be taken over") == true)
+        #expect(error?.userFacingDescription.contains("keeping its masks") == false)
+    }
+
     @Test("a run.json rewritten as another run's is never taken over")
     func rewrittenState() async throws {
         let fixture = try RunFixture()

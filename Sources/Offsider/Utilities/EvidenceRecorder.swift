@@ -126,9 +126,7 @@ final class EvidenceRecorder {
     func begin(device: DeviceID?, kind: String) throws -> Token? {
         guard let environment else { return nil }
         guard try run(for: device) != nil else {
-            if let device, let ended = RunRegistry.endedRun(naming: RunDevice(device), in: environment) {
-                throw Self.runEnded(dir: ended.dir, devices: ended.deviceList, device: RunDevice(device))
-            }
+            if let device { try refuseEndedRun(device, in: environment) }
             noteEndedRun(in: environment, device: device)
             return nil
         }
@@ -173,12 +171,26 @@ final class EvidenceRecorder {
         )
     }
 
+    /// A video never joins a run, yet refuses where a capture would: on a device whose run ended with its session and no live run covers.
+    func refuseEndedRun(_ device: DeviceID) throws {
+        guard let environment, try run(for: device) == nil else { return }
+        try refuseEndedRun(device, in: environment)
+    }
+
+    private func refuseEndedRun(_ device: DeviceID, in environment: EvidenceRunEnvironment) throws {
+        guard let ended = RunRegistry.endedRun(naming: RunDevice(device), in: environment) else { return }
+        throw Self.runEnded(dir: ended.dir, devices: ended.deviceList, device: RunDevice(device), resumable: ended.resumable)
+    }
+
     /// A device's run ended with its session; until a session takes it over, its captures would miss the run's masks, so none is written.
-    nonisolated static func runEnded(dir: String, devices: [RunDevice], device: RunDevice) -> CLIError {
+    nonisolated static func runEnded(dir: String, devices: [RunDevice], device: RunDevice, resumable: Bool = true) -> CLIError {
         let start = RunRegistry.startCommand(dir, devices: devices)
+        let how = resumable
+            ? "Run `\(start)` to take the run over, keeping its masks and numbering, then capture again"
+            : "It cannot be taken over, as its masks or folder were not recorded: run `\(start)` to start a new run there, naming its masks again, then capture again"
         return CLIError(
             errorDescription: "The run in \(dir) for \(device.id) ended with the session that started it, so this capture would miss its masks. Nothing was captured. "
-                + "Run `\(start)` to take the run over, keeping its masks and numbering, then capture again; or set OFFSIDER_RUN=off to capture outside any run.",
+                + "\(how); or set OFFSIDER_RUN=off to capture outside any run.",
             reason: .runEnded, hint: start
         )
     }

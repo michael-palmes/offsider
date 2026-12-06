@@ -31,7 +31,7 @@ struct EvidenceRunEnvironment: Sendable {
             parentPID: getppid(),
             now: { Date() },
             timeZone: .current,
-            activityDirectory: { try? OffsiderPrivateDirectory.ensureSubdirectory(OffsiderPrivateDirectory.treesDirectoryName) }
+            activityDirectory: { (OffsiderPrivateDirectory.root as NSString).appendingPathComponent(OffsiderPrivateDirectory.treesDirectoryName) }
         )
     }
 
@@ -321,6 +321,7 @@ enum RunRegistry {
             owner = found
         }
 
+        if let takeover, takeover.folder != RunFolder.identity(dir) { try checkTakeover(takeover, folder: RunFolder(path: dir), state: nil) }
         let prepared: RunFolder.Prepared
         do {
             prepared = try RunFolder.prepare(dir)
@@ -553,16 +554,16 @@ enum RunRegistry {
     }
 
     /// The ended run that named `device` when its session exited, so a new session's capture refuses rather than writing outside it with fewer masks.
-    static func endedRun(naming device: RunDevice, in environment: EvidenceRunEnvironment) -> (dir: String, deviceList: [RunDevice])? {
+    static func endedRun(naming device: RunDevice, in environment: EvidenceRunEnvironment) -> (dir: String, deviceList: [RunDevice], resumable: Bool)? {
         guard case .none = environment.override else { return nil }
         let now = environment.now()
         let waiting = ((try? allRecords(in: environment)) ?? [])
             .filter { $0.deviceList.contains(device) && !$0.isExpired(at: now) && !environment.processes.isAlive($0.owner) }
-            .map { (dir: $0.dir, deviceList: $0.deviceList, at: $0.startedAt) }
+            .map { (dir: $0.dir, deviceList: $0.deviceList, resumable: (try? trusted($0)) != nil, at: $0.startedAt) }
         let ended = endedMarkers(in: environment).map(\.marker)
             .filter { $0.endedBy == nil && $0.deviceList.contains(device) && !($0.expires.map { $0 <= now } ?? false) }
-            .map { (dir: $0.dir, deviceList: $0.deviceList, at: $0.endedAt) }
-        return (waiting + ended).max { $0.at < $1.at }.map { ($0.dir, $0.deviceList) }
+            .map { (dir: $0.dir, deviceList: $0.deviceList, resumable: $0.canBeTakenOver(at: now), at: $0.endedAt) }
+        return (waiting + ended).max { $0.at < $1.at }.map { ($0.dir, $0.deviceList, $0.resumable) }
     }
 
     /// Refuses a takeover unless the folder is the very one the run ended in: same device and inode, private, holding that run's `run.json`, ended with its session.

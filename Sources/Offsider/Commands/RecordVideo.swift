@@ -113,6 +113,7 @@ struct RecordVideo: AsyncParsableCommand {
         let regions = try masks.regions()
         let logger = OffsiderLogger()
         let route = try await DeviceRouter.route(deviceOption.id, logger: logger)
+        try EvidenceRecorder.current.refuseEndedRun(route.device)
         await appOption.apply(to: route)
         let backend = route.backend
         let (booted, marker) = try await Self.start(command: "record-video", backend: backend, device: route.device, checksSecureField: checksSecureField)

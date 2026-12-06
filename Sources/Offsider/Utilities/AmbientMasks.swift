@@ -63,7 +63,7 @@ enum MaskConfigs {
                 run = try load(file: file)
             } catch {
                 throw RunRegistry.unavailable(
-                    "A run of this session masks with \(file), which cannot be used now: \(OffsiderCommand.message(for: error)) Nothing was captured. Put the file back, or stop the run with `offsider run stop`."
+                    "A run of this session masks with \(file), which cannot be used now: \(OffsiderCommand.message(for: error)) Nothing was done. Put the file back, or stop the run with `offsider run stop`."
                 )
             }
             loaded = loaded.map { Loaded(config: $0.config.union(run.config), path: $0.path) } ?? run

@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `run start <dir> --mask-file <path>` (repeatable) makes every capture in the run apply that mask file, in `offsider.mask.json`'s format and checked exactly as a found one is, whatever the working folder; a found `offsider.mask.json` still applies on top. The run keeps the path and reads the file for each capture, so one that has gone or no longer parses fails the capture with `run_unavailable` rather than dropping its masks.
 - A new session, such as an agent app that restarted, takes over a run whose session exited with `run start <dir> [--device <id>]`, within a day and before it expires: masks, devices, expiry, label and numbering carry on, and the manifest gets a `resumed` line naming no path or serial (`tookOver` in `--json`). Every folder check stays: the folder must be the very one the run ended in, still private and holding that run's `run.json`.
 - `run status` shows how long each run device has been idle, and `--json` adds `activity` with each device's `lastActiveAt` and `idleSeconds`.
-- New error reason `run_ended` (exit 1): a capture from a new session on a device whose run ended with its session now refuses, capturing nothing, with the exact `offsider run start <dir> --device <id>` that takes the run over as its hint. Before, it wrote the file outside the run, without the run's masks.
+- New error reason `run_ended` (exit 1): a capture or video from a new session on a device whose run ended with its session now refuses, capturing nothing, with the exact `offsider run start <dir> --device <id>` that takes the run over as its hint. Before, it wrote the file outside the run, without the run's masks.
 
 ### Changed
 
