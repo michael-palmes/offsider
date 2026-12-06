@@ -239,7 +239,7 @@ struct DeviceSettingsTests {
     }
 
     @Test("bad values are usage errors naming the choices", arguments: [
-        (["appearance", "dim"], "Unknown appearance 'dim'. Use light or dark."),
+        (["appearance", "dim"], "Unknown appearance 'dim'. Use light, dark or (Android) auto."),
         (["content-size", "xl"], "Unknown size 'xl'."),
         (["orientation", "sideways"], "Unknown orientation 'sideways'. Use one of: portrait, landscape-left, landscape-right, portrait-upside-down."),
         (["orientation", "portrait", "--timeout", "0"], "--timeout must be from 0.5 to 60 seconds; got 0."),

@@ -190,6 +190,12 @@ public protocol DeviceSettingsControlling: DeviceBackend {
     func setContentSize(_ category: ContentSizeCategory, on id: DeviceID) async throws
 }
 
+/// Optional capability: handing the appearance back to the system's own schedule. Android only (`cmd uimode night auto`).
+@MainActor
+public protocol AutoAppearanceSetting: DeviceBackend {
+    func setAutoAppearance(on id: DeviceID) async throws
+}
+
 /// Optional capability: the shake gesture.
 @MainActor
 public protocol DeviceShaking: DeviceBackend {

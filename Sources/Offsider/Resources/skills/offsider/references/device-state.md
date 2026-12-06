@@ -10,7 +10,7 @@ A phone's `posture` override stays too: run `offsider posture reset --device <se
 
 ## Appearance and text size
 
-- `offsider appearance light|dark --device <DEVICE_ID>` sets the appearance. On Android a reading can be `auto` or `custom` when night mode follows a schedule; setting light or dark replaces it. Apps with their own theme setting follow `appearance` only when that setting is on automatic.
+- `offsider appearance light|dark --device <DEVICE_ID>` sets the appearance. On Android a reading can be `auto` or `custom` when night mode follows a schedule; setting light or dark replaces it, and `offsider appearance auto` restores automatic night mode (Android only), never `adb shell cmd uimode night auto`. Apps with their own theme setting follow `appearance` only when that setting is on automatic.
 - `offsider content-size <category>|reset` sets the text size: a Dynamic Type category on iOS, the matching font scale on Android; `reset` restores `large`. A running iOS app re-measures only some of its text (a header cut short, a sheet at its old height), so after a change with an app in front a stderr note names `offsider app launch --restart --app <id> --device <id>` (an Expo dev client: `rn open` again with `--restart`): restart it before you judge the layout. Android recreates the app's screen, so it needs none.
 - On a physical iPhone or iPad both go through `devicectl`, and `orientation` turns the screen only while the device is awake and unlocked. `permission`, `status-bar` and `biometric` are refused there: use a simulator.
 

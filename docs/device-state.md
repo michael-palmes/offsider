@@ -161,7 +161,7 @@ offsider device-settings --device <DEVICE_ID> --json
 
 | Key | Type | Android | iOS simulator | iPhone or iPad |
 | --- | --- | --- | --- | --- |
-| `appearance` | string | `light`, `dark`, or `auto` or `custom` for a schedule | `light` or `dark` | `light` or `dark` |
+| `appearance` | string | `light`, `dark`, or `auto` or `custom` for a schedule (`offsider appearance auto` sets `auto`) | `light` or `dark` | `light` or `dark` |
 | `contentSize` | string | the size nearest the font scale | Dynamic Type size | Dynamic Type size |
 | `fontScale` | number | `font_scale` | null | null |
 | `windowAnimationScale` | number | `window_animation_scale` | null | null |
