@@ -90,6 +90,12 @@ struct RunStart: AsyncParsableCommand {
     @Option(name: .customLong("mask-id"), parsing: .upToNextOption, help: ArgumentHelp("Mask elements with this id in every capture of the run, on top of its own masks. Repeatable.", valueName: "id"))
     var maskIDs: [String] = []
 
+    @Option(name: .customLong("mask-file"), help: ArgumentHelp(
+        "Apply this mask file (offsider.mask.json format) to every capture of the run, whatever the working folder, on top of an offsider.mask.json found there. Repeatable.",
+        valueName: "path"
+    ))
+    var maskFiles: [String] = []
+
     @Option(help: ArgumentHelp("How long the run records before it ends on its own: <n>d, 1 to 30 days (default 7d). Its folder is kept.", valueName: "days"))
     var expires: String?
 
@@ -107,8 +113,9 @@ struct RunStart: AsyncParsableCommand {
     func run() async throws {
         let environment = try runEnvironment()
         let lasting = expires.flatMap(RunExpiry.seconds) ?? TimeInterval(RunExpiry.defaultDays) * 86_400
-        let masks = RunMasks(secure: maskSecure ?? true, emails: maskEmails ?? true, ids: maskIDs)
-        let explicit = RunMasks(secure: maskSecure == true, emails: maskEmails == true, ids: maskIDs)
+        let files = try Self.maskFilePaths(maskFiles)
+        let masks = RunMasks(secure: maskSecure ?? true, emails: maskEmails ?? true, ids: maskIDs, files: files)
+        let explicit = RunMasks(secure: maskSecure == true, emails: maskEmails == true, ids: maskIDs, files: files)
         let bound = try await RunDeviceArgument.resolve(devices)
         let started = try RunRegistry.start(dir, label: label, masks: masks, explicit: explicit, lasting: lasting, devices: bound, in: environment)
         let path = started.folder.path
@@ -123,7 +130,7 @@ struct RunStart: AsyncParsableCommand {
             console.hold("Warning: other users can write to \(path), so they could add or change files in the run.", person: .warning("Other users can write to this run's folder"))
         }
         let start: StartPersonView.RunStart
-        if started.unchanged, expires != nil {
+        if started.unchanged || started.tookOver, expires != nil {
             let until = started.state.expires.map { " (it ends \(RunClock.iso($0, timeZone: environment.timeZone)))" } ?? ""
             console.hold(
                 "Warning: --expires does not change a run that is already active\(until); run `offsider run stop`, then start it again with --expires.",
@@ -133,6 +140,9 @@ struct RunStart: AsyncParsableCommand {
         if started.unchanged {
             start = .active(added: started.addedMasks || !started.addedDevices.isEmpty)
             console.hold(Self.activeRunLine(path: path, masks: started.state.masks, added: started.addedMasks, devices: started.addedDevices), person: nil)
+        } else if started.tookOver {
+            start = .continued(next: started.state.next)
+            console.hold(Self.tookOverLine(path: path, state: started.state), person: nil)
         } else if started.continued {
             start = .continued(next: started.state.next)
             console.hold("Continuing the run in \(path) from \(String(format: "%03d", started.state.next)).", person: nil)
@@ -142,9 +152,25 @@ struct RunStart: AsyncParsableCommand {
             console.hold("Started a run in \(path); screenshots and logs from \(from) are numbered into it. Run `offsider run stop --summary` when done.", person: nil)
         }
         if json {
-            return console.data(started.state.startJSONLine(dir: path, continued: started.continued, timeZone: environment.timeZone) + "\n")
+            return console.data(started.state.startJSONLine(dir: path, continued: started.continued, tookOver: started.tookOver, timeZone: environment.timeZone) + "\n")
         }
         console.show(StartPersonView.runStarted(path: path, state: started.state, start: start))
+    }
+
+    /// Each `--mask-file` as the run records it (absolute, links above it resolved), once it reads and checks as a found `offsider.mask.json` does.
+    static func maskFilePaths(_ raw: [String]) throws -> [String] {
+        var paths: [String] = []
+        for file in raw {
+            let path = RunRegistry.absolute(file)
+            _ = try MaskConfigs.load(file: path)
+            if !paths.contains(path) { paths.append(path) }
+        }
+        return paths
+    }
+
+    /// What `run start` says when it took over a run whose session exited.
+    static func tookOverLine(path: String, state: RunState) -> String {
+        "Took over the run in \(path)\(RunDevice.phrase(state.devices)) from the session that started it; numbering carries on from \(String(format: "%03d", state.next)), masks in force: \(state.masks.summary)."
     }
 
     /// What `run start` says when this session's run already writes to the folder.

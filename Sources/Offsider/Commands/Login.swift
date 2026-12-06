@@ -731,7 +731,7 @@ struct LoginCommand: AsyncParsableCommand {
         throw CLIError.personRequired(
             "\(app) shares the saved logins of \(canonical), but no person has confirmed that link, so nothing was typed."
                 + ErrorAudience.current.personStep(command),
-            hint: command
+            hint: command, ask: PersonAsk.runInTerminal(command)
         )
     }
 

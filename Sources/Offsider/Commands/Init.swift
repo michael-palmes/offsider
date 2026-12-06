@@ -224,8 +224,9 @@ struct Init: AsyncParsableCommand {
     /// A person's `--retire-old-asks`: a terminal on standard input, then Touch ID or the password, since it loosens a guard.
     static func requirePersonToRetire() async throws {
         let instead = "Give the user this command to run in their own terminal: `\(AgentPermissionRules.retireCommand)`."
-        try PersonPresence.requireTerminal(instead: instead)
-        try await PersonPresence.confirm(reason: "remove Offsider's older ask rules for raw adb and devicectl paths", ask: instead)
+        let ask = PersonAsk.runInTerminal(AgentPermissionRules.retireCommand)
+        try PersonPresence.requireTerminal(instead: instead, ask: ask)
+        try await PersonPresence.confirm(reason: "remove Offsider's older ask rules for raw adb and devicectl paths", ask: ask)
     }
 
     /// The note after a run that left `retiredAsks` in place.

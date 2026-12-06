@@ -534,7 +534,7 @@ struct AlertCommandTests {
         #expect(approved.sent == [Self.centre("Only this time")])
         #expect(asked.withLock { $0 }.count == 1)
 
-        let declining = AppGuard.Environment(confirm: { _ in throw CLIError.personRequired("declined") }, signedIn: { _, _ in "tester" }, isTestDevice: { _ in nil })
+        let declining = AppGuard.Environment(confirm: { _ in throw CLIError.personRequired("declined", ask: "Can you approve it?") }, signedIn: { _, _ in "tester" }, isTestDevice: { _ in nil })
         let declined = await Self.run(.label("Only this time"), on: Self.backend([.prompt(Self.prompt)]), loaded: Self.rules([Self.ask]), environment: declining)
         #expect(declined.failure?.reason == .personRequired)
         #expect(declined.sent.isEmpty)

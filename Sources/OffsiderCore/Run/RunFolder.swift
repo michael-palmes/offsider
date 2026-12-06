@@ -115,6 +115,13 @@ public struct RunFolder: Equatable, Sendable {
         return RunFolder(path: path)
     }
 
+    /// `<device>:<inode>` of the directory at `path` itself (a link is not followed); nil when it is not a directory.
+    public static func identity(_ path: String) -> String? {
+        var info = stat()
+        guard unsafe lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        return "\(info.st_dev):\(info.st_ino)"
+    }
+
     public func file(_ name: String) -> String {
         (path as NSString).appendingPathComponent(name)
     }

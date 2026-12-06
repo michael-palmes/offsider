@@ -67,6 +67,9 @@ enum ErrorReporter {
             payload = ErrorPayload(reason: .commandFailed, message: OffsiderCommand.message(for: error), dispatched: dispatched)
         }
         if payload.screenshot == nil { payload.screenshot = failureScreenshot }
+        if payload.reason == .personRequired, payload.ask == nil {
+            payload = payload.replacingAsk(PersonPresence.terminalAsk())
+        }
         if let ask = payload.ask {
             payload = payload.replacingAsk(PersonAsk.filled(ask, name: deviceName, id: context.device))
         }
