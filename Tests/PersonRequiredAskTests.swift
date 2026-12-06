@@ -74,6 +74,8 @@ struct PersonRequiredAskTests {
         #expect(ask == "Can you run this Offsider step again in your own terminal?")
         let error = Unattended.$arguments.withValue({ typed }) { PersonPresence.error(for: .userCancel) }
         #expect(error.ask?.contains("plain words") == false)
+        let step = Unattended.$arguments.withValue({ ["batch", "--step", "type plain words", "--device", "emulator-5554"] }) { PersonPresence.terminalAsk() }
+        #expect(!step.contains("plain words"))
     }
 
     @Test("a cancelled or failed Touch ID asks for the rerun at the Mac", arguments: [LAError.Code.userCancel, .notInteractive, .authenticationFailed, nil] as [LAError.Code?])
@@ -96,6 +98,19 @@ struct PersonRequiredAskTests {
             return ErrorReporter.payload(for: error, deviceName: nil)
         }
         #expect(payload.ask == "Can you run `offsider unlock-code set --device emulator-5554` in your own terminal?")
+    }
+
+    @Test("a queued step from type keeps the typed text out of its manifest line")
+    func typedTextNotQueued() throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start()
+        let typed = ["plain words", "--device", "emulator-5554"]
+        PersonStepQueue(environment: fixture.environment(), command: "type", arguments: typed).record(ask: "Can you approve it?", exit: 1, reason: "person_required", device: nil)
+        PersonStepQueue(environment: fixture.environment(), command: "tap", arguments: ["--id", "ok"]).record(ask: "Can you approve it?", exit: 1, reason: "person_required", device: nil)
+        let lines = fixture.manifest()
+        #expect(lines.map(\.command) == ["type", "tap"])
+        #expect(lines[0].args == nil && !lines[0].jsonLine().contains("plain words"))
+        #expect(lines[1].args == ["--id", "ok"])
     }
 
     @Test("unattended, a terminal-only refusal lands in the run's manifest and counts as a step for a person")

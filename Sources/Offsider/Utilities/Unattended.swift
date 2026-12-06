@@ -9,7 +9,7 @@ enum Unattended {
     @TaskLocal static var arguments: @Sendable () -> [String] = { Array(CommandLine.arguments.dropFirst()) }
 
     /// Commands whose arguments carry text typed into the device, which an ask never repeats.
-    static let typedTextCommands: Set<String> = ["type"]
+    static let typedTextCommands: Set<String> = ["type", "batch"]
 
     /// This command as a person would type it, or nil when its arguments hold a selector a run manifest would hide or text typed into the device.
     static func currentCommand() -> String? {
