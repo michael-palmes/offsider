@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- An empty accessibility tree with the app running, or accessibility automation that could not be restored, now says to reboot the simulator once, naming both commands. When it fails again on a later boot within the hour, it says another reboot will not fix it and names `offsider doctor --device <udid>`; under `OFFSIDER_UNATTENDED` that second failure is `person_required`, with the doctor step in `ask`.
+- An empty accessibility tree with the app running, or accessibility automation that could not be restored, now says to reboot the simulator once, naming both commands. When it fails again on a later boot within the hour, it says another reboot will not fix it and names `offsider doctor --device <udid>` (doctor itself points at its other simulator checks, then a person); under `OFFSIDER_UNATTENDED` that second failure is `person_required`, with the doctor step in `ask`.
 
 ### Fixed
 

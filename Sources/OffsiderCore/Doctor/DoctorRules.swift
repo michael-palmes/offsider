@@ -362,7 +362,7 @@ public enum DoctorRules {
         case .emptyRoot:
             return (.warn, "Empty tree: no frontmost app, or accessibility is not ready yet", hint)
         case .emptyWithApp(let app):
-            return (.fail, emptyTreeDetail(app), emptyTreeHint(app, udid: udid, advice: advice))
+            return (.fail, emptyTreeDetail(app), doctorEmptyTreeHint(app, udid: udid, advice: advice))
         case .failed(let message):
             return (.fail, message, hint)
         }
@@ -381,6 +381,12 @@ public enum DoctorRules {
         case .rebootDidNotHelp:
             return "\(relaunch) It was empty before the last reboot too, so another reboot will not fix it: run `\(RebootAdvice.doctorCommand(udid))`."
         }
+    }
+
+    /// Doctor's own report is where `run doctor` leads, so once a reboot did not help it points at its other checks instead.
+    static func doctorEmptyTreeHint(_ app: SimLaunchctl.App, udid: String, advice: RebootAdvice) -> String {
+        guard advice == .rebootDidNotHelp else { return emptyTreeHint(app, udid: udid, advice: advice) }
+        return "Relaunch the app: \(relaunchCommand(app, udid: udid)). It was empty before the last reboot too, so another reboot will not fix it: read the other simulator checks here, and if none fails, ask a person to look at the simulator."
     }
 
     /// Doctor never restarts testmanagerd itself; `describe-ui` does, then one reboot.

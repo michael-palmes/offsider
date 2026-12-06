@@ -41,6 +41,13 @@ struct SimulatorRebootHint {
         OffsiderPrivateDirectory.removeFile(named: RebootHintRecord.fileName(udid: udid, kind: kind), in: directory)
     }
 
+    /// A tree with elements: testmanagerd answers, and an empty tree hinted on this same boot was fixed without a reboot.
+    func treeRead(udid: String) {
+        forget(udid: udid, kind: .testManager)
+        guard let record = read(udid, kind: .emptyTree), record.boot == currentBoot(udid) else { return }
+        forget(udid: udid, kind: .emptyTree)
+    }
+
     /// A testmanagerd restart that failed: the step to take after `message`; under `OFFSIDER_UNATTENDED` one a reboot did not fix waits for a person.
     func error(_ message: String, udid: String, reason: FailureReason, unattended: Bool = Unattended.isOn) -> CLIError {
         let advice = advice(udid: udid, kind: .testManager)

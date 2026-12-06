@@ -160,6 +160,33 @@ final class RebootAdviceTests {
         hint(clock).forget(udid: Self.udid, kind: .testManager)
     }
 
+    @Test("a tree read clears a testmanagerd hint, and an empty-tree hint only on the boot it was given on")
+    func treeReadClearsByKindAndBoot() {
+        let clock = Clock()
+        _ = hint(clock).advice(udid: Self.udid, kind: .testManager)
+        _ = hint(clock).advice(udid: Self.udid, kind: .emptyTree)
+        clock.boot = Self.secondBoot
+        clock.now = Self.hinted.addingTimeInterval(300)
+        hint(clock).treeRead(udid: Self.udid)
+        #expect(hint(clock).read(Self.udid, kind: .testManager) == nil)
+        #expect(hint(clock).read(Self.udid, kind: .emptyTree) != nil)
+
+        clock.boot = Self.firstBoot
+        hint(clock).treeRead(udid: Self.udid)
+        #expect(hint(clock).read(Self.udid, kind: .emptyTree) == nil)
+    }
+
+    @Test("doctor never answers a reboot that did not help with 'run doctor'")
+    func doctorHintNeverPointsAtItself() throws {
+        let app = SimLaunchctl.App(bundleID: "com.mpalmes.offsider.playground", pid: 4242)
+        let verdict = DoctorRules.accessibility(.emptyWithApp(app), udid: Self.udid, advice: .rebootDidNotHelp)
+        let hint = try #require(verdict.hint)
+        #expect(!hint.contains("offsider doctor"))
+        #expect(!hint.contains("offsider shutdown"))
+        #expect(hint.contains("another reboot will not fix it"))
+        #expect(DoctorRules.accessibility(.emptyWithApp(app), udid: Self.udid, advice: .rebootOnce).hint == DoctorRules.emptyTreeHint(app, udid: Self.udid, advice: .rebootOnce))
+    }
+
     @Test("an empty tree and a lost testmanagerd keep their own hints, so clearing one never resets the other")
     func kindsAreSeparate() {
         let clock = Clock()
