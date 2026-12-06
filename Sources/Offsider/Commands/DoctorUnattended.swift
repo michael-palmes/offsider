@@ -46,7 +46,8 @@ extension Doctor {
         let extra = await sources.extra().filter(\.id.isUnattendedPreflight)
         let report = DoctorReport(
             offsiderVersion: base.offsiderVersion, udid: base.udid, device: base.device, xcode: base.xcode, booted: base.booted, android: base.android,
-            checks: base.checks + outcome.checks + extra, fixes: base.fixes, host: base.host, policy: base.policy, beforeYouLeave: outcome.steps
+            checks: base.checks + outcome.checks + extra, fixes: base.fixes, host: base.host, policy: base.policy,
+            beforeYouLeave: UnattendedRules.beforeYouLeave(outcome.steps, hostChecks: base.checks)
         )
         return report
     }

@@ -92,6 +92,19 @@ struct DoctorUnattendedTests {
         #expect(Doctor.unattendedSteps(outcome.steps).hasPrefix("Before you leave, run or apply:\n  sudo pmset -c sleep 0\n"))
     }
 
+    @Test("a stale install.rules or install.hook puts the one init command first, once, ahead of the hand edits")
+    func initLeadsWhenRulesOrHookWarn() {
+        let edits = [#""permissions": { "denyInsteadOfPrompting": true }"#, "offsider init --rules-only"]
+        let hook = DoctorCheckResult(id: .installHook, status: .warn, detail: "older hook", hint: "Run offsider init --rules-only.")
+        let rules = DoctorCheckResult(id: .installRules, status: .warn, detail: "lacks rules", hint: "Run offsider init --rules-only.")
+        let passing = DoctorCheckResult(id: .installHook, status: .pass, detail: "ok")
+        #expect(UnattendedRules.beforeYouLeave(edits, hostChecks: [hook]) == ["offsider init --rules-only", #""permissions": { "denyInsteadOfPrompting": true }"#])
+        #expect(UnattendedRules.beforeYouLeave([], hostChecks: [rules, hook]) == ["offsider init --rules-only"])
+        #expect(UnattendedRules.beforeYouLeave(["sudo pmset -c sleep 0"], hostChecks: [passing]) == ["sudo pmset -c sleep 0"])
+        let retiring = DoctorCheckResult(id: .installRules, status: .warn, detail: AgentPermissionRules.retireNote, hint: AgentPermissionRules.retireHint)
+        #expect(UnattendedRules.beforeYouLeave([], hostChecks: [retiring, hook]) == [AgentPermissionRules.retireCommand])
+    }
+
     @Test("an ask rule an earlier init wrote and init now retires is offered for removal")
     func retiredInitAsk() throws {
         let retired = try #require(AgentPermissionRules.replacedRules.first { $0.decision == .ask && !AgentPermissionRules.rules.contains($0) }).claudePattern

@@ -230,6 +230,17 @@ public enum UnattendedRules {
     /// The line `autoMode.environment` gains, describing Offsider to Claude Code's auto mode.
     public static let autoModeLine = "Offsider (the offsider CLI) drives iOS simulators, Android emulators and allowed USB test devices on this Mac for app testing; it refuses steps that need a person by itself."
 
+    public static let initRulesOnly = "offsider init --rules-only"
+
+    /// `steps`, led by the one `init` command that repairs the host's `install.rules` or `install.hook` when either warns: it rewrites the rules and the hook itself.
+    public static func beforeYouLeave(_ steps: [String], hostChecks: [DoctorCheckResult]) -> [String] {
+        let stale = hostChecks.filter { ($0.id == .installRules || $0.id == .installHook) && ($0.status == .warn || $0.status == .fail) }
+        guard !stale.isEmpty else { return steps }
+        let retires = stale.contains { $0.hint == AgentPermissionRules.retireHint }
+        let first = retires ? AgentPermissionRules.retireCommand : initRulesOnly
+        return [first] + steps.filter { $0 != first }
+    }
+
     public static func outcome(_ facts: UnattendedFacts, timeZone: TimeZone = .current) -> Outcome {
         var checks: [DoctorCheckResult] = []
         var steps: [String] = []
