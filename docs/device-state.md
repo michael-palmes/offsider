@@ -172,6 +172,8 @@ offsider device-settings --device <DEVICE_ID> --json
 | `colourCorrectionMode` | string | `greyscale`, `protanomaly`, `deuteranomaly` or `tritanomaly` while correction is on, else null | null | null |
 | `stayAwake` | bool | Developer options > Stay awake, as `stay-awake` reads it | null | null |
 | `screen` | string | `on`, `off`, `dozing` or `dreaming` | null | null |
+| `autoRotate` | bool | Auto-rotate (`accelerometer_rotation`) | null | null |
+| `userRotation` | number | `user_rotation`, 0 to 3 quarter turns from the panel's natural orientation, held while auto-rotate is off | null | null |
 
 Android reads them in one shell round trip. A simulator never sleeps, so `screen` and `stayAwake` are null there; an iPhone or iPad reports only what `devicectl device info appearance` gives.
 

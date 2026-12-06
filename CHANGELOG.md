@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
+- `device-settings` also reads Android's auto-rotate (`autoRotate`) and the rotation it holds (`userRotation`, 0 to 3 quarter turns from the panel's natural orientation), in the same one round trip, so an agent no longer types a raw `adb shell settings get system accelerometer_rotation`. Both read `null` on iOS.
 
 ### Fixed
 

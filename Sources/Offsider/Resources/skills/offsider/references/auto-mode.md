@@ -66,5 +66,6 @@ It stops the device's sessions, shuts it down only if this session booted it wit
 | tap, type, swipe or press | `offsider tap`, `offsider type`, `offsider swipe`, `offsider key`, `offsider button` |
 | capture the screen or read logs | `offsider screenshot`, `offsider logs --app <id>` |
 | crop a screenshot to a named file | `offsider screenshot --output <path> --region x,y,w,h` (points, as `describe-ui` prints them) |
+| read animation scales, text size, auto-rotate or `user_rotation` | `offsider device-settings --device <ID> --json` |
 | set permissions, appearance or the status bar | `offsider permission`, `offsider appearance`, `offsider status-bar` |
 | check the setup | `offsider doctor --device <DEVICE_ID> --json` |

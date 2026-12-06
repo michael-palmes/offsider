@@ -6,7 +6,7 @@ A phone's `posture` override stays too: run `offsider posture reset --device <se
 
 ## Reading them all
 
-`offsider device-settings --device <DEVICE_ID> --json` reads, in one call with no device lock: `appearance`, `contentSize`, `fontScale`, `windowAnimationScale`, `transitionAnimationScale`, `animatorDurationScale`, `reduceMotion`, `increaseContrast`, `highTextContrast`, `colourInversion`, `colourCorrection`, `colourCorrectionMode`, `stayAwake` and `screen`, under `settings`, `null` where the platform does not report one. Use it to check animations are off or the text size before a run, never `adb shell settings get` (an ask rule stops it for approval). It reads that list only; there is no way to read another setting. A key in `unreadable` came back in a form Offsider does not know: say so rather than guess.
+`offsider device-settings --device <DEVICE_ID> --json` reads, in one call with no device lock: `appearance`, `contentSize`, `fontScale`, `windowAnimationScale`, `transitionAnimationScale`, `animatorDurationScale`, `reduceMotion`, `increaseContrast`, `highTextContrast`, `colourInversion`, `colourCorrection`, `colourCorrectionMode`, `stayAwake`, `screen`, `autoRotate` and `userRotation`, under `settings`, `null` where the platform does not report one. Use it to check animations are off or the text size before a run, never `adb shell settings get` (an ask rule stops it for approval). It reads that list only; there is no way to read another setting. A key in `unreadable` came back in a form Offsider does not know: say so rather than guess.
 
 ## Appearance and text size
 
