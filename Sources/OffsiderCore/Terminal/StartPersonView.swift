@@ -134,11 +134,11 @@ public enum StartPersonView {
 
     /// `run status`: a person's table of runs; an agent's lines as they were.
     public static func runStatus(
-        runs: [RunStatusEntry], ended: [RunStatusEntry], lastEnded: (dir: String, expired: Bool)? = nil, now: Date = Date(), timeZone: TimeZone = .current, home: String = NSHomeDirectory()
+        runs: [RunStatusEntry], ended: [RunStatusEntry], lastEnded: (dir: String, expired: Bool, start: String)? = nil, now: Date = Date(), timeZone: TimeZone = .current, home: String = NSHomeDirectory()
     ) -> Page {
         let lines = (ended + runs).map { $0.text(timeZone: timeZone) }
         let none = lastEnded.map { last in
-            "No run is active: the run in \(last.dir) ended because \(RunStatusEntry.reason(last.expired ? "expired" : "owner-exited")). `offsider run start \(DeviceLeaseRules.shellWord(last.dir))` continues its numbering."
+            "No run is active: the run in \(last.dir) ended because \(RunStatusEntry.reason(last.expired ? "expired" : "owner-exited")). `\(last.start)` continues its numbering."
         } ?? "No run is active."
         let agent = (lines.isEmpty ? none : lines.joined(separator: "\n")) + "\n"
         guard !lines.isEmpty else { return Page([.person([.prose(none)]), .agent(agent)]) }
