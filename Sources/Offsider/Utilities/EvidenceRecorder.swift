@@ -126,6 +126,9 @@ final class EvidenceRecorder {
     func begin(device: DeviceID?, kind: String) throws -> Token? {
         guard let environment else { return nil }
         guard try run(for: device) != nil else {
+            if let device, let ended = RunRegistry.endedRun(naming: RunDevice(device), in: environment) {
+                throw Self.runEnded(dir: ended.dir, devices: ended.deviceList, device: RunDevice(device))
+            }
             noteEndedRun(in: environment, device: device)
             return nil
         }
@@ -167,6 +170,16 @@ final class EvidenceRecorder {
             "Not recorded: this session's runs are for \(RunDevice.names(devices))",
             agent: "This session's runs record \(RunDevice.names(devices)), not \(device.id), so this capture is not in one; `\(add)` adds it to the run in \(dir).",
             see: add, label: "Try"
+        )
+    }
+
+    /// A device's run ended with its session; until a session takes it over, its captures would miss the run's masks, so none is written.
+    nonisolated static func runEnded(dir: String, devices: [RunDevice], device: RunDevice) -> CLIError {
+        let start = RunRegistry.startCommand(dir, devices: devices)
+        return CLIError(
+            errorDescription: "The run in \(dir) for \(device.id) ended with the session that started it, so this capture would miss its masks. Nothing was captured. "
+                + "Run `\(start)` to take the run over, keeping its masks and numbering, then capture again; or set OFFSIDER_RUN=off to capture outside any run.",
+            reason: .runEnded, hint: start
         )
     }
 

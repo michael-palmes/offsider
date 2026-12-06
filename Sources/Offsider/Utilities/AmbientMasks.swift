@@ -29,11 +29,46 @@ enum MaskConfigs {
                 throw CLIError(errorDescription: "Could not read \(path): \(detail). Fix the file, or move it aside.", reason: .usage)
             }
         }
+        return try parse(found)
+    }
+
+    /// Reads the mask file at `path` as a found `offsider.mask.json` is read and checked; a missing file is an error, never no masks.
+    static func load(file path: String) throws -> Loaded {
+        do {
+            return try parse(try ProjectGuide.read(file: path))
+        } catch let failure as ProjectGuide.Failure {
+            switch failure {
+            case .missingPath(let missing), .notFound(let missing, _):
+                throw CLIError(errorDescription: "The mask file \(missing) does not exist.", reason: .usage)
+            case .unreadable(let path, let detail):
+                throw CLIError(errorDescription: "Could not read the mask file \(path): \(detail).", reason: .usage)
+            }
+        }
+    }
+
+    private static func parse(_ found: ProjectGuide.Found) throws -> Loaded {
         do {
             return Loaded(config: try MaskConfig.parse(Data(found.text.utf8), path: found.path), path: found.path)
         } catch let error as MaskConfigError {
             throw CLIError(errorDescription: "\(error.message) Fix the file, or move it aside.", reason: .usage)
         }
+    }
+
+    /// The working folder's file with every mask file the caller's runs named, so a capture into a run keeps the run's file wherever it runs.
+    static func combined(found: Loaded?, runFiles: [String]) throws -> Loaded? {
+        var loaded = found
+        for file in runFiles where file != found?.path {
+            let run: Loaded
+            do {
+                run = try load(file: file)
+            } catch {
+                throw RunRegistry.unavailable(
+                    "A run of this session masks with \(file), which cannot be used now: \(OffsiderCommand.message(for: error)) Nothing was captured. Put the file back, or stop the run with `offsider run stop`."
+                )
+            }
+            loaded = loaded.map { Loaded(config: $0.config.union(run.config), path: $0.path) } ?? run
+        }
+        return loaded
     }
 
     private final class Memo: @unchecked Sendable {
@@ -45,7 +80,10 @@ enum MaskConfigs {
             lock.lock()
             defer { lock.unlock() }
             if let result { return try result.get() }
-            let loaded = Result { try MaskConfigs.load(from: FileManager.default.currentDirectoryPath) }
+            let loaded = Result {
+                let found = try MaskConfigs.load(from: FileManager.default.currentDirectoryPath)
+                return try MaskConfigs.combined(found: found, runFiles: try EvidenceRecorder.ambientMasks()?.fileList ?? [])
+            }
             result = loaded
             return try loaded.get()
         }

@@ -72,6 +72,7 @@ public enum FailureReason: String, CaseIterable, Sendable {
     case runnerUnavailable = "runner_unavailable"
     case runActive = "run_active"
     case runUnavailable = "run_unavailable"
+    case runEnded = "run_ended"
     case verifyTargetPresent = "verify_target_present"
     case focusNotConfirmed = "focus_not_confirmed"
     case focusMismatch = "focus_mismatch"
