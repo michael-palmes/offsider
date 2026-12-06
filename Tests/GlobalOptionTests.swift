@@ -21,6 +21,13 @@ struct GlobalOptionTests {
         #expect(split.rest == ["type", "--", "--timings", "--lease", "x"])
     }
 
+    @Test("an app launch --arg or --extra value stays the app's, even when it names a global option")
+    func launchValues() {
+        let split = GlobalArguments.split(["app", "launch", "--arg", "--timings", "--extra", "--lease", "--timings", "--arg"])
+        #expect(split.global == ["--timings"])
+        #expect(split.rest == ["app", "launch", "--arg", "--timings", "--extra", "--lease", "--arg"])
+    }
+
     @Test("a valued option with no value keeps nothing that is not its own", arguments: [
         (["tap", "--lease"], ["--lease"], ["tap"]),
         (["tap", "--lease", "--deadline", "5"], ["--lease", "--deadline", "5"], ["tap"]),

@@ -1,7 +1,7 @@
 import Foundation
 import OffsiderCore
 
-extension IOSBackend: AppLifecycleControlling {
+extension IOSBackend: AppLaunchingWithInputs {
     func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         let bundleID = try ExpoDevClient.validate(appID: app)
         let result = try await Self.simctl(SimulatorApps.appInfoArguments(udid: id.rawValue, bundleID: bundleID))
@@ -28,6 +28,14 @@ extension IOSBackend: AppLifecycleControlling {
         let pid = SimulatorApps.launchedPID(result.stdout, bundleID: bundleID)
         let start: AppStart = restart ? .cold : (running != nil && running == pid ? .warm : .cold)
         return AppLaunch(app: bundleID, start: start, restarted: restart, pid: pid)
+    }
+
+    func launchApp(_ app: String, inputs: AppLaunchInputs, on id: DeviceID) async throws -> AppLaunch {
+        let bundleID = try ExpoDevClient.validate(appID: app)
+        guard inputs.extras.isEmpty else { throw AppLaunchInputError("--extra is Android only; on iOS pass --arg.") }
+        let result = try await Self.simctl(SimulatorApps.launchArguments(udid: id.rawValue, bundleID: bundleID, restart: true, arguments: inputs.arguments))
+        guard result.status == 0 else { throw Self.failure(result, bundleID: bundleID, on: id, doing: "launch") }
+        return AppLaunch(app: bundleID, start: .cold, restarted: true, pid: SimulatorApps.launchedPID(result.stdout, bundleID: bundleID))
     }
 
     func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop {

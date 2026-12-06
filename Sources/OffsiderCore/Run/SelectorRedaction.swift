@@ -4,8 +4,8 @@ import Foundation
 public enum SelectorRedaction {
     /// Options whose values become `<N characters>`. `--mask-id` values are the app's own element ids and `--mask-region` values are coordinates, so both stay.
     public static let options: Set<String> = ["--mask-text", "--mask-label", "--mask-label-contains", "--grep", "--exclude"]
-    /// Options whose one value becomes `<redacted>`, keeping not even its length: `login --identity` is a test account's email.
-    public static let withheld: Set<String> = ["--identity"]
+    /// Options whose one value becomes `<redacted>`, keeping not even its length: `login --identity` is a test account's email, and `app launch --arg` and `--extra` may carry a token.
+    public static let withheld: Set<String> = ["--identity", "--arg", "--extra"]
 
     /// The tokens with each selector value as `<N characters>` and each withheld value as `<redacted>`, in `--option value ...` and `--option=value` forms.
     public static func redacted(_ tokens: [String]) -> [String] {
