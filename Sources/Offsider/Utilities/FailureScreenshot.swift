@@ -24,6 +24,7 @@ enum FailureScreenshot {
                 try await shot.take(request, on: route, masks: masks)
             }
             ErrorReporter.failureScreenshot = report.path
+            scope.audit.noteFailureScreenshot()
             return report.path
         } catch {
             let reason = TerminalText.line(OffsiderCommand.message(for: error), cap: TerminalText.maxErrorCharacters)

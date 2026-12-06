@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - An agent session reads the "driving physical device" line on stderr once per device, until its allowance changes, instead of on every command; a person's terminal still shows it every time, and `--json` keeps the facts in `physicalDevice`. Only a SHA-256 of each line is kept, in Offsider's private directory, and swept when the session ends.
-- `--verify --json` prints its report on one line instead of indented, with `ok` after `version`.
+- Not additive, for scripts that read this output: `tap`, `type`, `key` and `button` with `--verify --json` print their report as one compact line instead of indented JSON, with `ok` after `version`; an unverified input's `error` is now an object (`not_verified`, or `text_not_accepted` for `type`) where it was `null`; and `wait` and `assert` with `--json` gain an `error` object on failure (`condition_not_met` or `mask_unprovable`).
+- A physical device's audit record carries `failureScreenshot: true` when `--screenshot-on-fail` saved a picture of its screen, in the file and the unified log.
 
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
 
