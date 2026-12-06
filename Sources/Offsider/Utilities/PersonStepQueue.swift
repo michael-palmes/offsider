@@ -23,9 +23,10 @@ final class PersonStepQueue {
     func record(ask: String, exit: Int32, reason: String?, device: DeviceID?) {
         guard let environment, let run = try? RunRegistry.active(in: environment) else { return }
         let now = environment.now()
+        let args = Unattended.typedTextCommands.contains(command) ? nil : SelectorRedaction.redacted(arguments).map { LogRedactor.redact($0).text }
         let line = RunManifestLine(
             command: command, device: device?.rawValue, platform: device?.platform.rawValue, time: start, ms: Int((now.timeIntervalSince(start) * 1000).rounded()),
-            exit: Int(exit), reason: reason, args: SelectorRedaction.redacted(arguments).map { LogRedactor.redact($0).text }, ask: LogRedactor.redact(ask).text
+            exit: Int(exit), reason: reason, args: args, ask: LogRedactor.redact(ask).text
         )
         do {
             try run.folder.append(line)
