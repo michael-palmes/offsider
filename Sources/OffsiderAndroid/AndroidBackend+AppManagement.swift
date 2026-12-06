@@ -94,6 +94,22 @@ extension AndroidBackend: AppManaging {
     }
 }
 
+extension AndroidBackend: AppDataClearing {
+    public func clearAppData(_ app: String, on id: DeviceID) async throws -> AppClear {
+        let package = try ExpoDevClient.validate(appID: app)
+        let output = try await lifecycleShell(AndroidAppPackage.clearScript(package: package), package: package, on: id, label: "pm clear")
+        let running = try requireInstalled(output, package: package, on: id)
+        switch AndroidAppPackage.clearReply(output) {
+        case .success:
+            return AppClear(app: package, wasRunning: running)
+        case .failed:
+            throw AppLifecycleError(.failed, "Android refused to clear \(package)'s data on \(id.rawValue). An app the device's administrator protects cannot be cleared.")
+        case .unknown:
+            throw AndroidError.adbCommandFailed(serial: id.rawValue, command: "pm clear \(package)", detail: "it did not say whether the data was cleared")
+        }
+    }
+}
+
 extension AndroidBackend: AirplaneControlling {
     static let airplanePolls = 10
     static let airplanePollInterval: Duration = .milliseconds(200)

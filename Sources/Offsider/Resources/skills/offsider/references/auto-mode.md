@@ -62,6 +62,7 @@ It stops the device's sessions, shuts it down only if this session booted it wit
 | list phones and their models | `offsider devices --json` (`name` is an Android phone's model, `deviceType` an iPhone's) |
 | boot or stop a simulator or emulator | `offsider boot <name>`; at the end of a check `offsider session stop --device <ID> --shutdown --release-lease` |
 | install, launch or link to an app | `offsider app install <path>`, `offsider app launch --app <id>`, `offsider app open <link> --app <id>` |
+| clear an app's data for a first launch (Android) | `offsider app clear --app <id>` |
 | stop or relaunch an app | `offsider app stop --app <id>`, `offsider app launch --app <id> --restart` |
 | read an installed app's version and install time | `offsider app info --app <id> --json` (install and update times on Android) |
 | tap, type, swipe or press | `offsider tap`, `offsider type`, `offsider swipe`, `offsider key`, `offsider button` |

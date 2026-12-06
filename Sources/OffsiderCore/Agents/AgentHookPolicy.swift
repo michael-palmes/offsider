@@ -619,6 +619,8 @@ public enum AgentHookPolicy {
         case "getprop" where words.first == "ro.product.model": return "offsider devices --json"
         case "dumpsys" where words.first == "package" && words.count > 1: return "offsider app info \(app(words[1])) \(device) --json"
         case "screencap": return "offsider screenshot --output <file.png> \(device)"
+        case "pm" where words.first == "clear": return "offsider app clear \(app(words.dropFirst().last { !$0.hasPrefix("-") })) \(device)"
+        case "settings" where words.first == "get": return "offsider device-settings \(device) --json"
         case "am" where words.first == "force-stop": return "offsider app stop \(app(words.dropFirst().first)) \(device)"
         case "am" where words.first == "start": return "offsider app launch --app <app id> \(device)"
         case "monkey": return "offsider app launch \(app(words.firstIndex(of: "-p").flatMap { words.indices.contains($0 + 1) ? words[$0 + 1] : nil })) --restart \(device)"

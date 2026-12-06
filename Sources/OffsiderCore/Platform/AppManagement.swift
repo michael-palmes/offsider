@@ -10,6 +10,23 @@ public protocol AppManaging: DeviceBackend {
     func sendBroadcast(_ action: String, receiver: String?, to app: String, on id: DeviceID) async throws -> AppBroadcast
 }
 
+/// Optional capability: clearing one app's data and caches, as a fresh install has it. Android only.
+@MainActor
+public protocol AppDataClearing: DeviceBackend {
+    func clearAppData(_ app: String, on id: DeviceID) async throws -> AppClear
+}
+
+public struct AppClear: Equatable, Sendable {
+    public var app: String
+    /// Clearing stops the app; true when it was running.
+    public var wasRunning: Bool
+
+    public init(app: String, wasRunning: Bool) {
+        self.app = app
+        self.wasRunning = wasRunning
+    }
+}
+
 public struct AppInstall: Equatable, Sendable {
     public var app: String
     public var replaced: Bool
@@ -179,6 +196,13 @@ public enum AppManagementReport {
     public static func uninstall(_ uninstall: AppUninstall, on device: DeviceID) -> String {
         OrderedJSON.object(AppReport.header("uninstall", app: uninstall.app, device: device) + [
             ("wasInstalled", .bool(uninstall.wasInstalled)),
+        ]).rendered(compact: true)
+    }
+
+    public static func clear(_ clear: AppClear, on device: DeviceID) -> String {
+        OrderedJSON.object(AppReport.header("clear", app: clear.app, device: device) + [
+            ("cleared", .bool(true)),
+            ("wasRunning", .bool(clear.wasRunning)),
         ]).rendered(compact: true)
     }
 

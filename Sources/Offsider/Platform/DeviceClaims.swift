@@ -103,6 +103,7 @@ extension AppOpenCommand: DeviceOptionCommand {}
 extension AppStopCommand: DeviceOptionCommand {}
 extension AppInstallCommand: DeviceOptionCommand {}
 extension AppUninstallCommand: DeviceOptionCommand {}
+extension AppClearCommand: DeviceOptionCommand {}
 extension AppBroadcastCommand: DeviceOptionCommand {}
 extension AirplaneCommand: DeviceOptionCommand {}
 extension Assert: DeviceOptionCommand {}

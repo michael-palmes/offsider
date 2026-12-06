@@ -290,6 +290,9 @@ struct AgentHookPolicyTests {
         ("adb -s emulator-5554 install -r build/app-release.apk", "offsider app install build/app-release.apk --device emulator-5554"),
         ("adb -s $SERIAL shell am force-stop com.example.app", "offsider app stop --app com.example.app --device <serial>"),
         ("adb -s emulator-5554 shell input tap 10 20", "offsider tap -x <x> -y <y> --device emulator-5554"),
+        ("adb -s emulator-5554 shell pm clear com.example.app", "offsider app clear --app com.example.app --device emulator-5554"),
+        ("adb -s emulator-5554 shell pm clear --user 0 com.example.app", "offsider app clear --app com.example.app --device emulator-5554"),
+        ("adb shell settings get system accelerometer_rotation", "offsider device-settings --device <serial> --json"),
         ("xcrun devicectl list devices", "offsider devices --json"),
         ("xcrun devicectl device install app --device \(testPhone) build/App.app", "offsider app install <App.app> --device \(testPhone)"),
         ("xcrun devicectl --timeout 30 device process launch --device \(testPhone) com.example.app", "offsider app launch --app <bundle id> --device \(testPhone)"),
@@ -304,7 +307,7 @@ struct AgentHookPolicyTests {
 
     @Test("a raw shape with no Offsider command gets the general pointer")
     func rawToolFallback() {
-        let refusal = AgentHookPolicy.evaluate("adb -s emulator-5554 shell settings get global animator_duration_scale", context: Self.context(unattended: true))
+        let refusal = AgentHookPolicy.evaluate("adb -s emulator-5554 shell wm density", context: Self.context(unattended: true))
         #expect(refusal.decision == .deny)
         #expect(refusal.reason?.contains("`offsider guide android`") == true)
     }

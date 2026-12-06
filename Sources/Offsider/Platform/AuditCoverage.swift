@@ -44,6 +44,7 @@ enum AuditCoverage: String, Sendable {
         "app open": .routed,
         "app install": .routed,
         "app uninstall": .routed,
+        "app clear": .routed,
         "app prefs": .routed,
         "device-settings": .routed,
         "app broadcast": .routed,
