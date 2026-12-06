@@ -17,7 +17,7 @@ private final class Asks: @unchecked Sendable {
 
     func ask(_ reason: String) throws {
         lock.withLock { asked.append(reason) }
-        if !approves { throw CLIError.personRequired("declined") }
+        if !approves { throw CLIError.personRequired("declined", ask: "Can you approve it?") }
     }
 }
 
