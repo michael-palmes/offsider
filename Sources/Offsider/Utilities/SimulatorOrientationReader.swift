@@ -64,7 +64,7 @@ struct SimulatorOrientationReader {
         return await readRawOrientation(of: simulator, screenID: screenID, logger: logger)
     }
 
-    /// The simulator's render server keeps memory for every `SimDeviceScreen` made until it shuts down, so a process makes one per display and reads through it for its whole life.
+    /// The simulator's render server keeps memory for each process that opens a `SimDeviceScreen` until it shuts down, so a process opens one per display and reads through it for its whole life.
     private static var heldScreens: [String: AnyObject] = [:]
 
     private static func readRawOrientation(of simulator: FBSimulator, screenID: UInt32, logger: OffsiderLogger) async -> UInt32? {
