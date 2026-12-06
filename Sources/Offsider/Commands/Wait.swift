@@ -87,6 +87,9 @@ struct Wait: AsyncParsableCommand {
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout; human text goes to stderr.")
     var json = false
 
+    @Flag(name: .customLong("screenshot-on-fail"), help: ArgumentHelp(FailureScreenshot.help))
+    var screenshotOnFail = false
+
     @OptionGroup
     var deviceOption: OptionalDeviceLockOption
 
@@ -99,6 +102,7 @@ struct Wait: AsyncParsableCommand {
     static let drawHold: TimeInterval = 2
 
     func validate() throws {
+        if screenshotOnFail, seconds != nil { throw ValidationError("--seconds always passes, so it takes no --screenshot-on-fail.") }
         if waitsForAny {
             if gone { throw ValidationError("--any waits for the first selector on screen; it does not take --gone.") }
             if selector.hasValue != nil { throw ValidationError("--any does not take --has-value; use --value as one of the selectors.") }
@@ -217,10 +221,12 @@ struct Wait: AsyncParsableCommand {
         // An Android tree read locks the device, so the claim (and any --wait-lock) comes before the watchdog's bound.
         let locking = readsTree && DeviceIDClassifier.classify(deviceOption.id).platform == .android
         let route = try await DeviceRouter.routeForInput(deviceOption.id, logger: logger, watchdog: watchdog, locking: locking)
-        let outcome = try await Console.current.progress("Waiting for \(target)") {
-            if readsTree { try await watchdog.guardingTreeStart(on: route) }
-            return try await watchdog.guarding(setupThen: watchdogBound, of: route.device) { ready in
-                try await evaluate(on: route, logger: logger, probesOnMiss: true, notesOtherApp: true, onPrepared: ready)
+        let outcome = try await FailureScreenshot.onThrow(screenshotOnFail, on: route) {
+            try await Console.current.progress("Waiting for \(target)") {
+                if readsTree { try await watchdog.guardingTreeStart(on: route) }
+                return try await watchdog.guarding(setupThen: watchdogBound, of: route.device) { ready in
+                    try await evaluate(on: route, logger: logger, probesOnMiss: true, notesOtherApp: true, onPrepared: ready)
+                }
             }
         }
         try await show(outcome, on: route)
@@ -230,8 +236,9 @@ struct Wait: AsyncParsableCommand {
     @MainActor
     func show(_ outcome: WaitOutcome, on route: DeviceRouter.Route, console: Console = .current) async throws {
         let mask = try await AmbientMasks.shownMask(on: route)
+        let shot = screenshotOnFail && !WaitReport(outcome).ok ? await FailureScreenshot.take(on: route) : nil
         try Self.report(
-            outcome, success: successLine(outcome), failure: failureLine(Self.shown(outcome, mask: mask), phone: route.device.isPhysicalAndroidDevice), json: json, checked: selector, mask: mask,
+            outcome, success: successLine(outcome), failure: failureLine(Self.shown(outcome, mask: mask), phone: route.device.isPhysicalAndroidDevice), json: json, checked: selector, mask: mask, screenshot: shot,
             person: { personOutcome($0, note: $1, phone: route.device.isPhysicalAndroidDevice) },
             console: console
         )
@@ -629,12 +636,12 @@ struct Wait: AsyncParsableCommand {
     /// A person reads `person`'s receipt in place of the `✓` or `✗` line, which an agent and `--json` always read.
     static func report(
         _ outcome: WaitOutcome, success: String, failure: String, json: Bool, checked: ElementSelectorOptions? = nil, mask: TreeValueMask = .none,
-        person: ((WaitOutcome, String?) -> Outcome)? = nil, console: Console = .current
+        screenshot: String? = nil, person: ((WaitOutcome, String?) -> Outcome)? = nil, console: Console = .current
     ) throws {
         let note = outcome.met ? redactionNote(outcome, checked: checked, mask: mask) : ""
         let line = outcome.met ? success + note : mask.redactedText(failure)
         if json {
-            console.data(WaitReport(shown(outcome, mask: mask)).jsonLine() + "\n")
+            console.data(WaitReport(shown(outcome, mask: mask), failure: outcome.met ? nil : line, screenshot: screenshot).jsonLine() + "\n")
             console.data(line + "\n", to: .err)
         } else if let person, outcome.met {
             let receipt = person(shown(outcome, mask: mask), note.isEmpty ? nil : redactedNote)

@@ -37,6 +37,9 @@ enum ErrorReporter {
     /// The name a person knows the command's device by, once something has read it; the watchdog's exit carries no ask, so never reads it.
     nonisolated(unsafe) private(set) static var deviceName: String?
 
+    /// Where `--screenshot-on-fail` saved its capture, for the error envelope.
+    nonisolated(unsafe) static var failureScreenshot: String?
+
     static func noteDeviceName(_ name: String?) {
         deviceName = name
     }
@@ -49,6 +52,7 @@ enum ErrorReporter {
             action: (command as? any AuditsAction)?.auditedAction
         )
         ErrorAudience.configure(jsonOutput: wantsJSON)
+        JSONEnvelope.shared.configure(json: wantsJSON)
     }
 
     /// The JSON `error` object for `error`; `<DEVICE_ID>` in a hint becomes the `--device` value, and an ask names the device.
@@ -62,6 +66,7 @@ enum ErrorReporter {
         } else {
             payload = ErrorPayload(reason: .commandFailed, message: OffsiderCommand.message(for: error), dispatched: dispatched)
         }
+        if payload.screenshot == nil { payload.screenshot = failureScreenshot }
         if let ask = payload.ask {
             payload = payload.replacingAsk(PersonAsk.filled(ask, name: deviceName, id: context.device))
         }

@@ -69,6 +69,8 @@ public struct VerifyReport: Equatable, Sendable {
         self.error = error
     }
 
+    public var ok: Bool { verified && error == nil }
+
     public var exitCode: OffsiderExitCode {
         if let error { return error.exitCode }
         if verified { return .success }
@@ -79,10 +81,11 @@ public struct VerifyReport: Equatable, Sendable {
     static let untrustedPaths = UntrustedPaths.under("changes[]", ["node", "old", "new"]) + ["ignored[].node"]
         + UntrustedPaths.under("error", UntrustedPaths.errorFields)
 
-    /// Keys in order: version, command, target, dispatched, verified, attempts, change, changes, changesTruncated, ignored, note, textCheck, style, elapsedMs, phasesMs, exitCode, error, then `untrusted` when any applies.
+    /// Keys in order, on one line: version, ok, command, target, dispatched, verified, attempts, change, changes, changesTruncated, ignored, note, textCheck, style, elapsedMs, phasesMs, exitCode, error, then `untrusted` when any applies.
     public func jsonData() throws -> Data {
         let members: [(String, OrderedJSON)] = [
             ("version", .integer(version)),
+            ("ok", .bool(ok)),
             ("command", .string(command)),
             ("target", .string(target)),
             ("dispatched", .string(dispatched.rawValue)),
@@ -100,6 +103,6 @@ public struct VerifyReport: Equatable, Sendable {
             ("exitCode", .integer(Int(exitCode.rawValue))),
             ("error", error.map(\.jsonValue) ?? .null),
         ]
-        return Data(UntrustedPaths.marked(.object(members), Self.untrustedPaths).rendered().utf8)
+        return Data(UntrustedPaths.marked(.object(members), Self.untrustedPaths).rendered(compact: true).utf8)
     }
 }
