@@ -48,12 +48,6 @@ public enum AgentPermissionRules {
              reason: "Captures password fields unmasked; a person runs it."),
         Rule(claude: "offsider stream-video --unmasked*", codex: ["offsider", "stream-video", "--unmasked"], decision: .deny,
              reason: "Streams with no check for password fields or masked text; a person runs it."),
-        Rule(claude: "*/adb *", codex: [], decision: .ask,
-             reason: "Raw adb reaches any attached phone without Offsider's checks."),
-        Rule(claude: "*/devicectl *", codex: [], decision: .ask,
-             reason: "Raw devicectl reaches any attached iPhone without Offsider's checks."),
-        Rule(claude: "*/xcrun devicectl *", codex: [], decision: .ask,
-             reason: "Raw devicectl reaches any attached iPhone without Offsider's checks."),
         Rule(claude: "adb *", codex: ["adb"], decision: .ask,
              reason: "Raw adb reaches any attached phone without Offsider's checks."),
         Rule(claude: "devicectl *", codex: ["devicectl"], decision: .ask,
@@ -119,6 +113,15 @@ public enum AgentPermissionRules {
         Rule(claude: "offsider unlock-code remove*", codex: ["offsider", "unlock-code", "remove"], decision: .ask, reason: "Removes a saved unlock code."),
     ]
 
+    /// Earlier asks that matched any line naming a raw tool's path; only a person's `init --retire-old-asks` takes them out.
+    public static let retiredAsks: [Rule] = [
+        Rule(claude: "*/adb *", codex: [], decision: .ask, reason: "Raw adb reaches any attached phone without Offsider's checks."),
+        Rule(claude: "*/devicectl *", codex: [], decision: .ask, reason: "Raw devicectl reaches any attached iPhone without Offsider's checks."),
+        Rule(claude: "*/xcrun devicectl *", codex: [], decision: .ask, reason: "Raw devicectl reaches any attached iPhone without Offsider's checks."),
+    ]
+
+    public static let retireCommand = "offsider init --rules-only --retire-old-asks"
+
     /// `offsider credential` for `Bash(offsider credential*)`, `Bash(offsider credential:*)` or `Bash(offsider credential *)`; nil for an exact command.
     static func commandPrefix(_ pattern: String) -> String? {
         guard pattern.hasPrefix("Bash("), pattern.hasSuffix("*)") else { return nil }
@@ -183,20 +186,24 @@ public enum AgentPermissionRules {
         public var replaced = 0
         /// Claude Code's agent hook was added or brought up to date.
         public var hook = false
+        /// `retiredAsks` taken out by a person's `--retire-old-asks`.
+        public var retired = 0
+        /// `retiredAsks` still in `permissions.ask`, for a person to take out.
+        public var retirable = 0
     }
 
-    /// `hookCommand` is the agent hook's command line for Claude Code; nil leaves its hooks as they are.
-    public static func merge(_ agent: Agent, existing: Data?, hookCommand: String? = nil) throws -> Merge {
+    /// `hookCommand` is the agent hook's command line for Claude Code; nil leaves its hooks as they are. `retire` takes out `retiredAsks`, and only with the hook.
+    public static func merge(_ agent: Agent, existing: Data?, hookCommand: String? = nil, retire: Bool = false) throws -> Merge {
         if let existing, existing.count > maxFileBytes { throw MergeError.tooLarge }
         switch agent {
-        case .claudeCode: return try mergeClaudeSettings(existing, hookCommand: hookCommand)
+        case .claudeCode: return try mergeClaudeSettings(existing, hookCommand: hookCommand, retire: retire)
         case .codex: return try mergeCodexRules(existing)
         }
     }
 
     /// Adds the missing patterns to `permissions.deny` and `permissions.ask`, keeping every other key and value in order.
     /// A pattern the person already placed in `allow`, `ask` or `deny` is their choice and is left where it is.
-    static func mergeClaudeSettings(_ existing: Data?, hookCommand: String? = nil) throws -> Merge {
+    static func mergeClaudeSettings(_ existing: Data?, hookCommand: String? = nil, retire: Bool = false) throws -> Merge {
         var root: [(String, OrderedJSON)] = []
         if let existing, !isBlank(existing) {
             let parsed: OrderedJSON
@@ -227,6 +234,12 @@ public enum AgentPermissionRules {
             lists[old.decision.rawValue]?.removeAll { $0 == old.claudePattern }
         }
         let replaced = outdated.count
+        let old = retiredAsks.filter { lists["ask"]?.contains($0.claudePattern) == true }.map(\.claudePattern)
+        let retired = retire && hookCommand != nil ? old.count : 0
+        if retired > 0, let index = permissions.firstIndex(where: { $0.0 == "ask" }), case .array(let entries) = permissions[index].1 {
+            permissions[index].1 = .array(entries.filter { if case .string(let pattern) = $0 { return !old.contains(pattern) } else { return true } })
+            lists["ask"]?.removeAll { old.contains($0) }
+        }
         var added = 0
         for decision in Decision.allCases {
             let missing = rules.filter { $0.decision == decision && !isDecided($0, lists: lists, moved: moved) }.map(\.claudePattern)
@@ -239,16 +252,17 @@ public enum AgentPermissionRules {
             }
         }
         let hooked = try hookCommand.flatMap { try ClaudeHookSettings.apply(root, command: $0) }
-        guard added + replaced > 0 || hooked != nil else { return Merge(content: nil, added: 0) }
+        let retirable = old.count - retired
+        guard added + replaced + retired > 0 || hooked != nil else { return Merge(content: nil, added: 0, retirable: retirable) }
         if let hooked { root = hooked }
-        if added + replaced > 0 {
+        if added + replaced + retired > 0 {
             if let permissionsIndex {
                 root[permissionsIndex].1 = .object(permissions)
             } else {
                 root.append(("permissions", .object(permissions)))
             }
         }
-        return Merge(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), added: added, replaced: replaced, hook: hooked != nil)
+        return Merge(content: Data((OrderedJSON.object(root).rendered() + "\n").utf8), added: added, replaced: replaced, hook: hooked != nil, retired: retired, retirable: retirable)
     }
 
     // MARK: Removing
@@ -292,7 +306,7 @@ public enum AgentPermissionRules {
         for decision in Decision.allCases {
             guard let index = permissions.firstIndex(where: { $0.0 == decision.rawValue }) else { continue }
             guard case .array(let entries) = permissions[index].1 else { throw MergeError.malformed("has a permissions.\(decision.rawValue) value that is not a list") }
-            let ours = Set((rules + replacedRules).filter { $0.decision == decision }.map(\.claudePattern))
+            let ours = Set((rules + replacedRules + retiredAsks).filter { $0.decision == decision }.map(\.claudePattern))
             let kept = entries.filter { if case .string(let pattern) = $0 { return !ours.contains(pattern) } else { return true } }
             removed += entries.count - kept.count
             if kept.isEmpty, entries.count > kept.count {
@@ -397,14 +411,16 @@ public enum AgentPermissionRules {
     }
 
     /// `Rules added to ~/.claude/settings.json (15 new)`, `Rules updated in ...` or `Rules already present in ...`.
-    public static func resultLine(path: String, added: Int, replaced: Int = 0, hook: Bool = false) -> String {
+    public static func resultLine(path: String, added: Int, replaced: Int = 0, hook: Bool = false, retired: Int = 0) -> String {
         let note = replaced == 0 ? "" : ", \(replaced) older replaced"
         let hooked = hook ? ", agent hook set" : ""
+        let removed = retired == 0 ? "" : ", \(retired) older asks removed"
         if added == 0 {
-            if replaced == 0 { return hook ? "Rules updated in \(path) (agent hook set)" : "Rules already present in \(path)" }
-            return "Rules updated in \(path) (\(replaced) older replaced\(hooked))"
+            if replaced == 0, retired == 0 { return hook ? "Rules updated in \(path) (agent hook set)" : "Rules already present in \(path)" }
+            if replaced == 0 { return "Rules updated in \(path) (\(retired) older asks removed\(hooked))" }
+            return "Rules updated in \(path) (\(replaced) older replaced\(removed)\(hooked))"
         }
-        return "Rules added to \(path) (\(added) new\(note)\(hooked))"
+        return "Rules added to \(path) (\(added) new\(note)\(removed)\(hooked))"
     }
 
     public static func failureLine(path: String, error: MergeError, fix: String = "offsider init --rules-only") -> String {
@@ -416,8 +432,12 @@ public enum AgentPermissionRules {
         return "\(path) \(problem), so it was left as is. Fix it, then run \(fix)."
     }
 
-    /// `install.rules`: every installed agent has every rule; `lacking` names the agents that do not, `outdated` those holding a rule since replaced.
-    public static func doctorVerdict(detected: [Agent], lacking: [Agent], outdated: [Agent] = []) -> DoctorRules.Verdict {
+    /// The line `init` and `doctor` give when Claude Code still holds `retiredAsks`; the fix is a person's, since it loosens a guard.
+    public static let retireNote = "Claude Code still has Offsider's older ask rules, which prompt on any line naming an adb or devicectl path"
+    public static let retireHint = "A person runs `\(retireCommand)` in their own terminal."
+
+    /// `install.rules`: every installed agent has every rule; `lacking` names the agents that do not, `outdated` those holding a rule since replaced, `retiring` those holding `retiredAsks`.
+    public static func doctorVerdict(detected: [Agent], lacking: [Agent], outdated: [Agent] = [], retiring: Bool = false) -> DoctorRules.Verdict {
         if detected.isEmpty {
             return (.skip, "No Claude Code or Codex folder found", nil)
         }
@@ -426,6 +446,9 @@ public enum AgentPermissionRules {
         }
         if !outdated.isEmpty {
             return (.warn, "\(outdated.map(\.name).joined(separator: " and ")) \(outdated.count == 1 ? "has" : "have") an older Offsider rule to replace", "Run offsider init --rules-only.")
+        }
+        if retiring {
+            return (.warn, retireNote, retireHint)
         }
         return (.pass, "\(detected.map(\.name).joined(separator: " and ")) \(detected.count == 1 ? "has" : "have") Offsider's permission rules", nil)
     }

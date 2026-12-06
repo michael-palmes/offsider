@@ -37,7 +37,12 @@ struct AgentHookClaude: ParsableCommand {
 
     /// Nil when the hook has nothing to say: not a Bash call, no watched tool in it, or a line Claude Code's own rules should decide.
     static func answer(_ input: Data?, home: String, managed: String = ManagedHarness.claudeDirectory, resolve: @escaping @Sendable (String) -> AgentHookPolicy.Target) -> Answer? {
-        guard let input, input.count <= maximumInputBytes, let call = AgentHookInput.parse(input), call.tool == "Bash", AgentHookPolicy.mentionsWatchedTool(call.command) else {
+        guard let input else { return nil }
+        guard input.count <= maximumInputBytes else {
+            let verdict = AgentHookPolicy.Verdict(.ask, reason: "The command is too long for Offsider's hook to read, so a person approves it.")
+            return Answer(verdict: verdict, json: AgentHookInput.output(verdict))
+        }
+        guard let call = AgentHookInput.parse(input), call.tool == "Bash", AgentHookPolicy.mentionsWatchedTool(call.command) else {
             return nil
         }
         let unattended = call.permissionMode == "dontAsk"

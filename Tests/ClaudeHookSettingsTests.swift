@@ -130,10 +130,14 @@ struct AgentHookCommandTests {
     func silent() {
         #expect(answer(Self.input("offsider tap", tool: "Edit")) == nil)
         #expect(answer(Self.input("git status")) == nil)
-        #expect(answer(Self.input("adb devices")) == nil)
+        #expect(answer(Self.input("ls /opt/android-sdk/platform-tools/adb /tmp")) == nil)
         #expect(answer(Data("not json".utf8)) == nil)
-        #expect(answer(Data(repeating: 0x20, count: AgentHookClaude.maximumInputBytes + 1)) == nil)
         #expect(answer(nil) == nil)
+    }
+
+    @Test("input too long to read asks a person rather than letting a raw tool through unread")
+    func oversized() {
+        #expect(answer(Data(repeating: 0x20, count: AgentHookClaude.maximumInputBytes + 1)) == .ask)
     }
 
     @Test("an Offsider command on a simulator gets allow, and the JSON names Offsider")
@@ -149,7 +153,7 @@ struct AgentHookCommandTests {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-        #expect(answer(Self.input("xcrun devicectl list devices"), home: home.path) == nil)
+        #expect(answer(Self.input("xcrun devicectl list devices"), home: home.path) == .ask)
         try Data(#"{"permissions":{"denyInsteadOfPrompting":true}}"#.utf8).write(to: home.appendingPathComponent(".claude/settings.json"))
         #expect(answer(Self.input("xcrun devicectl list devices"), home: home.path) == .deny)
         let managed = home.appendingPathComponent("managed/managed-settings.d")

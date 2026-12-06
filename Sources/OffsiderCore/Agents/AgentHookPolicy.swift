@@ -111,7 +111,9 @@ public enum AgentHookPolicy {
 
     public static func evaluate(_ line: String, context: Context) -> Verdict {
         guard let parsed = ShellCommandLine.parse(line, resolving: resolving(context)) else {
-            return mentionsWatchedTool(line) ? unreadable(context: context) : Verdict(.none)
+            guard mentionsWatchedTool(line) else { return Verdict(.none) }
+            if !context.unattended, let tool = rawToolPath(in: line) { return Verdict(.ask, reason: rawToolAsk(tool)) }
+            return unreadable(context: context)
         }
         var judged: [Judged] = []
         var denial: String?
@@ -122,9 +124,25 @@ public enum AgentHookPolicy {
                 if !setsOnlyLocals(command, context: context) { allows = false }
                 continue
             }
+            if let raw = rawTool(command.words) {
+                allows = false
+                if context.unattended {
+                    denial = denial ?? rawToolReason(raw.tool, raw.args)
+                } else {
+                    asking = asking ?? rawToolAsk(raw.tool)
+                }
+                continue
+            }
             let tool = name.expands ? nil : (name.text as NSString).lastPathComponent
+            if !name.expands, unwrapped(command.words) == nil, tool == "command" {
+                allows = false
+                continue
+            }
             if name.expands || isWrapper(command) {
-                if mentionsWatchedTool(command.words.map(\.text).joined(separator: " ")) || name.expands && mentionsWatchedTool(line) {
+                let text = command.words.map(\.text).joined(separator: " ")
+                if !context.unattended, let tool = rawToolPath(in: text) {
+                    asking = asking ?? rawToolAsk(tool)
+                } else if mentionsWatchedTool(text) || name.expands && mentionsWatchedTool(line) {
                     let verdict = unreadable(context: context)
                     if verdict.decision == .deny { denial = denial ?? verdict.reason }
                 }
@@ -141,12 +159,6 @@ public enum AgentHookPolicy {
                 case .none: allows = false
                 case .allow: break
                 }
-            case "adb", "devicectl":
-                allows = false
-                if context.unattended { denial = denial ?? rawToolReason(tool ?? "adb", Array(command.words.dropFirst())) }
-            case "xcrun" where command.words.dropFirst().contains(where: { $0.text == "devicectl" }):
-                allows = false
-                if context.unattended { denial = denial ?? rawToolReason("devicectl", Array(command.words.drop { $0.text != "devicectl" }.dropFirst())) }
             default:
                 let harmless = !name.text.contains("/") && (tool.map { benign.contains($0) || pipeFilter($0, command, readsOffsider: readsOffsiderOutput(index, parsed.commands)) } ?? false)
                 if !harmless || !command.assignments.isEmpty || !safeRedirections(command) { allows = false }
@@ -453,6 +465,7 @@ public enum AgentHookPolicy {
         case ("runner", "build") where flags.contains("--register-device"): return person("Registering a device with a signing team", "offsider runner build --register-device")
         default: break
         }
+        if first == "init", flags.contains("--retire-old-asks") { return person("Removing Offsider's older ask rules", AgentPermissionRules.retireCommand) }
         if flags.contains("--allow-path") { return person("Reading a file where secrets live", "offsider \(first) --allow-path") }
         if first == "describe-ui", flags.contains("--raw-source") { return person("The unfiltered tree", "offsider describe-ui --raw-source") }
         if ["screenshot", "batch"].contains(first), flags.contains("--no-mask-secure") { return person("Capturing password fields unmasked", "offsider \(first) --no-mask-secure") }
@@ -496,6 +509,62 @@ public enum AgentHookPolicy {
     // MARK: Raw tools and unreadable lines
 
     static let unattendedNote = "Claude Code is set not to prompt here, so it was refused."
+
+    /// The ask a person sees for a raw call, the reason `offsider init`'s ask rules give.
+    static func rawToolAsk(_ tool: String) -> String {
+        tool == "devicectl"
+            ? "Raw devicectl reaches any attached iPhone without Offsider's checks."
+            : "Raw adb reaches any attached phone without Offsider's checks."
+    }
+
+    /// `adb` or `devicectl` with its arguments when that is the program a command runs, by name, by path or through a wrapper; nil for anything else, such as `ls <sdk>/adb`.
+    static func rawTool(_ words: [ShellCommandLine.Word]) -> (tool: String, args: [ShellCommandLine.Word])? {
+        guard let words = unwrapped(words), let name = words.first else { return nil }
+        let base = (name.text as NSString).lastPathComponent
+        guard !base.unicodeScalars.contains(where: { "$*?[{}".unicodeScalars.contains($0) }) else { return nil }
+        if base == "adb" || base == "devicectl" { return (base, Array(words.dropFirst())) }
+        guard base == "xcrun" else { return nil }
+        let options = words.dropFirst().prefix { $0.text != "devicectl" }.map(\.text)
+        if options.contains(where: { ["-f", "--find", "-find"].contains($0) || $0.hasPrefix("--show") || $0.hasPrefix("-show") }) { return nil }
+        guard let index = words.dropFirst().firstIndex(where: { $0.text == "devicectl" && !$0.expands }) else { return nil }
+        return ("devicectl", Array(words[(index + 1)...]))
+    }
+
+    /// Wrappers that run the command after their own options, with the options that take a value.
+    static let commandWrappers: [String: Set<String>] = [
+        "builtin": [], "caffeinate": ["-t", "-w"], "command": [], "env": ["-C", "-P", "-u"], "exec": ["-a"], "gtimeout": ["-k", "-s"],
+        "nice": ["-n"], "noglob": [], "nohup": [], "stdbuf": ["-e", "-i", "-o"], "time": [], "timeout": ["-k", "-s"],
+        "sudo": ["-C", "-D", "-R", "-T", "-U", "-g", "-h", "-p", "-r", "-t", "-u"], "xargs": ["-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"],
+    ]
+
+    /// The words of the command a chain of wrappers runs; nil when a wrapper only looks a name up (`command -v`) or runs a string (`env -S`).
+    static func unwrapped(_ words: [ShellCommandLine.Word]) -> [ShellCommandLine.Word]? {
+        var rest = words[...]
+        while let first = rest.first, !first.expands, let values = commandWrappers[(first.text as NSString).lastPathComponent] {
+            let wrapper = (first.text as NSString).lastPathComponent
+            rest = rest.dropFirst()
+            while let word = rest.first, word.text.count > 1, word.text.hasPrefix("-") {
+                rest = rest.dropFirst()
+                if word.text == "--" { break }
+                if wrapper == "command", word.text.dropFirst().contains(where: { $0 == "v" || $0 == "V" }) { return nil }
+                if wrapper == "env", word.text.hasPrefix("-S") || word.text.hasPrefix("--split-string") { return nil }
+                if values.contains(word.text) { rest = rest.dropFirst() }
+            }
+            if wrapper == "env", rest.first?.text == "-" { rest = rest.dropFirst() }
+            if wrapper == "env" || wrapper == "sudo" {
+                rest = rest.drop { word in word.text.firstIndex(of: "=").map { $0 != word.text.startIndex } ?? false }
+            }
+            if wrapper == "timeout" || wrapper == "gtimeout" { rest = rest.dropFirst() }
+        }
+        return Array(rest)
+    }
+
+    /// The raw tool a line or a wrapped script names by path, as `offsider init`'s older `*/adb *` rules matched it; the hook asks on these only when it cannot read the line.
+    static func rawToolPath(in text: String) -> String? {
+        if text.contains("/adb ") { return "adb" }
+        if text.contains("/devicectl ") || text.contains("/xcrun devicectl ") { return "devicectl" }
+        return nil
+    }
 
     /// The refusal for a raw adb or devicectl call when nobody can answer, naming the Offsider command for its shape.
     static func rawToolReason(_ tool: String, _ args: [ShellCommandLine.Word] = []) -> String {

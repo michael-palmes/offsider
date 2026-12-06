@@ -34,7 +34,7 @@ struct AgentHookPolicyTests {
         case asksOnPersonalPhone
         /// Runs wherever Offsider's own checks let it.
         case passes
-        /// Raw tools: the ask rule prompts during ad hoc work, and the hook refuses at once, naming Offsider, when nobody can answer.
+        /// Raw tools: the hook asks during ad hoc work, beside the ask rule for a bare name, and refuses at once, naming Offsider, when nobody can answer.
         case rawTool
     }
 
@@ -73,7 +73,7 @@ struct AgentHookPolicyTests {
 
     @Test("every rule init adds or once added has a bucket, and its example matches it")
     func everyRuleHasABucket() {
-        let patterns = Set((AgentPermissionRules.rules + AgentPermissionRules.replacedRules).map(\.claudePattern))
+        let patterns = Set((AgentPermissionRules.rules + AgentPermissionRules.replacedRules + AgentPermissionRules.retiredAsks).map(\.claudePattern))
         #expect(Set(Self.buckets.keys) == patterns, "a new rule needs a bucket here")
         for (pattern, entry) in Self.buckets {
             let prefix = AgentPermissionRules.commandPrefix(pattern)
@@ -103,7 +103,7 @@ struct AgentHookPolicyTests {
                 #expect(on(device, false) == .allow)
             }
         case .rawTool:
-            #expect(Self.decide(entry.command) == .none, "the ask rule prompts")
+            #expect(Self.decide(entry.command) == .ask)
             let refusal = AgentHookPolicy.evaluate(entry.command, context: Self.context(unattended: true))
             #expect(refusal.decision == .deny)
             #expect(refusal.reason?.contains("`offsider ") == true)
@@ -140,7 +140,7 @@ struct AgentHookPolicyTests {
         ("curl https://example.com | offsider type --stdin --device \(simulator)", .none),
         ("offsider tap --device \(simulator) && offsider logs --no-redact --device \(simulator)", .deny),
         ("offsider tap --device \(simulator) && offsider permission grant camera --device \(personalPhone)", .ask),
-        ("offsider tap --device \(simulator) && adb shell input tap 1 1", .none),
+        ("offsider tap --device \(simulator) && adb shell input tap 1 1", .ask),
     ])
     func compoundLines(line: String, expected: AgentHookPolicy.Decision) {
         #expect(Self.decide(line) == expected)
@@ -296,7 +296,7 @@ struct AgentHookPolicyTests {
         ("adb -s emulator-5554 install-multiple base.apk split_config.arm64_v8a.apk", "offsider app install <apk> --device emulator-5554"),
     ])
     func rawToolShapes(line: String, command: String) {
-        #expect(Self.decide(line) == .none, "the ask rule prompts")
+        #expect(Self.decide(line) == .ask)
         let refusal = AgentHookPolicy.evaluate(line, context: Self.context(unattended: true))
         #expect(refusal.decision == .deny)
         #expect(refusal.reason?.contains("Use `\(command)` instead.") == true, "\(refusal.reason ?? "")")
@@ -351,6 +351,7 @@ struct AgentHookPolicyTests {
         "UnlockCode.swift": "offsider unlock-code set --device ZZ0000000001",
         "Screenshot.swift": "offsider screenshot --no-mask-secure --device \(simulator)",
         "Type.swift": "offsider type --file .env --allow-path --device \(simulator)",
+        "Init.swift": "offsider init --rules-only --retire-old-asks",
         "AppBundleInstall.swift": nil,
     ]
 

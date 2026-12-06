@@ -20,7 +20,7 @@ struct AgentPermissionRulesTests {
     func ruleSets() {
         let ask = AgentPermissionRules.patterns(.ask)
         let deny = AgentPermissionRules.patterns(.deny)
-        #expect(Set(ask) == ["Bash(adb *)", "Bash(*/adb *)", "Bash(devicectl *)", "Bash(*/devicectl *)", "Bash(xcrun devicectl *)", "Bash(*/xcrun devicectl *)"])
+        #expect(Set(ask) == ["Bash(adb *)", "Bash(devicectl *)", "Bash(xcrun devicectl *)"])
         #expect(deny.allSatisfy { $0.hasPrefix("Bash(offsider ") })
         for pattern in ["Bash(offsider screenshot --no-mask-secure*)", "Bash(offsider batch --no-mask-secure*)", "Bash(offsider logs --no-redact*)", "Bash(offsider describe-ui --raw-source*)"] {
             #expect(deny.contains(pattern))
@@ -132,11 +132,12 @@ struct AgentPermissionRulesTests {
         #expect(try AgentPermissionRules.merge(.codex, existing: Data(edited.utf8)).added == AgentPermissionRules.codexRules.count)
     }
 
-    @Test("Claude Code asks before raw adb and devicectl by full path; Codex, which matches words from the start, gets no such line")
+    @Test("Claude Code's hook, not an ask rule, holds raw adb and devicectl by full path; Codex, which matches words from the start, gets no such line")
     func fullPathRules() throws {
         let ask = AgentPermissionRules.patterns(.ask)
-        for pattern in ["Bash(*/adb *)", "Bash(*/devicectl *)", "Bash(*/xcrun devicectl *)"] {
-            #expect(ask.contains(pattern))
+        for rule in AgentPermissionRules.retiredAsks {
+            #expect(!ask.contains(rule.claudePattern))
+            #expect(ClaudeHookSettings.filters.contains(rule.claudePattern))
         }
         let merge = try AgentPermissionRules.merge(.codex, existing: nil)
         let text = String(decoding: try #require(merge.content), as: UTF8.self)
