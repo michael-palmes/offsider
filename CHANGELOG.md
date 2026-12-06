@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `describe-ui --find` with `--id`, `--label`, `--label-contains` or `--value` prints only the elements that match: role, id, label, value, frame and enabled, one line each, with `off screen` or what covers it; `--json` prints one short object. Masks and redaction hold, and no match exits 2 `selector_not_found` with the nearest elements.
+- `--screenshot-on-fail` on `tap`, `type`, `key` and `button` with `--verify`, `wait` and `assert` saves one screenshot when the step fails, masked as `screenshot` masks it and into any recording run, and puts its path in `error.screenshot`. Nothing is captured on success.
+- Every `--json` object now carries `ok`. A failure also has an `error` object with `reason`, `message` and `hint`: `wait` and `assert` give `condition_not_met` or `mask_unprovable`, and `--verify` gives `not_verified` or `text_not_accepted`. Warnings an agent read on stderr ride in the next object's `notes`, and on a physical device the first object carries `physicalDevice`.
+
+### Changed
+
+- An agent session reads the "driving physical device" line on stderr once per device, until its allowance changes, instead of on every command; a person's terminal still shows it every time, and `--json` keeps the facts in `physicalDevice`. Only a SHA-256 of each line is kept, in Offsider's private directory, and swept when the session ends.
+- `--verify --json` prints its report on one line instead of indented, with `ok` after `version`.
+
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
 
 ### Fixed
