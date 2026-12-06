@@ -96,6 +96,17 @@ enum RunRegistry {
         CLIError(errorDescription: message, reason: .runUnavailable)
     }
 
+    /// Whether the caller's captures are recorded now, read without creating a folder or ending an expired run, for `doctor`.
+    static func isRecording(in environment: EvidenceRunEnvironment) -> Bool {
+        switch environment.override {
+        case .off: return false
+        case .folder: return true
+        case .none:
+            let records = (try? sessionRecords(of: environment)) ?? []
+            return records.contains { !$0.isExpired(at: environment.now()) }
+        }
+    }
+
     /// The caller's run for `device`: the `OFFSIDER_RUN` folder, else the device's own run, else the session's run with no device.
     static func active(in environment: EvidenceRunEnvironment, device: RunDevice? = nil) throws -> ActiveRun? {
         switch environment.override {
@@ -415,8 +426,8 @@ enum RunRegistry {
 
     private static func timeline(ending folder: RunFolder, at now: Date) throws -> RunTimeline {
         let state = try end(folder, by: "run-stop", at: now)
-        let lines = folder.manifest()
-        return RunTimeline(dir: folder.path, state: state, entries: lines, unrecorded: folder.unrecorded(given: lines))
+        let read = folder.manifestRead()
+        return RunTimeline(dir: folder.path, state: state, entries: read.lines, unrecorded: read.truncated ? [] : folder.unrecorded(given: read.lines), manifestTruncated: read.truncated)
     }
 
     /// `OFFSIDER_RUN` records every device into its folder, so no device can have a run of its own beside it.
