@@ -46,9 +46,15 @@ public struct RebootHintRecord: Equatable, Sendable {
         )
     }
 
-    public static func fileName(udid: String) -> String {
-        "ios-" + String(udid.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" }) + ".ini"
+    public static func fileName(udid: String, kind: RebootHintKind) -> String {
+        "ios-" + String(udid.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" }) + "-\(kind.rawValue).ini"
     }
+}
+
+/// Which failure a reboot hint was for: any tree read proves the testmanagerd channel works again, but only the app's own tree proves an empty one is fixed.
+public enum RebootHintKind: String, CaseIterable, Sendable {
+    case emptyTree = "tree"
+    case testManager = "testmanagerd"
 }
 
 /// Reboot once, then doctor: a failure on the boot the hint was given on still gets the reboot; one on a later boot means the reboot did not help.

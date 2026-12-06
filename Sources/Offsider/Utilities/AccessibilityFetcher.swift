@@ -183,9 +183,9 @@ struct AccessibilityFetcher {
         }
         guard warnsWhenEmpty else { return data }
         if try containsAccessibilityDescendant(in: data) {
-            SimulatorRebootHint().forget(udid: target.udid)
+            SimulatorRebootHint().forget(udid: target.udid, kind: .testManager)
         } else if let listing = await DoctorProbes.runningAppListing(udid: target.udid), let app = SimLaunchctl.likelyForeground(listing) {
-            Console.current.notice(emptyTreeNotice(app, udid: target.udid, advice: SimulatorRebootHint().advice(udid: target.udid)))
+            Console.current.notice(emptyTreeNotice(app, udid: target.udid, advice: SimulatorRebootHint().advice(udid: target.udid, kind: .emptyTree)))
         }
         return data
     }

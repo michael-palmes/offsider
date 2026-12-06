@@ -263,9 +263,10 @@ struct DoctorRunner {
 
         checks.append(transportCheck)
 
-        let advice = SimulatorRebootHint().peek(udid: udid, boot: uptime.map { SimulatorRebootHint.stamp($0.identity) })
-        let accessibility = await DoctorProbes.accessibility(udid: udid, advice: advice, logger: logger)
-        checks.append(DoctorCheckResult(id: .accessibility, verdict: DoctorRules.accessibility(accessibility, udid: udid, advice: advice)))
+        let hints = SimulatorRebootHint()
+        let boot = uptime.map { SimulatorRebootHint.stamp($0.identity) }
+        let accessibility = await DoctorProbes.accessibility(udid: udid, advice: hints.peek(udid: udid, kind: .testManager, boot: boot), logger: logger)
+        checks.append(DoctorCheckResult(id: .accessibility, verdict: DoctorRules.accessibility(accessibility, udid: udid, advice: hints.peek(udid: udid, kind: .emptyTree, boot: boot))))
 
         if let uptime {
             let bytes = DoctorProbes.renderServerBytes(bootIdentity: uptime.identity)

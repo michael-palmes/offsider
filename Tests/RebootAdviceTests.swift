@@ -54,7 +54,8 @@ final class RebootAdviceTests {
         #expect(RebootHintRecord.parse("boot=0 1 2\nhinted=5\n") == nil)
         #expect(RebootHintRecord.parse("boot=1 2\nhinted=5\n") == nil)
         #expect(RebootHintRecord.parse("") == nil)
-        #expect(RebootHintRecord.fileName(udid: "../\(Self.udid)") == "ios-___\(Self.udid).ini")
+        #expect(RebootHintRecord.fileName(udid: "../\(Self.udid)", kind: .testManager) == "ios-___\(Self.udid)-testmanagerd.ini")
+        #expect(RebootHintRecord.fileName(udid: Self.udid, kind: .emptyTree) == "ios-\(Self.udid)-tree.ini")
     }
 
     // MARK: Wording
@@ -104,7 +105,7 @@ final class RebootAdviceTests {
         #expect(first.reason == .treeReadFailed)
         #expect(first.userFacingDescription.contains("Reboot the simulator once"))
         #expect(first.ask == nil)
-        #expect(hint(clock).read(Self.udid) == RebootHintRecord(boot: Self.firstBoot, hintedAt: Self.hinted))
+        #expect(hint(clock).read(Self.udid, kind: .testManager) == RebootHintRecord(boot: Self.firstBoot, hintedAt: Self.hinted))
 
         clock.now = Self.hinted.addingTimeInterval(120)
         #expect(hint(clock).error("Again.", udid: Self.udid, reason: .treeReadFailed, unattended: false).userFacingDescription.contains("Reboot the simulator once"))
@@ -115,7 +116,7 @@ final class RebootAdviceTests {
         #expect(second.reason == .treeReadFailed)
         #expect(second.hint == "offsider doctor --device \(Self.udid)")
         #expect(second.userFacingDescription.contains("another reboot will not fix it"))
-        #expect(hint(clock).read(Self.udid)?.boot == Self.firstBoot)
+        #expect(hint(clock).read(Self.udid, kind: .testManager)?.boot == Self.firstBoot)
     }
 
     @Test("unattended, a failure the reboot did not fix waits for a person with the doctor step in ask")
@@ -140,21 +141,34 @@ final class RebootAdviceTests {
     @Test("doctor's peek never records a hint")
     func peekDoesNotRecord() {
         let clock = Clock()
-        #expect(hint(clock).peek(udid: Self.udid) == .rebootOnce)
-        #expect(hint(clock).read(Self.udid) == nil)
+        for kind in RebootHintKind.allCases {
+            #expect(hint(clock).peek(udid: Self.udid, kind: kind) == .rebootOnce)
+            #expect(hint(clock).read(Self.udid, kind: kind) == nil)
+        }
     }
 
-    @Test("a healthy tree after the hint means a failure on a later boot starts from one reboot again")
-    func healthyTreeForgetsHint() {
+    @Test("a tree read after a testmanagerd hint means a failure on a later boot starts from one reboot again")
+    func treeReadForgetsTestManagerHint() {
         let clock = Clock()
-        _ = hint(clock).advice(udid: Self.udid)
-        hint(clock).forget(udid: Self.udid)
-        #expect(hint(clock).read(Self.udid) == nil)
+        _ = hint(clock).advice(udid: Self.udid, kind: .testManager)
+        hint(clock).forget(udid: Self.udid, kind: .testManager)
+        #expect(hint(clock).read(Self.udid, kind: .testManager) == nil)
         clock.boot = Self.secondBoot
         clock.now = Self.hinted.addingTimeInterval(600)
-        #expect(hint(clock).advice(udid: Self.udid) == .rebootOnce)
-        hint(clock).forget(udid: Self.udid)
-        hint(clock).forget(udid: Self.udid)
+        #expect(hint(clock).advice(udid: Self.udid, kind: .testManager) == .rebootOnce)
+        hint(clock).forget(udid: Self.udid, kind: .testManager)
+        hint(clock).forget(udid: Self.udid, kind: .testManager)
+    }
+
+    @Test("an empty tree and a lost testmanagerd keep their own hints, so clearing one never resets the other")
+    func kindsAreSeparate() {
+        let clock = Clock()
+        _ = hint(clock).advice(udid: Self.udid, kind: .emptyTree)
+        hint(clock).forget(udid: Self.udid, kind: .testManager)
+        clock.boot = Self.secondBoot
+        clock.now = Self.hinted.addingTimeInterval(600)
+        #expect(hint(clock).advice(udid: Self.udid, kind: .emptyTree) == .rebootDidNotHelp)
+        #expect(hint(clock).advice(udid: Self.udid, kind: .testManager) == .rebootOnce)
     }
 
     @Test("a testmanagerd restart that fails tells the agent to reboot once, then names doctor on the next boot")
