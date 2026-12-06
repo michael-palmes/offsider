@@ -50,4 +50,14 @@ struct AdbAdviceTests {
         #expect(playground.hint == "offsider app install <path-to-apk> --app com.mpalmes.offsider.playground.rn --device emulator-5554")
         #expect(!playground.message.contains("scripts/") && !playground.message.contains("adb "))
     }
+
+    @Test("a failed screen read sends an emulator to its whole log, and a phone, which may not read it, to doctor")
+    func readFailureAdvice() {
+        for error in [AndroidError.uiautomatorBusy("emulator-5554"), .uiautomatorFailed("emulator-5554", detail: "x"), .helperCrashed("emulator-5554", detail: "x")] {
+            #expect(error.message.contains("`offsider logs --all --last 1m --device emulator-5554`"), "\(error.message)")
+        }
+        for error in [AndroidError.uiautomatorBusy("R58M123ABC"), .uiautomatorFailed("R58M123ABC", detail: "x"), .helperCrashed("R58M123ABC", detail: "x")] {
+            #expect(error.message.contains("`offsider doctor --device R58M123ABC`") && !error.message.contains("--all"), "\(error.message)")
+        }
+    }
 }

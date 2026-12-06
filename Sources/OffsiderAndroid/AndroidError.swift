@@ -406,8 +406,15 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func uiautomatorBusy(_ serial: String) -> AndroidError {
         AndroidError(
             .uiautomatorBusy,
-            "uiautomator returned no screen hierarchy on \(serial). Another UiAutomation client (Appium, Maestro, uiautomator, an instrumentation test or Layout Inspector) may be connected: stop it and retry. `offsider logs --all --last 1m --device \(serial)` shows the cause."
+            "uiautomator returned no screen hierarchy on \(serial). Another UiAutomation client (Appium, Maestro, uiautomator, an instrumentation test or Layout Inspector) may be connected: stop it and retry. \(whyHint(serial))"
         )
+    }
+
+    /// A phone reads its whole log only when a person allowed any app, so it is sent to `doctor` instead.
+    static func whyHint(_ serial: String) -> String {
+        DeviceID(rawValue: serial, platform: .android).isPhysicalAndroidDevice
+            ? "`offsider doctor --device \(serial)` checks the device."
+            : "`offsider logs --all --last 1m --device \(serial)` shows why."
     }
 
     static func uiautomatorIdle(_ serial: String) -> AndroidError {
@@ -422,7 +429,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     }
 
     static func uiautomatorFailed(_ serial: String, detail: String) -> AndroidError {
-        AndroidError(.uiautomatorFailed, "uiautomator could not read the screen on \(serial) (\(detail)). Retry; `offsider logs --all --last 1m --device \(serial)` shows why.")
+        AndroidError(.uiautomatorFailed, "uiautomator could not read the screen on \(serial) (\(detail)). Retry; \(whyHint(serial))")
     }
 
     static func helperUnavailableForced(_ serial: String, reason: HelperUnavailableReason) -> AndroidError {
@@ -510,7 +517,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func helperCrashed(_ serial: String, detail: String) -> AndroidError {
         AndroidError(
             .helperCrashed,
-            "The UiAutomation helper on \(serial) stopped unexpectedly (\(detail)). Retry; `offsider logs --all --last 1m --device \(serial)` shows why."
+            "The UiAutomation helper on \(serial) stopped unexpectedly (\(detail)). Retry; \(whyHint(serial))"
         )
     }
 
