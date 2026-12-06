@@ -6,10 +6,14 @@ public enum ClaudeHookSettings {
     /// Seconds; past it Claude Code goes on as if there were no hook, and Offsider's own gates still hold.
     public static let timeout = 10
 
-    /// One per entry: Claude Code takes a single rule in each `if`.
+    /// One per entry: Claude Code takes a single rule in each `if`. `* adb *` and `* devicectl *` reach a raw tool behind `env` or `sudo`.
     public static let filters = [
-        "Bash(offsider *)", "Bash(*/offsider *)", "Bash(adb *)", "Bash(*/adb *)", "Bash(devicectl *)", "Bash(*/devicectl *)", "Bash(xcrun devicectl *)", "Bash(*/xcrun devicectl *)",
+        "Bash(offsider *)", "Bash(*/offsider *)", "Bash(adb *)", "Bash(*/adb *)", "Bash(* adb *)", "Bash(devicectl *)", "Bash(*/devicectl *)", "Bash(* devicectl *)",
+        "Bash(xcrun devicectl *)", "Bash(*/xcrun devicectl *)",
     ]
+
+    /// Filters with no static ask rule behind them: there a hook that fails, times out or is missing blocks the call, so a raw tool run by path is never let through.
+    public static let blockingFilters: Set<String> = ["Bash(*/adb *)", "Bash(*/devicectl *)", "Bash(*/xcrun devicectl *)"]
 
     /// `'/opt/homebrew/bin/offsider' agent-hook claude`, quoted only when the path needs it.
     public static func command(executable: String) -> String {
@@ -28,7 +32,8 @@ public enum ClaudeHookSettings {
         .object([
             ("matcher", .string("Bash")),
             ("hooks", .array(filters.map { filter in
-                .object([("type", .string("command")), ("if", .string(filter)), ("command", .string(command)), ("timeout", .integer(timeout))])
+                let failure: [(String, OrderedJSON)] = blockingFilters.contains(filter) ? [("onFailure", .string("block"))] : []
+                return .object([("type", .string("command")), ("if", .string(filter)), ("command", .string(command)), ("timeout", .integer(timeout))] + failure)
             })),
         ])
     }

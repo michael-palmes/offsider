@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input, and Touch ID or the login password when an agent harness marks the run; the agent hook refuses it for an agent.
+
+### Fixed
+
+- A line that only names an `adb` or `devicectl` path, such as `ls <sdk>/platform-tools/adb <folder>` or `grep -F "*/adb *"`, no longer prompts in Claude Code, in Auto mode or any other. `offsider init` no longer writes the `*/adb *` style ask rules, whose leading wildcard matched any such line; the agent hook now asks instead, only when `adb`, `devicectl` or `xcrun devicectl` is the program a part of the line runs, by name, by path or behind `env`, `sudo`, `command`, `nohup`, `timeout` and the like. The ask rules for the bare names stay. The hook's entries for a path carry `onFailure: block`, so when the hook is missing, fails or times out Claude Code (2.1.295 or later) refuses such a line instead of letting a raw tool run by path go unasked, and two more entries (`* adb *`, `* devicectl *`) reach a raw tool behind `env` or `sudo`. `doctor`'s `install.hook` warns until `init --rules-only` brings the hook up to date. Codex is unchanged: its rules match the bare names only.
+
 ## [0.19.0] - 2026-12-03
 
 ### Added

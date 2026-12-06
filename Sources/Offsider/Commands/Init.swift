@@ -44,6 +44,9 @@ struct Init: AsyncParsableCommand {
     @Flag(name: .customLong("print-managed"), help: "Print the same rules as a Claude Code managed-settings fragment and a Codex requirements.toml snippet, for an administrator to deploy. Writes nothing.")
     var printManaged: Bool = false
 
+    @Flag(name: .customLong("retire-old-asks"), help: "Remove Offsider's older Claude Code ask rules that prompt on any line naming an adb or devicectl path; the agent hook asks for a real run instead. A person runs it.")
+    var retireOldAsks: Bool = false
+
     func validate() throws {
         if printSkill, uninstall {
             throw ValidationError("--print cannot be used with --uninstall")
@@ -71,6 +74,10 @@ struct Init: AsyncParsableCommand {
 
         if rulesOnly, noRules || uninstall || force || dest != nil || printSkill {
             throw ValidationError("--rules-only cannot be used with --no-rules, --uninstall, --force, --dest or --print")
+        }
+
+        if retireOldAsks, !rulesOnly || client == .agents {
+            throw ValidationError("--retire-old-asks needs --rules-only: run \(AgentPermissionRules.retireCommand)")
         }
     }
 
@@ -105,11 +112,15 @@ struct Init: AsyncParsableCommand {
             guard !agents.isEmpty else {
                 throw CLIError(errorDescription: "No Claude Code or Codex folder found, so there is nowhere to add rules.", reason: .usage)
             }
-            if client == .auto, interactive {
+            if retireOldAsks {
+                try await Self.requirePersonToRetire()
+                agents = agents.filter { $0 == .claudeCode }
+            } else if client == .auto, interactive {
                 agents = try Self.chooseInstall([(String, String)](), rules: agents, name: \.0, folder: \.1).rules
             }
-            let (steps, failures) = Self.applyRules(agents, home: home)
+            let (steps, failures, note) = Self.applyRules(agents, home: home, retire: retireOldAsks)
             Console.current.show(InitScreen.page(steps))
+            Self.noteRetirable(note)
             Self.noteManagedHarness(rules: agents, skill: false)
             try Self.throwFirst(failures)
             return
@@ -129,9 +140,10 @@ struct Init: AsyncParsableCommand {
             throw CLIError(errorDescription: "No install targets resolved.", reason: .initFailed)
         }
         var steps = targets.isEmpty ? [] : try installSkill(to: targets)
-        let (ruleSteps, failures) = Self.applyRules(agents, home: home)
+        let (ruleSteps, failures, note) = Self.applyRules(agents, home: home)
         steps += ruleSteps
         Console.current.show(InitScreen.page(steps, next: "offsider doctor"))
+        Self.noteRetirable(note)
         Self.noteManagedHarness(rules: agents, skill: targets.contains { $0.id == .claude })
         try Self.throwFirst(failures)
     }
@@ -179,9 +191,16 @@ struct Init: AsyncParsableCommand {
     }
 
     /// Merges the rules into each agent's file; a file that cannot be read safely is left untouched and reported.
-    static func installRules(_ agents: [AgentPermissionRules.Agent], home: String, hookExecutable: String = Init.hookExecutable()) -> (lines: [String], failures: [String]) {
-        let (steps, failures) = applyRules(agents, home: home, hookExecutable: hookExecutable)
-        return (steps.map(\.line), failures)
+    static func installRules(
+        _ agents: [AgentPermissionRules.Agent], home: String, hookExecutable: String = Init.hookExecutable(), retire: Bool = false
+    ) -> (lines: [String], failures: [String], note: String?) {
+        let (steps, failures, note) = applyRules(agents, home: home, hookExecutable: hookExecutable, retire: retire)
+        return (steps.map(\.line), failures, note)
+    }
+
+    static func noteRetirable(_ note: String?) {
+        guard let note else { return }
+        Console.current.line(note, person: .warning(note))
     }
 
     /// The `offsider` the hook runs: this one, unless it sits in a build folder or one Homebrew version's Cellar, then the first fit on `PATH`.
@@ -198,19 +217,37 @@ struct Init: AsyncParsableCommand {
         return "offsider"
     }
 
-    private static func applyRules(_ agents: [AgentPermissionRules.Agent], home: String, hookExecutable: String = Init.hookExecutable()) -> (steps: [InitScreen.Step], failures: [String]) {
+    /// A person's `--retire-old-asks`: a terminal on standard input, and for an agent's output Touch ID or the password too, since it loosens a guard.
+    static func requirePersonToRetire(profile: OutputProfile = .gated) async throws {
+        let instead = "Give the user this command to run in their own terminal: `\(AgentPermissionRules.retireCommand)`."
+        try PersonPresence.requireTerminal(instead: instead)
+        guard profile == .agent else { return }
+        try await PersonPresence.confirm(reason: "remove Offsider's older ask rules for raw adb and devicectl paths", ask: instead)
+    }
+
+    /// The note after a run that left `retiredAsks` in place.
+    static func retireNote(_ merges: [AgentPermissionRules.Merge]) -> String? {
+        guard merges.contains(where: { $0.retirable > 0 }) else { return nil }
+        return "\(AgentPermissionRules.retireNote). \(AgentPermissionRules.retireHint)"
+    }
+
+    private static func applyRules(
+        _ agents: [AgentPermissionRules.Agent], home: String, hookExecutable: String = Init.hookExecutable(), retire: Bool = false
+    ) -> (steps: [InitScreen.Step], failures: [String], note: String?) {
         var steps: [InitScreen.Step] = []
         var failures: [String] = []
+        var merges: [AgentPermissionRules.Merge] = []
         for agent in agents {
             let file = URL(fileURLWithPath: home).appendingPathComponent(agent.rulesFile)
             let shown = "~/" + agent.rulesFile
             do {
                 let hook = agent == .claudeCode ? ClaudeHookSettings.command(executable: hookExecutable) : nil
-                let merge = try AgentPermissionRules.merge(agent, existing: try readCapped(file), hookCommand: hook)
+                let merge = try AgentPermissionRules.merge(agent, existing: try readCapped(file), hookCommand: hook, retire: retire)
                 if let content = merge.content {
                     try writeAtomically(content, to: file)
                 }
-                let line = AgentPermissionRules.resultLine(path: shown, added: merge.added, replaced: merge.replaced, hook: merge.hook)
+                merges.append(merge)
+                let line = AgentPermissionRules.resultLine(path: shown, added: merge.added, replaced: merge.replaced, hook: merge.hook, retired: merge.retired)
                 steps.append(InitScreen.Step(merge.content == nil ? .rulesPresent : .rulesAdded(merge.added), who: agent.name, path: shown, line: line))
             } catch let error as AgentPermissionRules.MergeError {
                 failures.append(AgentPermissionRules.failureLine(path: shown, error: error))
@@ -218,7 +255,7 @@ struct Init: AsyncParsableCommand {
                 failures.append("Could not add rules to \(shown): \(error.localizedDescription)")
             }
         }
-        return (steps, failures)
+        return (steps, failures, retireNote(merges))
     }
 
     /// The file's bytes, nil when it does not exist; reads at most one byte past the cap so a huge file is refused cheaply.
@@ -351,7 +388,8 @@ struct Init: AsyncParsableCommand {
         }
         let lacking = merges.filter { ($0.1?.added ?? 1) > 0 }.map(\.0)
         let outdated = merges.filter { $0.1?.added == 0 && ($0.1?.replaced ?? 0) > 0 }.map(\.0)
-        return AgentPermissionRules.doctorVerdict(detected: detected, lacking: lacking, outdated: outdated)
+        let retiring = merges.contains { ($0.1?.retirable ?? 0) > 0 }
+        return AgentPermissionRules.doctorVerdict(detected: detected, lacking: lacking, outdated: outdated, retiring: retiring)
     }
 
     /// `doctor`'s `install.hook`: Claude Code runs the agent hook this build writes, and the binary it names is there.
