@@ -509,10 +509,14 @@ public enum WaitLoop {
     nonisolated public static let stillChecking = "on screen; checking it holds still"
     nonisolated public static let stillMoving = "on screen but still moving"
 
-    /// A slide moves both the origin and the centre; a frame that only grows or shrinks, such as a filling bar or ticking text, keeps one of them.
+    /// A slide moves the origin, the centre and the far corner; a frame that only grows or shrinks, such as a filling bar or ticking text, keeps one of them.
     nonisolated public static func heldStill(_ previous: UIFrame, _ current: UIFrame) -> Bool {
         ElementMotion.hasSettled(previous: previous.center, current: current.center)
             || ElementMotion.hasSettled(previous: UIPoint(x: previous.x, y: previous.y), current: UIPoint(x: current.x, y: current.y))
+            || ElementMotion.hasSettled(
+                previous: UIPoint(x: previous.x + previous.width, y: previous.y + previous.height),
+                current: UIPoint(x: current.x + current.width, y: current.y + current.height)
+            )
     }
 
     /// Holds a found element back until two reads agree on where it is; one read is enough with no time left and no movement seen, so `--timeout 0` still answers.

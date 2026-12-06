@@ -84,6 +84,7 @@ struct HoldStillTests {
         #expect(script.reads == 2)
 
         #expect(WaitLoop.heldStill(FakeUI.frame(100, 600, 50, 20), FakeUI.frame(90, 600, 70, 20)), "centred text that grew")
+        #expect(WaitLoop.heldStill(FakeUI.frame(100, 600, 50, 20), FakeUI.frame(80, 600, 70, 20)), "right-aligned text that grew")
         #expect(!WaitLoop.heldStill(FakeUI.frame(100, 600, 50, 20), FakeUI.frame(110, 600, 50, 20)), "a slide")
     }
 
