@@ -16,7 +16,13 @@ enum FailureScreenshot {
         do {
             let shot = try Screenshot.parse(["--device", route.device.rawValue, "--mask-secure"])
             let masks = try shot.masksWithRunDefaults(try shot.maskPlan(), device: route.device)
-            let report = try await shot.take(try shot.request(), on: route, masks: masks)
+            let request = try shot.request()
+            let watchdog = DeviceWatchdog()
+            let standing = try MaskConfigs.current()?.config.plan
+            if (standing.map(masks.union) ?? masks).needsTree { try await watchdog.guardingTreeStart(on: route) }
+            let report = try await watchdog.guardingRead(of: route.device, extra: DeviceClaims.current.longestWait) {
+                try await shot.take(request, on: route, masks: masks)
+            }
             ErrorReporter.failureScreenshot = report.path
             return report.path
         } catch {

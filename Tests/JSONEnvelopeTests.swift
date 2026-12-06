@@ -54,6 +54,18 @@ struct JSONEnvelopeTests {
         #expect(try lines.allSatisfy { try Self.object($0)["ok"] as? Bool == true })
     }
 
+    @Test("a stream (logs --follow --json, ndjson trees) puts ok on its first line only, so each entry costs no extra bytes")
+    func streamFirstLineOnly() throws {
+        let envelope = JSONEnvelope()
+        envelope.configure(json: true)
+        envelope.stream()
+        let chunk = envelope.stamp("{\"screen\":1}\n{\"node\":2}\n{\"node\":3}\n")
+        let lines = chunk.split(separator: "\n").map(String.init)
+        #expect(try Self.object(lines[0])["ok"] as? Bool == true)
+        #expect(lines[1] == "{\"node\":2}" && lines[2] == "{\"node\":3}")
+        #expect(envelope.stamp("{\"entry\":4}\n") == "{\"entry\":4}\n")
+    }
+
     @Test("text, arrays and broken JSON pass through untouched")
     func nonObjectsUntouched() {
         for text in ["Tapped id=save\n", "[1,2]", "{not json", "", "  plain {"] {

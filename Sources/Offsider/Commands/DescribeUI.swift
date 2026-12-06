@@ -83,6 +83,7 @@ struct DescribeUI: AsyncParsableCommand {
 
     func run() async throws {
         if rawSource { try await Self.confirmRawSource() }
+        if output.format == .ndjson { JSONEnvelope.shared.stream() }
         let logger = OffsiderLogger()
         let watchdog = DeviceWatchdog()
         let route = try await DeviceRouter.routeForInput(deviceOption.id, logger: logger, watchdog: watchdog, locking: false)

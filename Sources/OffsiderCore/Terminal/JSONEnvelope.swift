@@ -19,6 +19,14 @@ public final class JSONEnvelope: @unchecked Sendable {
 
     public var isActive: Bool { lock.withLock { active } }
 
+    private var streaming = false
+    private var stampedOnce = false
+
+    /// One object per line, such as `logs --follow --json`: only the first line takes `ok`, the rest pass through unparsed.
+    public func stream() {
+        lock.withLock { streaming = true }
+    }
+
     /// Adds `member` to the next object printed, once per process; a later value for the same key replaces an unprinted one.
     public func attachOnce(_ key: String, json value: String) {
         lock.withLock {
@@ -44,13 +52,15 @@ public final class JSONEnvelope: @unchecked Sendable {
     public func stamp(_ text: String) -> String {
         lock.withLock {
             guard active else { return text }
+            if streaming, stampedOnce, pending.isEmpty, notes.isEmpty { return text }
             var extras = pending
             if !notes.isEmpty {
                 var list = ""
                 OrderedJSON.array(notes.map { .string($0) }).writeInline(to: &list, pretty: false)
                 extras.append(("notes", list))
             }
-            let (stamped, used) = Self.stamp(text, extras: extras)
+            let (stamped, used) = Self.stamp(text, extras: extras, firstOnly: streaming)
+            if stamped != text { stampedOnce = true }
             if used {
                 pending = []
                 notes = []
@@ -59,8 +69,8 @@ public final class JSONEnvelope: @unchecked Sendable {
         }
     }
 
-    /// Pure: each JSON object in `text` (the whole chunk, or one per line) gains `ok` when it has none, and the first gains `extras`.
-    public static func stamp(_ text: String, extras: [(String, String)] = []) -> (text: String, usedExtras: Bool) {
+    /// Pure: each JSON object in `text` (the whole chunk, or one per line) gains `ok` when it has none, and the first gains `extras`; with `firstOnly`, later lines stay as they are.
+    public static func stamp(_ text: String, extras: [(String, String)] = [], firstOnly: Bool = false) -> (text: String, usedExtras: Bool) {
         guard text.utf8.first(where: { !Self.isSpace($0) }) == UInt8(ascii: "{") else { return (text, false) }
         if let object = object(in: text) {
             return (insert(into: text, object: object, extras: extras), !extras.isEmpty)
@@ -68,7 +78,7 @@ public final class JSONEnvelope: @unchecked Sendable {
         var used = false
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
             let line = String(line)
-            guard line.first == "{", let object = object(in: line) else { return line }
+            guard line.first == "{", !(firstOnly && used), let object = object(in: line) else { return line }
             defer { used = true }
             return insert(into: line, object: object, extras: used ? [] : extras)
         }

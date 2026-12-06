@@ -71,6 +71,18 @@ struct DescribeUIFindTests {
         #expect(try Self.find([.labelContains("e")], elementType: "text").map(\.node.label) == ["Welcome back"])
     }
 
+    @Test("text inside a disabled button reads disabled, as wait --enabled reads it")
+    func disabledParent() throws {
+        let tree = FakeUI.tree([
+            FakeUI.node(.button, id: "pay", frame: FakeUI.frame(16, 300, 370, 44), enabled: false, children: [
+                FakeUI.node(.text, label: "Pay now", frame: FakeUI.frame(24, 310, 100, 20)),
+            ]),
+        ])
+        let enabled = { (wanted: Bool) in try DescribeUI.found(in: tree, queries: [.label("Pay now")], elementType: nil, enabled: wanted, mask: .none) }
+        #expect(try enabled(false).map(\.node.label) == ["Pay now"])
+        #expect(throws: (any Error).self) { try enabled(true) }
+    }
+
     @Test("more than twenty matches print twenty and say how many more")
     func capped() {
         let node = FakeUI.node(.cell, label: "Row", frame: FakeUI.frame(0, 0, 10, 10))

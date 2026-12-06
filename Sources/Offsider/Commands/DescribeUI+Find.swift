@@ -65,7 +65,7 @@ extension DescribeUI {
                 if let first = index.firstIndex(of: match) { onScreen.insert(first) }
             }
         }
-        let ordered = picked.sorted().filter { enabled == nil || index.nodes[$0].enabled == enabled }
+        let ordered = picked.sorted().filter { enabled == nil || ElementSelectorOptions.withEnabledState(index.nodes[$0], in: tree.roots).enabled == enabled }
         guard !ordered.isEmpty else {
             for query in queries {
                 _ = try AccessibilityTargetResolver.resolveElement(roots: tree.roots, query: query, elementType: elementType, allowOffscreen: true, front: tree.front)
