@@ -20,6 +20,15 @@ struct GlobalOptions: ParsableArguments {
     )
     var deadline: Double?
 
+    @Option(
+        name: .customLong("session-idle"),
+        help: ArgumentHelp(
+            "Keep the warm session this command starts or uses for this many idle seconds (1 to 3600), in place of the OFFSIDER_*_SESSION_IDLE variables (which it beats).",
+            valueName: "seconds"
+        )
+    )
+    var sessionIdle: String?
+
     @Flag(name: .customLong("timings"), help: "Print where the command spent its time on stderr, as OFFSIDER_TIMINGS=1 does.")
     var timings = false
 
@@ -29,6 +38,9 @@ struct GlobalOptions: ParsableArguments {
         }
         if let deadline, !(deadline.isFinite && Self.deadlineRange.contains(deadline)) {
             throw ValidationError("--deadline must be from 1 to 86400 seconds.")
+        }
+        if let sessionIdle, SessionIdleOption.seconds(sessionIdle) == nil {
+            throw ValidationError("--session-idle must be a whole number from 1 to 3600 seconds.")
         }
     }
 
@@ -46,5 +58,6 @@ struct GlobalOptions: ParsableArguments {
     func apply() {
         DeviceLeaseRules.optionLabel = lease.flatMap(DeviceLease.validLabel)
         PhaseTimings.optionSet = timings
+        if let seconds = sessionIdle.flatMap(SessionIdleOption.seconds) { SessionIdleOption.apply(seconds) }
     }
 }

@@ -15,6 +15,7 @@ struct SessionCommand: AsyncParsableCommand {
         by itself after 60 idle seconds (OFFSIDER_ANDROID_SESSION_IDLE; OFFSIDER_ANDROID_SESSION=off keeps none). \
         A simulator keeps its input session warm, which stops by itself after 60 idle seconds \
         (OFFSIDER_SIMULATOR_SESSION_IDLE; OFFSIDER_SIMULATOR_SESSION=off opens one per command). \
+        --session-idle <seconds> on any command sets the three session idle times in place of their variables. \
         A USB Android phone keeps each adb reverse rn open set for Metro until stop removes it; stop leaves every other reverse alone. \
         stop also resets a USB foldable phone's posture override that `posture` set, while it is still the one set, \
         and turns off airplane mode only where `offsider airplane on` turned it on; without --device, only on \

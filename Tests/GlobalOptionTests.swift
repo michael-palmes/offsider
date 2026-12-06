@@ -38,6 +38,10 @@ struct GlobalOptionTests {
         ("guide --deadline soon", "--deadline"),
         ("guide --lease", "Missing value for '--lease"),
         ("guide --lease ''", "--lease"),
+        ("guide --session-idle 0", "--session-idle must be a whole number from 1 to 3600 seconds."),
+        ("guide --session-idle 3601", "--session-idle must be a whole number from 1 to 3600 seconds."),
+        ("guide --session-idle 1.5", "--session-idle must be a whole number from 1 to 3600 seconds."),
+        ("guide --session-idle", "Missing value for '--session-idle"),
     ])
     func badValues(command: String, message: String) async throws {
         let result = try await TestHelpers.runOffsiderCommandSeparated(command)

@@ -2,7 +2,7 @@ import Foundation
 
 /// The options every command takes, lifted out of the line wherever they stand before `--`, so each still reads as one plain `offsider <command>` call.
 public enum GlobalArguments {
-    public static let valued: Set<String> = ["--lease", "--deadline"]
+    public static let valued: Set<String> = ["--lease", "--deadline", "--session-idle"]
     public static let flags: Set<String> = ["--timings"]
 
     public static var names: [String] { (valued.union(flags)).sorted() }

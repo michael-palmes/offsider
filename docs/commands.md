@@ -9,6 +9,7 @@ Every command also takes these, anywhere before a `--`, so each step stays [one 
 | `--lease <label>` | Counts that lease label as this session's, as `OFFSIDER_LEASE` does, and wins over it; `lease set` takes it as its label when `--label` is absent |
 | `--deadline <seconds>` | Ends the command after 1 to 86400 seconds with exit 124 (`deadline_exceeded`), after the same clean-up as Ctrl+C (a command that saves on a stop, such as `record-video`, saves; any other is cancelled, so its sessions and locks are released); one still running 10 s later (60 s for a command that stops on SIGTERM) is ended. In place of a `timeout` or `perl` alarm wrapper |
 | `--timings` | Prints `offsider timing: <phase> <n> ms` lines on stderr, as `OFFSIDER_TIMINGS=1` does |
+| `--session-idle <seconds>` | Keeps the warm session this command starts or uses (a simulator's input session, an Android device's helper, an iPhone or iPad's session broker) for 1 to 3600 idle seconds, as `OFFSIDER_SIMULATOR_SESSION_IDLE`, `OFFSIDER_ANDROID_SESSION_IDLE` and `OFFSIDER_IOS_SESSION_IDLE` do, and wins over them. A warm session started with another idle time is replaced, or takes the new one, as with the variables |
 
 | Command | What it does |
 | --- | --- |
