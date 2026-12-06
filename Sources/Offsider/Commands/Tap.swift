@@ -321,7 +321,7 @@ struct Tap: AsyncParsableCommand, VerifiableCommand {
                             aimed = tap.point
                             try await Task.sleep(for: TransitionGuard.movingGap)
                             latest = try await watchdog.guardingInputRead(of: device) { try await backend.accessibilityTree(for: device) }
-                            tap = try await resolvedAgain(in: latest, waitTimeout: 0)
+                            tap = try await resolvedAgain(in: latest, waitTimeout: 0, coverSettle: TapCover.coverSettle(lastInput: lastInput))
                         }
                     }
                     logger.info().log("\(verifyTarget) moved to \(VerifyOutput.pointDescription(x: tap.point.x, y: tap.point.y)) while settling; tapping there")

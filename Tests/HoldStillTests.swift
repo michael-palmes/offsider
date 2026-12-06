@@ -73,6 +73,20 @@ struct HoldStillTests {
         #expect(script.sleeps == [WaitLoop.stillGap])
     }
 
+    @Test("a bar that keeps filling, or centred text that keeps changing width, holds still: only a slide moves its origin and centre together")
+    func growingElementIsStill() async throws {
+        let script = Script()
+        script.trees = (0..<20).map { step in
+            FakeUI.tree([FakeUI.node(.other, id: "go", frame: FakeUI.frame(20, 600, 100 + Double(step * 10), 8))])
+        }
+        let outcome = try await WaitLoop.run(.element(probe: Self.probe, gone: false, holdsStill: true), timeout: 5, interval: 0.25, sources: script.sources)
+        #expect(outcome.met)
+        #expect(script.reads == 2)
+
+        #expect(WaitLoop.heldStill(FakeUI.frame(100, 600, 50, 20), FakeUI.frame(90, 600, 70, 20)), "centred text that grew")
+        #expect(!WaitLoop.heldStill(FakeUI.frame(100, 600, 50, 20), FakeUI.frame(110, 600, 50, 20)), "a slide")
+    }
+
     @Test("an element that never stops moving times out saying so, and the failure names --no-settle")
     func neverStillTimesOut() async throws {
         let (outcome, script) = try await Self.wait((0..<40).map { Double($0 * 10) }, timeout: 1)

@@ -371,7 +371,7 @@ public enum WaitLoop {
 
             let remaining = deadline - sources.now()
             guard remaining >= 0.000_5 else { break }
-            let gap = state.stillCheckDue ? min(interval, Self.stillGap) : interval
+            let gap = state.stillCheckDue ? Self.stillGap : interval
             state.stillCheckDue = false
             try await sources.sleep(.milliseconds(Int((min(gap, remaining) * 1000).rounded())))
         }
@@ -509,6 +509,12 @@ public enum WaitLoop {
     nonisolated public static let stillChecking = "on screen; checking it holds still"
     nonisolated public static let stillMoving = "on screen but still moving"
 
+    /// A slide moves both the origin and the centre; a frame that only grows or shrinks, such as a filling bar or ticking text, keeps one of them.
+    nonisolated public static func heldStill(_ previous: UIFrame, _ current: UIFrame) -> Bool {
+        ElementMotion.hasSettled(previous: previous.center, current: current.center)
+            || ElementMotion.hasSettled(previous: UIPoint(x: previous.x, y: previous.y), current: UIPoint(x: current.x, y: current.y))
+    }
+
     /// Holds a found element back until two reads agree on where it is; one read is enough with no time left and no movement seen, so `--timeout 0` still answers.
     private static func holdStill(_ step: Step, state: inout State, sources: WaitSources) -> Step {
         guard step.met else {
@@ -518,7 +524,7 @@ public enum WaitLoop {
         guard let frame = step.match?.frame else { return step }
         let previous = state.stillFrame
         state.stillFrame = frame
-        if let previous, ElementMotion.hasSettled(previous: previous.center, current: frame.center) { return step }
+        if let previous, Self.heldStill(previous, frame) { return step }
         if previous != nil { state.sawMotion = true }
         guard sources.now() < state.deadline || state.sawMotion else { return step }
         state.stillCheckDue = true
