@@ -68,12 +68,14 @@ struct AppGuardTests {
         return (backend.session.calls, backend.treeReads, tracker.state, failure)
     }
 
-    /// Runs `tap <selector> --dry-run --json` over `screen`; returns the JSON line, the agent's text and the failure.
-    private func dryRun(_ selector: [String], loaded: GuardSources.Loaded, unattended: Bool = false) async throws -> (json: String, text: String, failure: CLIError?) {
+    /// Runs `tap <selector> --dry-run --json` (or the real tap) over `screen` as one command, with `queue` taking its person steps; returns the JSON line, the agent's text and the failure.
+    private func dryRun(
+        _ selector: [String], loaded: GuardSources.Loaded, unattended: Bool = false, dryRun: Bool = true, queue: PersonStepQueue? = nil
+    ) async throws -> (json: String, text: String, failure: CLIError?) {
         let backend = FakeDeviceBackend(trees: [Self.screen])
         let capture = ConsoleCapture()
         let environment = AppGuard.Environment(confirm: { _ in Issue.record("a dry run asked a person") }, signedIn: { _, _ in "tester" }, isTestDevice: { _ in nil })
-        let tap = try Tap.parse(selector + ["--dry-run", "--json", "--no-settle", "--device", "fake-device"])
+        let tap = try Tap.parse(selector + (dryRun ? ["--dry-run"] : []) + ["--json", "--no-settle", "--device", "fake-device"])
         var failure: CLIError?
         await GuardSources.$source.withValue({ loaded }) {
             await AppGuard.$environment.withValue(environment) {
@@ -81,9 +83,13 @@ struct AppGuardTests {
                     await DispatchTracker.$current.withValue(DispatchTracker()) {
                         await DeviceActivityLedger.$current.withValue(DeviceActivityLedger()) {
                             do {
-                                try await InputOutput.reporting(command: "tap", target: selector.joined(separator: "="), json: true, console: capture.console(out: .agent, err: .agent)) { details in
-                                    try await TypeIntoTests.quiet {
-                                        try await tap.execute(on: DeviceRouter.Route(backend: backend, device: Self.device), progress: nil, logger: OffsiderLogger(), details: details)
+                                try await PersonStepQueue.$current.withValue(queue ?? PersonStepQueue.current) {
+                                    try await CommandScope().run {
+                                        try await InputOutput.reporting(command: "tap", target: selector.joined(separator: "="), json: true, console: capture.console(out: .agent, err: .agent)) { details in
+                                            try await TypeIntoTests.quiet {
+                                                try await tap.execute(on: DeviceRouter.Route(backend: backend, device: Self.device), progress: nil, logger: OffsiderLogger(), details: details)
+                                            }
+                                        }
                                     }
                                 }
                             } catch let reported as ReportedFailure {
@@ -121,6 +127,23 @@ struct AppGuardTests {
         let unattended = try await dryRun(["--id", "order-confirm"], loaded: Self.rules(), unattended: true)
         #expect(unattended.failure?.reason == .personRequired)
         #expect(unattended.json.contains(#""rule":"Place an order""#), "\(unattended.json)")
+    }
+
+    @Test("in a recording run, an unattended dry run's person_required adds no person step, while the real tap's refusal adds one")
+    func dryRunQueuesNoPersonStep() async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start()
+        let queue = PersonStepQueue(environment: fixture.environment(), command: "tap", arguments: ["--id", "order-confirm"])
+
+        let dry = try await dryRun(["--id", "order-confirm"], loaded: Self.rules(), unattended: true, queue: queue)
+        #expect(dry.failure?.reason == .personRequired && dry.failure?.ask != nil)
+        #expect(fixture.manifest().isEmpty)
+        #expect(try RunRegistry.status(all: false, in: fixture.environment()).runs.first?.personSteps == 0)
+
+        let real = try await dryRun(["--id", "order-confirm"], loaded: Self.rules(), unattended: true, dryRun: false, queue: queue)
+        #expect(real.failure?.reason == .personRequired)
+        #expect(fixture.manifest().map(\.reason) == ["person_required"])
+        #expect(try RunRegistry.status(all: false, in: fixture.environment()).runs.first?.personSteps == 1)
     }
 
     @Test("guard check marks a rule live only when its control and screen are up in an app on screen with rules in force")

@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- `tap --dry-run` meets the app guard as the tap would: a `never` control, a phone that is not a test device, a login the rules do not cover, or `OFFSIDER_UNATTENDED` exits with the tap's own `guarded_control` or `person_required`, and an `ask` a person could approve exits 0 with a `!` line saying the tap would meet a guard, never the `✓` line of a free target. `--json` carries `guard`: `{"rule", "action", "app"}` for the rule that guards the target, or `null` when none does. `guard check --device --json` gives each rule `live`, true when it would guard a tap right now: its control and any screen are up, in its own app, and the app has rules.
+- `tap --dry-run` meets the app guard as the tap would: a `never` control, a phone that is not a test device, a login the rules do not cover, or `OFFSIDER_UNATTENDED` exits with the tap's own `guarded_control` or `person_required` (adding no person step to an evidence run, as nothing was tried), and an `ask` a person could approve exits 0 with a `!` line saying the tap would meet a guard, never the `✓` line of a free target. `--json` carries `guard`: `{"rule", "action", "app"}` for the rule that guards the target, or `null` when none does. `guard check --device --json` gives each rule `live`, true when it would guard a tap right now: its control and any screen are up, in its own app, and the app has rules.
 
 ### Fixed
 

@@ -255,7 +255,10 @@ struct Tap: AsyncParsableCommand, VerifiableCommand {
             details?.dryRun = true
             let guarded = try await AppGuard.preview(at: UIPoint(x: resolution.point.x, y: resolution.point.y), backend: backend, device: device)
             details?.guardHit = guarded?.verdict
-            if let refusal = guarded?.refusal { throw refusal }
+            if var refusal = guarded?.refusal {
+                refusal.queuesPersonStep = false
+                throw refusal
+            }
             let at = VerifyOutput.pointDescription(x: resolution.point.x, y: resolution.point.y)
             Console.current.show(InputPersonView.receipt(
                 "Would tap \(verifyTarget)",

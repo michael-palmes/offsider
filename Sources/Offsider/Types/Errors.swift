@@ -32,6 +32,8 @@ struct CLIError: LocalizedError, UserFacingError, OffsiderFailure {
     let coveredBy: CoverReport?
     let users: [FailureUser]
     let ask: String?
+    /// False for a refusal no person can act on yet, such as a dry run's: it keeps its `ask` but stays out of the run's person steps.
+    var queuesPersonStep = true
 
     init(
         errorDescription: String,
