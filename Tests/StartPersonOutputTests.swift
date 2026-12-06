@@ -74,10 +74,10 @@ enum StartFixtures {
         var state = RunState(label: "PR 123", startedAt: now, masks: .defaults)
         state.stoppedAt = now.addingTimeInterval(1_903)
         return RunTimeline(dir: "/Users/me/runs/pr-123", state: state, entries: [
-            RunManifestLine(n: 1, file: "001-screenshot-14.13.40.png", command: "screenshot", device: "emulator-5554", time: now.addingTimeInterval(20), ms: 320, exit: 0, masked: 2),
+            RunManifestLine(n: 1, file: "0001-screenshot-14.13.40.png", command: "screenshot", device: "emulator-5554", time: now.addingTimeInterval(20), ms: 320, exit: 0, masked: 2),
             RunManifestLine(n: nil, file: nil, command: "screenshot", device: "emulator-5554", time: now.addingTimeInterval(80), ms: 90, exit: 1, reason: "mask_unproven"),
-            RunManifestLine(n: 2, file: "002-logs-14.15.00.log", command: "logs", device: "emulator-5554", time: now.addingTimeInterval(100), ms: 800, exit: 0, entries: 12),
-        ], unrecorded: ["003-screenshot-14.20.00.png"])
+            RunManifestLine(n: 2, file: "0002-logs-14.15.00.log", command: "logs", device: "emulator-5554", time: now.addingTimeInterval(100), ms: 800, exit: 0, entries: 12),
+        ], unrecorded: ["0003-screenshot-14.20.00.png"])
     }
 
     /// Every page the start area shows, for the agent contract.
@@ -321,9 +321,9 @@ struct StartPersonOutputTests {
         #expect(StartFixtures.capture(page, out: .agent, err: .agent).out == timeline.text(now: StartFixtures.now, timeZone: StartFixtures.utc) + "\n")
         let lines = StartFixtures.lines(StartFixtures.capture(page).out)
         #expect(lines[0].hasPrefix("🎬  Run PR 123") && lines[0].hasSuffix("14:13:20 to 14:45:03 · 31 min 43 s"))
-        #expect(lines.contains { $0.hasPrefix("  ✓ 001") && $0.contains("001-screenshot-14.13.40.png masked 2") })
+        #expect(lines.contains { $0.hasPrefix("  ✓ 0001") && $0.contains("0001-screenshot-14.13.40.png masked 2") })
         #expect(lines.contains { $0.hasPrefix("  ✗ ---") && $0.contains("exit 1 mask_unproven") })
-        #expect(lines.contains { $0.hasPrefix("  ! 003") && $0.contains("unrecorded") })
+        #expect(lines.contains { $0.hasPrefix("  ! 0003") && $0.contains("unrecorded") })
         #expect(lines.suffix(4) == ["✅  Run stopped", "    ~/runs/pr-123", "    2 files, 1 failure, 1 unrecorded", ""])
 
         let plain = StartPersonView.runStopped(timeline, summary: false, now: StartFixtures.now, home: "/Users/me")
@@ -343,6 +343,16 @@ struct StartPersonOutputTests {
         #expect(lines.contains { $0.hasPrefix("  ● PR 123") && $0.contains("~/runs/pr-123") && $0.contains("since 14:13:20") && $0.contains("4 files") })
         #expect(lines.contains { $0.hasPrefix("  ○ Run") && $0.contains("its session exited") })
         #expect(StartFixtures.capture(StartPersonView.runStatus(runs: [], ended: [])).out == "  No run is active.\n")
+    }
+
+    @Test("run status with no run names why the last one ended in its first line, for both readers")
+    func runStatusLastEnded() {
+        let expired = StartPersonView.runStatus(runs: [], ended: [], lastEnded: (dir: "/Users/me/runs/night 1", expired: true))
+        let agent = StartFixtures.capture(expired, out: .agent, err: .agent).out
+        #expect(agent == "No run is active: the run in /Users/me/runs/night 1 ended because it expired; its folder is kept. `offsider run start '/Users/me/runs/night 1'` continues its numbering.\n")
+        #expect(StartFixtures.capture(expired).out.split(whereSeparator: \.isWhitespace).joined(separator: " ").hasPrefix("No run is active: the run in /Users/me/runs/night 1 ended because it expired"))
+        let exited = StartPersonView.runStatus(runs: [], ended: [], lastEnded: (dir: "/Users/me/runs/pr-1", expired: false))
+        #expect(StartFixtures.capture(exited, out: .agent, err: .agent).out.hasPrefix("No run is active: the run in /Users/me/runs/pr-1 ended because the session that started it has exited."))
     }
 
     // MARK: Lease

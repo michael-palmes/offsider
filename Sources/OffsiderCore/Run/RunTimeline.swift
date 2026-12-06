@@ -6,31 +6,65 @@ public struct RunTimeline: Equatable, Sendable {
     public let state: RunState
     public let entries: [RunManifestLine]
     public let unrecorded: [String]
+    /// The manifest was over `RunFolder.manifestReadLimit`, so only its first part was read.
+    public let manifestTruncated: Bool
+    /// How many of the latest entries and unrecorded files to list; nil lists them all (`--all`).
+    public var recent: Int?
 
-    public init(dir: String, state: RunState, entries: [RunManifestLine], unrecorded: [String]) {
+    /// `run stop --summary` lists this many of the latest entries unless `--all`, so a night's run does not flood an agent's context.
+    public static let recentDefault = 20
+
+    public init(dir: String, state: RunState, entries: [RunManifestLine], unrecorded: [String], manifestTruncated: Bool = false, recent: Int? = nil) {
         self.dir = dir
         self.state = state
         self.entries = entries
         self.unrecorded = unrecorded
+        self.manifestTruncated = manifestTruncated
+        self.recent = recent
     }
 
     public var files: Int { entries.filter { $0.file != nil }.count }
     public var failures: Int { entries.filter { $0.exit != 0 }.count }
 
-    /// `Run "PR 123" in /tmp/run, 14:01:07 to 14:32:50 (31 min 43 s)`, the entries, then `3 files, 1 failure, 0 unrecorded`.
+    /// The entries listed: the latest `recent`, or every one.
+    public var shownEntries: [RunManifestLine] { recent.map { Array(entries.suffix($0)) } ?? entries }
+    public var shownUnrecorded: [String] { recent.map { Array(unrecorded.suffix($0)) } ?? unrecorded }
+
+    /// What the list leaves out, with where to read it whole; nil when nothing is left out.
+    public var omitted: String? {
+        let entriesLeft = entries.count - shownEntries.count
+        let filesLeft = unrecorded.count - shownUnrecorded.count
+        guard entriesLeft > 0 || filesLeft > 0 else { return nil }
+        let left = [entriesLeft > 0 ? Self.count(entriesLeft, "earlier entry", plural: "earlier entries") : nil, filesLeft > 0 ? "\(filesLeft) more unrecorded" : nil].compactMap { $0 }
+        return "\(left.joined(separator: " and ")) not shown: every entry is in \((dir as NSString).appendingPathComponent(RunFolder.manifestName))."
+    }
+
+    /// Said when the manifest was cut short, since its later entries and the unrecorded check are missing.
+    public var truncationNote: String? {
+        manifestTruncated ? "The manifest is over \(RunFolder.manifestReadLimit >> 20) MB, so only its first part was read and unrecorded files were not checked." : nil
+    }
+
+    /// `Run "PR 123" in /tmp/run, 14:01:07 to 14:32:50 (31 min 43 s)`, the counts, then the latest entries and what was left out.
     public func text(now: Date, timeZone: TimeZone = .current) -> String {
         let end = state.stoppedAt ?? now
         let name = state.label.map { "Run \"\($0)\"" } ?? "Run"
         var lines = ["\(name) in \(dir)\(RunDevice.phrase(state.devices)), \(RunClock.clock(state.startedAt, separator: ":", timeZone: timeZone)) to \(RunClock.clock(end, separator: ":", timeZone: timeZone)) (\(RunClock.duration(from: state.startedAt, to: end)))"]
-        lines += entries.map { line(for: $0, timeZone: timeZone) }
-        lines += unrecorded.map { "\($0.prefix(3)) unrecorded \($0)" }
-        lines.append("\(Self.count(files, "file")), \(Self.count(failures, "failure")), \(unrecorded.count) unrecorded")
+        lines.append(countsLine)
+        if let omitted { lines.append(omitted) }
+        lines += shownEntries.map { line(for: $0, timeZone: timeZone) }
+        lines += shownUnrecorded.map { "\(RunFolder.numberPart(of: $0)) unrecorded \($0)" }
+        if let truncationNote { lines.append(truncationNote) }
         return lines.joined(separator: "\n")
+    }
+
+    /// `1802 entries, 1650 files, 3 failures, 0 unrecorded`.
+    public var countsLine: String {
+        "\(Self.count(entries.count, "entry", plural: "entries")), \(Self.count(files, "file")), \(Self.count(failures, "failure")), \(unrecorded.count) unrecorded"
     }
 
     /// `001 14:03:22 screenshot emulator-5554 ok 001-screenshot-14.03.22.png (masked 2)`, or `--- … exit 1 mask_unproven` for a failure without a file.
     func line(for entry: RunManifestLine, timeZone: TimeZone) -> String {
-        var parts = [entry.n.map { unsafe String(format: "%03d", $0) } ?? "---", RunClock.clock(entry.time, separator: ":", timeZone: timeZone)]
+        var parts = [entry.n.map(RunFolder.numberText) ?? "----", RunClock.clock(entry.time, separator: ":", timeZone: timeZone)]
         parts.append(entry.step.map { "\(entry.command) step \($0)" } ?? entry.command)
         if let device = entry.device { parts.append(device) }
         if entry.exit == 0 {
@@ -66,7 +100,7 @@ public struct RunTimeline: Equatable, Sendable {
         return notes
     }
 
-    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"files","failures","unrecorded":[…]}`.
+    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated"}`; `entries` and `unrecorded` hold the latest `recent`.
     public func jsonLine(timeZone: TimeZone = .current) -> String {
         OrderedJSON.object([
             ("version", .integer(1)),
@@ -75,10 +109,13 @@ public struct RunTimeline: Equatable, Sendable {
             ("devices", RunDevice.json(state.devices)),
             ("startedAt", .string(RunClock.iso(state.startedAt, timeZone: timeZone))),
             ("stoppedAt", .optional(state.stoppedAt) { .string(RunClock.iso($0, timeZone: timeZone)) }),
-            ("entries", .array(entries.map { $0.json(timeZone: timeZone) })),
+            ("entries", .array(shownEntries.map { $0.json(timeZone: timeZone) })),
+            ("entriesTotal", .integer(entries.count)),
             ("files", .integer(files)),
             ("failures", .integer(failures)),
-            ("unrecorded", .array(unrecorded.map(OrderedJSON.string))),
+            ("unrecorded", .array(shownUnrecorded.map(OrderedJSON.string))),
+            ("unrecordedTotal", .integer(unrecorded.count)),
+            ("manifestTruncated", .bool(manifestTruncated)),
         ]).rendered(compact: true)
     }
 
