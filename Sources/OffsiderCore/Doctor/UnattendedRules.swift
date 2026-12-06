@@ -238,7 +238,7 @@ public enum UnattendedRules {
         guard !stale.isEmpty else { return steps }
         let retires = stale.contains { $0.hint == AgentPermissionRules.retireHint }
         let first = retires ? AgentPermissionRules.retireCommand : initRulesOnly
-        return [first] + steps.filter { $0 != first }
+        return [first] + steps.filter { $0 != initRulesOnly && $0 != AgentPermissionRules.retireCommand }
     }
 
     public static func outcome(_ facts: UnattendedFacts, timeZone: TimeZone = .current) -> Outcome {

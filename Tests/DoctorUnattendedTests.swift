@@ -103,6 +103,7 @@ struct DoctorUnattendedTests {
         #expect(UnattendedRules.beforeYouLeave(["sudo pmset -c sleep 0"], hostChecks: [passing]) == ["sudo pmset -c sleep 0"])
         let retiring = DoctorCheckResult(id: .installRules, status: .warn, detail: AgentPermissionRules.retireNote, hint: AgentPermissionRules.retireHint)
         #expect(UnattendedRules.beforeYouLeave([], hostChecks: [retiring, hook]) == [AgentPermissionRules.retireCommand])
+        #expect(UnattendedRules.beforeYouLeave(edits, hostChecks: [retiring]) == [AgentPermissionRules.retireCommand, #""permissions": { "denyInsteadOfPrompting": true }"#])
     }
 
     @Test("an ask rule an earlier init wrote and init now retires is offered for removal")
