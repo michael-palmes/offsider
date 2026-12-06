@@ -272,7 +272,7 @@ struct FlatTree {
         return abs(mine.width - theirs.width) > ScreenStack.tolerance || abs(mine.height - theirs.height) > ScreenStack.tolerance
     }
 
-    private static let overlayTypes = ["alert", "dialog", "sheet"]
+    static let overlayTypes = ["alert", "dialog", "sheet"]
 
     /// On a simulator, marks what each big sibling of another size encloses: listed by position, either may be on top.
     func addUnordered(among siblings: [Int], viewport: UIFrame, to unordered: inout [Int: [ScreenStack.Page]]) {
@@ -300,7 +300,8 @@ struct FlatTree {
         guard let frame = node.frame, let visible = frame.intersection(viewport),
               ScreenStack.share(of: visible, in: viewport) >= ScreenStack.minimumShare,
               !node.role.isActionable, !node.role.isTextInput, node.role != .keyboard, ![.scrollView, .list].contains(node.role),
-              !Self.overlayTypes.contains(where: { node.native.typeName?.lowercased().contains($0) == true }) else {
+              !Self.overlayTypes.contains(where: { node.native.typeName?.lowercased().contains($0) == true }),
+              !BarGroup.isBarGroup(node, viewport: viewport) else {
             return nil
         }
         let content = Array(subtree(index).dropFirst())
@@ -310,13 +311,14 @@ struct FlatTree {
         return ScreenStack.Page(index: index, name: name, frame: frame, content: Set([index] + content))
     }
 
-    /// The candidate as a page: big, no control, overlay, LogBox or scrim, labelled from its top quarter past its middle; `above` adds Android siblings on it.
+    /// The candidate as a page: big, no control, overlay, LogBox, scrim or bar group, labelled from its top quarter past its middle; `above` adds Android siblings on it.
     func page(at index: Int, drawnBeneath above: [Int], viewport: UIFrame) -> ScreenStack.Page? {
         let node = entries[index].node
         guard let frame = node.frame, let visible = frame.intersection(viewport),
               ScreenStack.share(of: visible, in: viewport) >= ScreenStack.minimumShare,
               !node.role.isActionable, !node.role.isTextInput, node.role != .keyboard, !isHiddenWithItsWindow(index),
-              !Self.overlayTypes.contains(where: { node.native.typeName?.lowercased().contains($0) == true }) else {
+              !Self.overlayTypes.contains(where: { node.native.typeName?.lowercased().contains($0) == true }),
+              !BarGroup.isBarGroup(node, viewport: viewport) else {
             return nil
         }
         let onTop = above.filter { sibling in

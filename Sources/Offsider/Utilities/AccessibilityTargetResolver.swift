@@ -799,7 +799,8 @@ struct AccessibilityTargetResolver {
         let content = target.isActionable || target.normalizedLabel != nil ? nil : target.frame
         func reaches(_ node: UINode, _ place: Occluders.Place) -> Bool {
             guard let area = place.logBoxArea else {
-                guard let frame = node.frame, frame.contains(point), frame.isVisible(in: viewport) else { return false }
+                guard let frame = node.frame, frame.contains(point), frame.isVisible(in: viewport),
+                      place.barStrips.map({ $0.contains { $0.contains(point) } }) ?? true else { return false }
                 return (place.band?.contains(point.y) ?? true) && (place.columns?.contains(point.x) ?? true)
             }
             return area.contains(point) || CoverJudge.reaches(area, target.frame)
@@ -845,6 +846,8 @@ struct AccessibilityTargetResolver {
             let occludes: Bool
             /// A LogBox toast's touch area; nil for anything else.
             let logBoxArea: UIFrame?
+            /// For a bar group, the bars it draws, the only part of its frame it covers; nil for anything else.
+            let barStrips: [UIFrame]?
         }
 
         static let rowCount = 64
@@ -891,7 +894,7 @@ struct AccessibilityTargetResolver {
                 }
                 places[index] = Place(
                     root: tree.root(of: index), window: windows[index], band: bands[index], columns: columns[index], underKeyboard: underKeyboard, occludes: occludes,
-                    logBoxArea: logBoxArea
+                    logBoxArea: logBoxArea, barStrips: BarGroup.strips(of: node, viewport: viewport)
                 )
                 all.append(index)
             }
