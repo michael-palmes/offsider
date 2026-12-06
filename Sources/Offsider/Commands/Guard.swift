@@ -133,6 +133,7 @@ struct GuardCommand: AsyncParsableCommand, AppNaming {
         }
         var seen: [String: (screen: Bool, control: Bool)] = [:]
         var front: String?
+        var appsOnScreen: Set<String>?
         if let device {
             let logger = OffsiderLogger()
             let watchdog = DeviceWatchdog()
@@ -145,8 +146,9 @@ struct GuardCommand: AsyncParsableCommand, AppNaming {
             }
             front = try? ForegroundApp.identifier(in: tree, pathForPID: { pid in Int32(exactly: pid).flatMap { ProcessPath.of(pid: $0) } })
             for rule in sets.flatMap(\.rules) { seen[rule.name] = GuardJudge.seen(rule, in: tree) }
+            appsOnScreen = AppGuard.appsOnScreen(tree)
         }
-        return GuardReport.check(sets, file: loaded.file?.path, front: front, seen: seen, json: json)
+        return GuardReport.check(sets, file: loaded.file?.path, front: front, seen: seen, appsOnScreen: appsOnScreen, json: json)
     }
 
     @MainActor

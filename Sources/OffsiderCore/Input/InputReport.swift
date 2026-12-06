@@ -20,6 +20,8 @@ public struct InputReport: Equatable, Sendable {
     public var screenshots: [HeldScreenshot]
     /// True for `tap --dry-run`, which found and judged the target and sent nothing.
     public var dryRun: Bool
+    /// The guard rule a dry run's tap would meet; a dry run always prints `guard`, null when the target is free.
+    public var guardHit: GuardVerdict?
     /// The ways `keyboard hide` tried, in order, and the one that closed the keyboard.
     public var tried: [String]
     public var worked: String?
@@ -30,11 +32,12 @@ public struct InputReport: Equatable, Sendable {
     public init(
         command: String, target: String, dispatched: DispatchState,
         point: UIPoint? = nil, percent: Double? = nil, value: String? = nil,
-        holdMs: Int? = nil, screenshots: [HeldScreenshot] = [], dryRun: Bool = false,
+        holdMs: Int? = nil, screenshots: [HeldScreenshot] = [], dryRun: Bool = false, guardHit: GuardVerdict? = nil,
         tried: [String] = [], worked: String? = nil,
         elapsed: TimeInterval = 0, error: ErrorPayload? = nil
     ) {
         self.dryRun = dryRun
+        self.guardHit = guardHit
         self.tried = tried
         self.worked = worked
         self.command = command
@@ -71,7 +74,10 @@ public struct InputReport: Equatable, Sendable {
         if !tried.isEmpty { members.append(("tried", .array(tried.map { .string($0) }))) }
         if let worked { members.append(("worked", .string(worked))) }
         if let holdMs { members.append(("holdMs", .integer(holdMs))) }
-        if dryRun { members.append(("dryRun", .bool(true))) }
+        if dryRun {
+            members.append(("dryRun", .bool(true)))
+            members.append(("guard", guardHit.map(\.jsonValue) ?? .null))
+        }
         if !screenshots.isEmpty { members.append(("screenshots", .array(screenshots.map(\.jsonValue)))) }
         members += [
             ("elapsedMs", .integer(VerifyPhases.milliseconds(elapsed))),
@@ -84,6 +90,23 @@ public struct InputReport: Equatable, Sendable {
     /// To 0.01, the precision of describe-ui frames.
     private static func rounded(_ value: Double) -> Double {
         (value * 100).rounded() / 100
+    }
+}
+
+/// The guard rule an input would meet: `never` refuses it, `ask` waits for a person at the Mac.
+public struct GuardVerdict: Equatable, Sendable {
+    public let rule: String
+    public let action: GuardAction
+    public let app: String
+
+    public init(rule: String, action: GuardAction, app: String) {
+        self.rule = rule
+        self.action = action
+        self.app = app
+    }
+
+    var jsonValue: OrderedJSON {
+        .object([("rule", .string(rule)), ("action", .string(action.rawValue)), ("app", .string(app))])
     }
 }
 

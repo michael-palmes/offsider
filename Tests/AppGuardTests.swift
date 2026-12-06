@@ -68,6 +68,73 @@ struct AppGuardTests {
         return (backend.session.calls, backend.treeReads, tracker.state, failure)
     }
 
+    /// Runs `tap <selector> --dry-run --json` over `screen`; returns the JSON line, the agent's text and the failure.
+    private func dryRun(_ selector: [String], loaded: GuardSources.Loaded, unattended: Bool = false) async throws -> (json: String, text: String, failure: CLIError?) {
+        let backend = FakeDeviceBackend(trees: [Self.screen])
+        let capture = ConsoleCapture()
+        let environment = AppGuard.Environment(confirm: { _ in Issue.record("a dry run asked a person") }, signedIn: { _, _ in "tester" }, isTestDevice: { _ in nil })
+        let tap = try Tap.parse(selector + ["--dry-run", "--json", "--no-settle", "--device", "fake-device"])
+        var failure: CLIError?
+        await GuardSources.$source.withValue({ loaded }) {
+            await AppGuard.$environment.withValue(environment) {
+                await Unattended.$isOn.withValue(unattended) {
+                    await DispatchTracker.$current.withValue(DispatchTracker()) {
+                        await DeviceActivityLedger.$current.withValue(DeviceActivityLedger()) {
+                            do {
+                                try await InputOutput.reporting(command: "tap", target: selector.joined(separator: "="), json: true, console: capture.console(out: .agent, err: .agent)) { details in
+                                    try await TypeIntoTests.quiet {
+                                        try await tap.execute(on: DeviceRouter.Route(backend: backend, device: Self.device), progress: nil, logger: OffsiderLogger(), details: details)
+                                    }
+                                }
+                            } catch let reported as ReportedFailure {
+                                failure = reported.underlying as? CLIError
+                            } catch {
+                                Issue.record("unexpected \(error)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(backend.session.calls.isEmpty)
+        return (capture.out, capture.err, failure)
+    }
+
+    @Test("a dry run's JSON names the guard a tap would meet, and null when the target is free")
+    func dryRunJSONNamesTheGuard() async throws {
+        let free = try await dryRun(["--id", "details"], loaded: Self.rules())
+        #expect(free.json.contains(#""ok":true"#) && free.json.contains(#""guard":null"#), "\(free.json)")
+        #expect(free.text.hasPrefix("✓ Dry run"))
+
+        let ask = try await dryRun(["--id", "order-confirm"], loaded: Self.rules())
+        #expect(ask.failure == nil)
+        #expect(ask.json.contains(#""guard":{"rule":"Place an order","action":"ask","app":"\#(Self.app)"}"#), "\(ask.json)")
+        #expect(ask.text.hasPrefix("! Dry run") && ask.text.contains("a person approves the tap"), "\(ask.text)")
+    }
+
+    @Test("a dry run on a guarded control exits as the tap would before anyone is asked: never refuses, and so does ask unattended")
+    func dryRunExitsAsTheTapWould() async throws {
+        let never = try await dryRun(["--label", "Change password"], loaded: Self.rules())
+        #expect(never.failure?.reason == .guardedControl)
+        #expect(never.json.contains(#""ok":false"#) && never.json.contains(#""action":"never""#) && never.json.contains(#""dispatched":"no""#), "\(never.json)")
+
+        let unattended = try await dryRun(["--id", "order-confirm"], loaded: Self.rules(), unattended: true)
+        #expect(unattended.failure?.reason == .personRequired)
+        #expect(unattended.json.contains(#""rule":"Place an order""#), "\(unattended.json)")
+    }
+
+    @Test("guard check marks a rule live only when its control and screen are up in an app on screen with rules in force")
+    func checkLive() {
+        let set = GuardSet(app: Self.app, state: .ready, rules: [Self.order, Self.password])
+        let seen: [String: (screen: Bool, control: Bool)] = ["Place an order": (true, true), "Password": (true, false)]
+        let json = GuardReport.check([set], file: nil, front: Self.app, seen: seen, appsOnScreen: [Self.app], json: true)
+        #expect(json.contains(#""name":"Place an order","action":"ask","onScreen":true,"screenUp":true,"live":true"#), "\(json)")
+        #expect(json.contains(#""name":"Password","action":"never","onScreen":false,"screenUp":true,"live":false"#), "\(json)")
+        #expect(!GuardReport.live(Self.order, in: set, seen: (true, true), appsOnScreen: ["com.example.other"]))
+        #expect(!GuardReport.live(Self.order, in: GuardSet(app: Self.app, state: .missing), seen: (true, true), appsOnScreen: nil))
+        #expect(!GuardReport.check([set], file: nil, front: nil, seen: [:], json: true).contains("\"live\":true"))
+    }
+
     @Test("with no rules anywhere, input is sent without one more read of the screen")
     func noRulesCostsNothing() async {
         let result = await send(.tapAt(x: 100, y: 620), loaded: GuardSources.Loaded())
