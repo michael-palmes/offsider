@@ -189,9 +189,19 @@ public struct RunFolder: Equatable, Sendable {
         }
     }
 
-    /// `NNN-<kind>-<HH.MM.SS>.<ext>` in local time.
+    /// `NNNN-<kind>-<HH.MM.SS>.<ext>` in local time.
     public static func fileName(number: Int, kind: String, at date: Date, extension pathExtension: String, suffix: String = "", timeZone: TimeZone = .current) -> String {
-        unsafe String(format: "%03d", number) + "-\(kind)-\(RunClock.clock(date, separator: ".", timeZone: timeZone))\(suffix).\(pathExtension)"
+        numberText(number) + "-\(kind)-\(RunClock.clock(date, separator: ".", timeZone: timeZone))\(suffix).\(pathExtension)"
+    }
+
+    /// Four digits, so a night's thousands of files list in order in `ls` as well as Finder.
+    public static func numberText(_ number: Int) -> String {
+        unsafe String(format: "%04d", number)
+    }
+
+    /// The number a run file's name starts with, as written: `0012` of `0012-screenshot-14.03.22.png`.
+    public static func numberPart(of name: String) -> String {
+        String(name.prefix { $0.isASCII && $0.isNumber })
     }
 
     /// Creates a new run file readable only by its owner, as the manifest is, and returns its descriptor; an existing file or a symlink is an error.
@@ -201,40 +211,87 @@ public struct RunFolder: Equatable, Sendable {
         return descriptor
     }
 
-    /// Writes a new run file through `createNew`.
-    public static func writeNew(_ data: Data, toPath target: String) throws {
+    /// Writes a new run file through `createNew`, once the disk has room for it.
+    public static func writeNew(_ data: Data, toPath target: String, free: (String) -> Int64? = DiskSpace.free) throws {
+        try writeNew(data, toPath: target, free: free, write: systemWrite)
+    }
+
+    /// One `write(2)` of the bytes left: what it wrote, or -1 with the errno; tests stand in a failing disk.
+    typealias Writer = (Int32, Data) -> (count: Int, error: Int32)
+
+    static let systemWrite: Writer = { descriptor, data in
+        let count = unsafe data.withUnsafeBytes { unsafe Darwin.write(descriptor, $0.baseAddress!, $0.count) }
+        return (count, count < 0 ? errno : 0)
+    }
+
+    static func writeNew(_ data: Data, toPath target: String, free: (String) -> Int64?, write: Writer) throws {
+        try DiskSpace.requireRoom(at: target, free: free)
         let descriptor = try createNew(target)
         defer { Darwin.close(descriptor) }
-        var offset = 0
-        while offset < data.count {
-            let written = unsafe data.withUnsafeBytes { unsafe Darwin.write(descriptor, $0.baseAddress! + offset, $0.count - offset) }
-            guard written > 0 else { throw PrivateDirectoryError(.system(operation: "write", code: errno), path: target) }
-            offset += written
+        if let code = writeAll(data, to: descriptor, write: write) {
+            unsafe unlink(target)
+            throw PrivateDirectoryError(.system(operation: "write", code: code), path: target)
         }
     }
 
+    /// Nil once every byte is written; otherwise the errno that stopped it (ENOSPC for a write of nothing).
+    static func writeAll(_ data: Data, to descriptor: Int32, write: Writer) -> Int32? {
+        var offset = 0
+        while offset < data.count {
+            let result = write(descriptor, data.subdata(in: offset..<data.count))
+            if result.count < 0, result.error == EINTR { continue }
+            guard result.count > 0 else { return result.count < 0 ? result.error : ENOSPC }
+            offset += result.count
+        }
+        return nil
+    }
+
+    /// Appends one line whole or not at all: a short write is cut back, and a file an earlier crash left without its last newline gets one first.
     public func append(_ line: RunManifestLine) throws {
+        try append(line, write: Self.systemWrite)
+    }
+
+    func append(_ line: RunManifestLine, write: Writer) throws {
         try locked {
             let target = file(Self.manifestName)
-            let descriptor = unsafe Darwin.open(target, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+            let descriptor = unsafe Darwin.open(target, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
             guard descriptor >= 0 else { throw PrivateDirectoryError(.system(operation: "open", code: errno), path: target) }
             defer { Darwin.close(descriptor) }
-            let data = Data((line.jsonLine() + "\n").utf8)
-            let written = unsafe data.withUnsafeBytes { unsafe Darwin.write(descriptor, $0.baseAddress, $0.count) }
-            guard written == data.count else { throw PrivateDirectoryError(.system(operation: "write", code: errno), path: target) }
+            var info = stat()
+            guard unsafe fstat(descriptor, &info) == 0 else { throw PrivateDirectoryError(.system(operation: "fstat", code: errno), path: target) }
+            var last: UInt8 = 0
+            let readLast = info.st_size > 0 ? unsafe pread(descriptor, &last, 1, info.st_size - 1) : 0
+            let unterminated = readLast == 1 && last != UInt8(ascii: "\n")
+            let data = Data(((unterminated ? "\n" : "") + line.jsonLine() + "\n").utf8)
+            if let code = Self.writeAll(data, to: descriptor, write: write) {
+                _ = ftruncate(descriptor, info.st_size)
+                throw PrivateDirectoryError(.system(operation: "write", code: code), path: target)
+            }
         }
     }
+
+    /// The manifest read caps at this, so a runaway file cannot exhaust memory.
+    public static let manifestReadLimit = 16 << 20
 
     /// Every manifest line that parses, oldest first.
     public func manifest() -> [RunManifestLine] {
-        guard let data = UntrustedRead.contents(atPath: file(Self.manifestName), maxBytes: 16 << 20, truncate: true) else { return [] }
-        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { try? RunManifestLine(jsonLine: String($0)) }
+        manifestRead().lines
+    }
+
+    /// The manifest's lines, and whether the file was over `manifestReadLimit`, so only its first part was read.
+    public func manifestRead() -> (lines: [RunManifestLine], truncated: Bool) {
+        let path = file(Self.manifestName)
+        guard let data = UntrustedRead.contents(atPath: path, maxBytes: Self.manifestReadLimit, truncate: true) else { return ([], false) }
+        var info = stat()
+        let statted = data.count >= Self.manifestReadLimit ? unsafe lstat(path, &info) : -1
+        let truncated = statted == 0 && info.st_size > off_t(Self.manifestReadLimit)
+        return (String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { try? RunManifestLine(jsonLine: String($0)) }, truncated)
     }
 
     /// Numbered files no manifest line names, such as a capture whose command was killed before it could record it.
     public func unrecorded(given lines: [RunManifestLine]) -> [String] {
         let named = Set(lines.flatMap { [$0.file, $0.diff].compactMap { $0 } })
         let names = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
-        return names.filter { $0.range(of: #"^\d{3,}-"#, options: .regularExpression) != nil && !named.contains($0) }.sorted()
+        return names.filter { $0.range(of: #"^\d{3,}-"#, options: .regularExpression) != nil && !named.contains($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }

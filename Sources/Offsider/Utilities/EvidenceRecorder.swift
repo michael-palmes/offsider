@@ -180,7 +180,7 @@ final class EvidenceRecorder {
         )
     }
 
-    /// Takes the entry's number and returns the path of its file in the run folder, such as `/run/004-screenshot-14.03.22.png`.
+    /// Takes the entry's number and returns the path of its file in the run folder, such as `/run/0004-screenshot-14.03.22.png`.
     func reserveFile(_ token: Token, extension pathExtension: String) throws -> String {
         guard let environment, var entry = pending[token.id], let run = try run(for: entry.deviceID) else {
             throw RunRegistry.unavailable("No run is active for this capture.")
@@ -195,7 +195,7 @@ final class EvidenceRecorder {
         return run.folder.file(name)
     }
 
-    /// The diff beside the entry's file: `004-screenshot-14.03.22-diff.png`.
+    /// The diff beside the entry's file: `0004-screenshot-14.03.22-diff.png`.
     func diffPath(_ token: Token) throws -> String? {
         guard var entry = pending[token.id], let file = entry.file, let run = try run(for: entry.deviceID) else { return nil }
         let name = (file as NSString).deletingPathExtension + "-diff.png"
