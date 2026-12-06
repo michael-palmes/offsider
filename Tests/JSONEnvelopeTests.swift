@@ -66,6 +66,40 @@ struct JSONEnvelopeTests {
         #expect(envelope.stamp("{\"entry\":4}\n") == "{\"entry\":4}\n")
     }
 
+    @Test("a report that writes ok first passes unread once; any other write is still read, and a later object without ok still gains it")
+    func leadingOKPassesOnce() throws {
+        let envelope = JSONEnvelope()
+        #expect(envelope.leadingOK("{\"a\":1}") == "{\"a\":1}")
+        envelope.configure(json: true)
+        let pretty = envelope.leadingOK("{\n  \"roots\" : []\n}\n")
+        #expect(pretty == "{\n  \"ok\" : true,\n  \"roots\" : []\n}\n")
+        #expect(envelope.stamp(pretty) == pretty)
+        let lines = envelope.stamp("{\"ok\":true,\"a\":1}\n{\"b\":2}").split(separator: "\n").map(String.init)
+        #expect(try Self.object(lines[1])["ok"] as? Bool == true)
+    }
+
+    @Test("stamping a describe-ui JSON tree of a few hundred KB stays cheap", arguments: [250, 2000, 5000])
+    func stampCost(nodes: Int) throws {
+        let tree = DescribeUIRedactionTests.syntheticTree(nodes: nodes)
+        let text = String(decoding: UITreeRenderer.render(tree, UITreeRenderOptions()), as: UTF8.self)
+        let envelope = JSONEnvelope()
+        envelope.configure(json: true)
+        var stamped = ""
+        var leading = ""
+        let general = DescribeUIRedactionTests.medianMilliseconds { stamped = JSONEnvelope.stamp(text).text }
+        let describeUI = DescribeUIRedactionTests.medianMilliseconds { leading = envelope.stamp(envelope.leadingOK(text)) }
+        let format = { (ms: Double) in String(format: "%.3f", ms) }
+        print("offsider bench: stamp \(nodes) nodes \(text.utf8.count / 1024) KB: any object \(format(general)) ms, describe-ui with ok first \(format(describeUI)) ms")
+        for output in [stamped, leading] {
+            #expect(try Self.object(output)["ok"] as? Bool == true)
+            #expect(output.utf8.count - text.utf8.count < 20)
+            #expect(output.components(separatedBy: "\"ok\"").count == 2)
+        }
+        let scale = DescribeUIRedactionTests.sanitized ? 50.0 : 10.0
+        #expect(general < Double(nodes) / 1000 * scale)
+        #expect(describeUI < Double(nodes) / 4000 * scale)
+    }
+
     @Test("text, arrays and broken JSON pass through untouched")
     func nonObjectsUntouched() {
         for text in ["Tapped id=save\n", "[1,2]", "{not json", "", "  plain {"] {

@@ -140,7 +140,8 @@ struct DescribeUI: AsyncParsableCommand {
                 await FrontJudge.read(Self.listed(tree, filter: options.filter), in: &tree, backend: route.backend, device: route.device)
             }
             let shown = Timings.measure("redact") { tree.redacted(mask) }
-            return String(decoding: try output.render(shown), as: UTF8.self)
+            let rendered = String(decoding: try output.render(shown), as: UTF8.self)
+            return options.format == .json ? JSONEnvelope.shared.leadingOK(rendered) : rendered
         }
         let shown = Timings.measure("redact") { tree.redacted(mask) }
         var usable = base.flatMap { $0.matches(appFrame: tree.applicationFrame, screen: tree.screen) ? $0 : nil }
