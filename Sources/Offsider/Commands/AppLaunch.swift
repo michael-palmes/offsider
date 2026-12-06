@@ -11,10 +11,13 @@ struct AppLaunchCommand: AsyncParsableCommand {
         starts afresh (cold). --restart, or its other name --cold, stops it first, so the start is always cold. Android \
         starts its launcher activity with `am start -W`, and --json gives its TotalTime (milliseconds), WaitTime \
         (waitMilliseconds) and LaunchState; an iPhone or iPad uses `devicectl device process \
-        launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked.
+        launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked. The start returns before \
+        the first screen can be used: --wait-for <id> then waits, as `wait --id` does, until that element is on screen \
+        and holds still, within --timeout (default 10 s), and exits 5 if it never does.
 
-        Example:
+        Examples:
           offsider app launch --cold --json --app com.example.app --device DEVICE_ID
+          offsider app launch --restart --wait-for home-title --app com.example.app --device DEVICE_ID
         """
     )
 
@@ -23,6 +26,9 @@ struct AppLaunchCommand: AsyncParsableCommand {
 
     @Flag(name: [.customLong("restart"), .customLong("cold")], help: "Stop the app first, so it starts cold.")
     var restart = false
+
+    @OptionGroup
+    var readyOption: LaunchReadyOption
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
     var json = false
@@ -40,8 +46,12 @@ struct AppLaunchCommand: AsyncParsableCommand {
             return try await backend.launchApp(app, restart: restart, on: id)
         }
         await DeviceActivityLedger.current.recordInput(on: route.device)
+        let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let verb = restart ? "Restarted" : "Launched"
-        let text = json ? AppReport.launch(launch, action: "launch", on: route.device) : AppTarget.launchLine(verb, launch)
-        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch)), console: .current)
+        let text = json
+            ? AppReport.launch(launch, action: "launch", ready: ready?.report, on: route.device)
+            : AppTarget.launchLine(verb, launch, ready: ready?.line)
+        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch), [ready?.line]), console: .current)
+        try await LaunchReadyOption.finish(ready, on: route)
     }
 }

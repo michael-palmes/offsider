@@ -346,6 +346,7 @@ SIMULATOR_SUITES=(
     "VerifyTests"
     "AppExitE2ETests"
     "WaitSettleE2ETests"
+    "SlideInE2ETests"
 )
 ANDROID_SUITES=(
     "AndroidListDevicesTests"
@@ -398,6 +399,7 @@ RN_SUITES=(
     "ReactNativeGapFillTests"
     "ReactNativeGotchaTests"
     "ReactNativeSettleTests"
+    "ReactNativeSlideInTests"
     "ReactNativeDisabledTargetTests"
     "ReactNativeVerifyHoldTests"
     "ReactNativeLoginTests"

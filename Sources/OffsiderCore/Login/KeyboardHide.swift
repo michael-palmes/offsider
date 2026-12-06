@@ -113,6 +113,13 @@ public enum KeyboardHide {
         [.group, .other].contains(node.role) && node.normalizedLabel == nil && node.normalizedID == nil
     }
 
+    /// Whether a touch the hit-test says reaches `hit` lands on nothing the app acts on: the window or an unlabelled layer, never a control, field, text or row, any of which can open something.
+    public static func landsOnNothing(_ hit: UINode?) -> Bool {
+        guard let hit else { return false }
+        if [.application, .window].contains(hit.role) { return true }
+        return isPassThrough(hit) && !hit.isActionable && hit.role != .keyboard
+    }
+
     /// The next spot `--tap-outside` tries: empty space clear of every text field, of the keys and of `tried`.
     public static func outsidePoint(in tree: UITree, tried: [UIPoint]) -> UIPoint? {
         let fields = tree.roots.flatMap { $0.flattened() }.filter(\.role.isTextInput).compactMap(\.frame)

@@ -225,7 +225,20 @@ public enum AppReport {
         return UntrustedPaths.marked(document, infoUntrusted).rendered(compact: true)
     }
 
-    public static func launch(_ launch: AppLaunch, action: String, url: String? = nil, on device: DeviceID) -> String {
+    /// `--wait-for`'s result: the element's id, whether it showed and held still in time, and how long the wait took.
+    public struct Ready: Equatable, Sendable {
+        public let id: String
+        public let met: Bool
+        public let milliseconds: Int
+
+        public init(id: String, met: Bool, milliseconds: Int) {
+            self.id = id
+            self.met = met
+            self.milliseconds = milliseconds
+        }
+    }
+
+    public static func launch(_ launch: AppLaunch, action: String, url: String? = nil, ready: Ready? = nil, on device: DeviceID) -> String {
         var members = header(action, app: launch.app, device: device)
         if let url {
             members.append(("url", .string(url)))
@@ -239,6 +252,9 @@ public enum AppReport {
             ("launchState", .optional(launch.launchState) { .string($0) }),
             ("pid", .optional(launch.pid) { .integer($0) }),
         ]
+        if let ready {
+            members.append(("ready", .object([("id", .string(ready.id)), ("met", .bool(ready.met)), ("milliseconds", .integer(ready.milliseconds))])))
+        }
         return OrderedJSON.object(members).rendered(compact: true)
     }
 

@@ -120,7 +120,7 @@ struct BatchReadStepTests {
             context: context, session: backend.session, continueOnError: false, output: output, logger: OffsiderLogger()
         )
 
-        #expect(armedOnRead == [true, true])
+        #expect(armedOnRead == [true, true, true], "the wait reads once more to see the element hold still")
         #expect(!watchdog.isArmed)
     }
 
@@ -348,7 +348,7 @@ struct BatchReadStepTests {
 
         try await Self.run(["wait --id open --timeout 2 --poll-interval 0.05", "tap --id open"], on: backend, captured: captured)
 
-        #expect(readsAtTap == 2)
+        #expect(readsAtTap == 3, "the wait reads once more to see the element hold still")
         #expect(backend.session.calls == [.perform(.tapAt(x: 195, y: 122))])
     }
 

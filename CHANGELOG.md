@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
+- `app launch --wait-for <id>` and `app open --wait-for <id>` wait, within `--timeout` (default 10 s), until that element is on screen and holds still, so one call replaces a launch and a `wait`. The line adds `Ready: --id '<id>' on screen after 1.2 s` (`ready` in `--json`); when it does not show in time the app is still launched and the command exits 5 with the reason.
+- `wait --no-settle` passes a selector wait on the first read that finds the element, as before this release.
+
+### Changed
+
+- A selector `wait` for an element to show now passes only once the element holds still: it reads again 100 ms after the read that found it and passes when both agree within 1 pt. A page that slides in well after the tap that asked for it was met mid-slide, so the next tap went to where the element had been. It costs one read on a still screen; one that keeps moving times out with `on screen but still moving`, naming `--no-settle`. `--timeout 0` still answers on its one read, and `--gone` is unchanged.
+- Selector `tap`, `slider`, `type --into-id` and batch tap steps read once more 50 ms after the first when the last input was 500 ms or more ago, and while the target moves wait until two reads agree, as they already did after a recent input. That read is skipped when the cached tree already had the target in the same place, and `--no-settle` skips it. `tap --verify` now also waits for a moving target to stop before it taps, rather than taking its second read.
+- `keyboard hide` on an iOS simulator whose keyboard has no hide key or Done bar, or whose own way out left it up, now taps empty space, as `--tap-outside` does, with one note on stderr. Each point is hit-tested first, so it taps only the window or an empty unlabelled group, never a control, text or field; it sends no drag, and skips the fallback while a sheet or page lies over another screen. With no safe point it still exits 1 with nothing sent. `--tap-outside` on a simulator hit-tests its taps the same way.
 
 ### Fixed
 

@@ -18,10 +18,13 @@ struct AppOpenCommand: AsyncParsableCommand {
         file:, content:, javascript: and data: schemes. On Android and a simulator, a link the app has no screen for, \
         or that lands on a chooser or another app, exits 1 with link_not_handled. On an iPhone or iPad exit 0 means \
         only that the link was delivered, as iOS does not say more, so `wait` for the screen. --restart stops the app \
-        first, for a cold-start link; Android checks the link first, so a link it knows no screen for stops nothing.
+        first, for a cold-start link; Android checks the link first, so a link it knows no screen for stops nothing. \
+        --wait-for <id> then waits, as `wait --id` does, until that element is on screen and holds still, within \
+        --timeout (default 10 s), and exits 5 if it never does.
 
-        Example:
+        Examples:
           offsider app open 'https://example.com/offer?id=7&ref=push' --app com.example.app --device DEVICE_ID
+          offsider app open 'myapp://offer/7' --restart --wait-for offer-title --app com.example.app --device DEVICE_ID
         """
     )
 
@@ -33,6 +36,9 @@ struct AppOpenCommand: AsyncParsableCommand {
 
     @Flag(help: "Stop the app first, so the link opens it cold.")
     var restart = false
+
+    @OptionGroup
+    var readyOption: LaunchReadyOption
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
     var json = false
@@ -58,12 +64,16 @@ struct AppOpenCommand: AsyncParsableCommand {
             return try await backend.openLink(url, in: app, restart: restart, on: id)
         }
         await DeviceActivityLedger.current.recordInput(on: route.device)
+        let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let verb = Self.verb(launch)
-        let text = json ? AppReport.launch(launch, action: "open", url: url, on: route.device) : AppTarget.launchLine(verb, launch)
-        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch)), console: .current)
-        if launch.linkHandled == nil {
+        let text = json
+            ? AppReport.launch(launch, action: "open", url: url, ready: ready?.report, on: route.device)
+            : AppTarget.launchLine(verb, launch, ready: ready?.line)
+        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch), [ready?.line]), console: .current)
+        if launch.linkHandled == nil, ready == nil {
             Console.current.notice(.note("iOS does not say if a screen took the link. Check with `offsider describe-ui --device \(route.device.rawValue)`."))
         }
+        try await LaunchReadyOption.finish(ready, on: route)
     }
 
     /// Says only what the platform showed: a delivered link is not an opened screen.
