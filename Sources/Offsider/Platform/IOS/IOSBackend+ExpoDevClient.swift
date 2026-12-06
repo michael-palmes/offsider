@@ -118,3 +118,17 @@ extension IOSBackend: ReactNativeDevMenuOpening {
         try await shake(id)
     }
 }
+
+extension IOSBackend: AppPreferenceReading {
+    /// AsyncStorage key names from the app's data container; iOS has no shared_prefs, so `files` is always empty.
+    func appPreferences(_ app: String, on id: DeviceID) async throws -> AppPreferences {
+        let bundleID = try ExpoDevClient.validate(appID: app)
+        guard let data = try await Self.appContainer(udid: id.rawValue, bundleID: bundleID, kind: "data") else {
+            throw AppLifecycleError(.notInstalled, "\(bundleID) is not installed on simulator \(id.rawValue). Install it with `offsider app install <path/to/App.app> --device \(id.rawValue)`, then retry.")
+        }
+        guard data.contains("/CoreSimulator/Devices/\(id.rawValue)/") else {
+            throw AppLifecycleError(.failed, "simctl named a data folder for \(bundleID) outside simulator \(id.rawValue), so Offsider read nothing.")
+        }
+        return AppPreferences(app: bundleID, files: [], asyncStorage: SimulatorAsyncStorage.read(container: data, bundleID: bundleID))
+    }
+}

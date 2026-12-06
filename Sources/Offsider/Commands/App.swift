@@ -10,7 +10,7 @@ struct AppCommand: AsyncParsableCommand {
         Each action names one app (--app, else offsider.login.json's bundleId or package, else a physical device's only \
         pinned app) and reaches nothing else on the device. On a physical device the app must be one its allowance \
         permits: browsers, home screens, system apps and apps managed policy denies are refused (app_not_allowed). \
-        info and prefs only read; the others lock the device like input. clear, prefs and broadcast are Android only. install \
+        info and prefs only read; the others lock the device like input. clear and broadcast are Android only. install \
         takes an .apk on Android and a built .app on an iPhone, iPad or simulator; on a physical device, install and \
         uninstall also need the app pinned by name, or a test device.
 

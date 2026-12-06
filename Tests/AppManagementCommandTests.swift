@@ -135,11 +135,11 @@ struct AppManagementCommandTests {
         #expect(texts.count == 2 && texts[0].contains("RKStorage") && texts[1].contains("1 key name"))
     }
 
-    @Test("a simulator or an iPhone is told prefs and broadcast are Android only, before any stack starts")
+    @Test("a simulator or an iPhone is told broadcast is Android only, before any stack starts")
     func androidOnly() {
-        let simulator = #expect(throws: CLIError.self) { try AppManagementSupport.requireAndroid("00000000-0000-0000-0000-000000000001", command: "app prefs") }
+        let simulator = #expect(throws: CLIError.self) { try AppManagementSupport.requireAndroid("00000000-0000-0000-0000-000000000001", command: "app broadcast") }
         #expect(simulator?.reason == .notSupported)
-        #expect(simulator?.errorDescription?.contains("app prefs is Android only") == true)
+        #expect(simulator?.errorDescription?.contains("app broadcast is Android only") == true)
         #expect(simulator?.errorDescription?.contains("sleep") == false)
     }
 

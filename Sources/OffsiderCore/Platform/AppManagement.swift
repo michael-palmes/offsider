@@ -2,12 +2,17 @@ import Foundation
 
 /// Optional capability: installing an APK, removing an app, reading its preference names and sending a broadcast to it. Android only; `AppBundleManaging` installs on iOS.
 @MainActor
-public protocol AppManaging: DeviceBackend {
+public protocol AppManaging: AppPreferenceReading {
     /// Streams the APK with `app` as the package it must declare, which the device enforces too.
     func installApp(_ file: ApkFile, as app: String, on id: DeviceID) async throws -> AppInstall
     func uninstallApp(_ app: String, on id: DeviceID) async throws -> AppUninstall
-    func appPreferences(_ app: String, on id: DeviceID) async throws -> AppPreferences
     func sendBroadcast(_ action: String, receiver: String?, to app: String, on id: DeviceID) async throws -> AppBroadcast
+}
+
+/// Optional capability: an app's preference and AsyncStorage key names, never a value. Android, and AsyncStorage keys on an iOS simulator.
+@MainActor
+public protocol AppPreferenceReading: DeviceBackend {
+    func appPreferences(_ app: String, on id: DeviceID) async throws -> AppPreferences
 }
 
 /// Optional capability: clearing one app's data and caches, as a fresh install has it. Android only.
