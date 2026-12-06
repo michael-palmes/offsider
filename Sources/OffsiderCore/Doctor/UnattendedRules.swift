@@ -393,7 +393,10 @@ public enum UnattendedRules {
             "offsider lease set --device \(held.key) --label \(DeviceLeaseRules.shellQuoted(label)) --ttl \(ttl)"
         }
         guard let lease = held.lease else {
-            add(.unattendedLease, .warn, "\(held.key): not leased, so another session may take it mid run", longer, setCommand(facts.sessionLabel ?? "unattended run"))
+            let label = facts.sessionLabel ?? "unattended run"
+            let owned = facts.sessionLabel == nil
+                ? "Set \(DeviceLeaseRules.sessionVariable)=\(DeviceLeaseRules.shellQuoted(label)) in the run's environment too, so its commands own and renew the lease." : longer
+            add(.unattendedLease, .warn, "\(held.key): not leased, so another session may take it mid run", owned, setCommand(label))
             return
         }
         let label = "'\(lease.label)'"

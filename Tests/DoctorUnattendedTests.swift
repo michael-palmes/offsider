@@ -352,6 +352,10 @@ struct DoctorUnattendedTests {
         #expect(Self.statuses(free, .unattendedLease) == [.warn])
         #expect(free.steps == ["offsider lease set --device Offsider_E2E --label 'night run' --ttl 480"])
 
+        let unnamed = Self.leaseOutcome([UnattendedFacts.Lease(platform: .android, key: "Offsider_E2E", lease: nil, mine: false)])
+        #expect(unnamed.steps == ["offsider lease set --device Offsider_E2E --label 'unattended run' --ttl 480"])
+        #expect(unnamed.checks.first { $0.id == .unattendedLease }?.hint == "Set OFFSIDER_LEASE='unattended run' in the run's environment too, so its commands own and renew the lease.")
+
         let other = Self.leaseOutcome([UnattendedFacts.Lease(platform: .android, key: "Offsider_E2E", lease: Self.lease("theirs", endsIn: 600), mine: false)])
         #expect(Self.statuses(other, .unattendedLease) == [.warn])
         #expect(other.steps.isEmpty)
