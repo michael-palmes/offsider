@@ -124,6 +124,7 @@ enum HIDBroker {
         let endpoint = try endpointPath(simulatorUDID: simulatorUDID)
         let boot = try currentBootIdentity(simulatorUDID: simulatorUDID)
         let session = try await HIDInteractor.makeSession(for: simulatorUDID, logger: logger)
+        SimulatorOrientationReader.servesOrientation = true
         let listener: Int32
         do {
             // Only the lifetime lock's holder listens, so a socket left at the path is a dead broker's.
@@ -146,6 +147,7 @@ enum HIDBroker {
             endpoint: endpoint,
             sink: .live(session, logger: logger),
             accessibility: accessibility,
+            orientation: { screenID in await SimulatorOrientationReader.rawOrientation(simulatorUDID: simulatorUDID, screenID: screenID, logger: logger) },
             isCurrentBoot: { bootIdentity(processIdentifier: boot.processIdentifier) == boot },
             admits: { admitsPeer($0, requirement: requirement, log: log) },
             idleSeconds: SimulatorSessionSettings.idleSeconds(ProcessInfo.processInfo.environment),
