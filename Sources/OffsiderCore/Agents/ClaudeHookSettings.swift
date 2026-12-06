@@ -3,7 +3,7 @@ import Foundation
 /// The `Bash` PreToolUse group `offsider init` keeps in Claude Code's settings, one `if` filter per entry so other commands start no process.
 public enum ClaudeHookSettings {
     public static let subcommand = "agent-hook claude"
-    /// Seconds; past it Claude Code goes on as if there were no hook, and Offsider's own gates still hold.
+    /// Seconds; past it Claude Code goes on as if there were no hook, or refuses the call behind a `blockingFilters` entry.
     public static let timeout = 10
 
     /// One per entry: Claude Code takes a single rule in each `if`. `* adb *` and `* devicectl *` reach a raw tool behind `env` or `sudo`.
