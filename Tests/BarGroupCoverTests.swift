@@ -50,6 +50,10 @@ struct BarGroupCoverTests {
         try #require(tree.roots.flatMap { $0.flattened() }.first { $0.id == id })
     }
 
+    static func inBars(_ point: UIPoint) -> Bool {
+        point.y <= 106 || point.y >= 791
+    }
+
     static func hit(_ tree: UITree, answering answer: @escaping (UIPoint) -> UINode?) -> HitTestingFakeBackend {
         let backend = HitTestingFakeBackend(trees: [tree])
         backend.hits = answer
@@ -62,14 +66,16 @@ struct BarGroupCoverTests {
     func strips() throws {
         let strips = try #require(BarGroup.strips(of: Self.toolbar(), viewport: Self.viewport))
         #expect(strips == [FakeUI.frame(0, 0, 402, 106), FakeUI.frame(0, 791, 402, 83)])
-        #expect(!BarGroup.draws(Self.toolbar(), at: UIPoint(x: 201, y: 322), viewport: Self.viewport))
-        #expect(BarGroup.draws(Self.toolbar(), at: UIPoint(x: 201, y: 822), viewport: Self.viewport))
 
         var wrapped = Self.toolbar()
         wrapped.children = [FakeUI.node(.group, frame: Self.viewport, children: wrapped.children)]
         #expect(BarGroup.strips(of: wrapped, viewport: Self.viewport) == strips)
         wrapped.children = [FakeUI.node(.group, frame: Self.viewport)]
         #expect(BarGroup.strips(of: wrapped, viewport: Self.viewport) == nil, "an empty wrapper holds no bar")
+
+        var backdrop = Self.toolbar()
+        backdrop.children.append(FakeUI.node(.image, frame: Self.viewport))
+        #expect(BarGroup.strips(of: backdrop, viewport: Self.viewport) == nil, "an empty screen-sized view may be an opaque backdrop")
     }
 
     @Test("a group with anything between its bars, a page with a label low on it, one short of the screen's edges or an Android view is no bar group")
@@ -159,7 +165,7 @@ struct BarGroupCoverTests {
     func taps() async throws {
         let toolbar = Self.toolbar()
         let backend = Self.hit(Self.toolbarScreen()) { point in
-            BarGroup.draws(toolbar, at: point, viewport: Self.viewport) ? toolbar : FakeUI.node(.button, id: "toolbar-cover-row-2", label: "Row 2", frame: Self.rowFrame)
+            Self.inBars(point) ? toolbar : FakeUI.node(.button, id: "toolbar-cover-row-2", label: "Row 2", frame: Self.rowFrame)
         }
         try await OnScreenRuleTests.tap(["--id", "toolbar-cover-row-2"], on: backend)
         #expect(backend.session.calls.count == 1)
@@ -187,7 +193,7 @@ struct BarGroupCoverTests {
         tree.roots[0].children[0].children[0].children[3].frame = FakeUI.frame(0, 770, 402, 44)
         let toolbar = Self.toolbar()
         let backend = Self.hit(tree) { point in
-            BarGroup.draws(toolbar, at: point, viewport: Self.viewport) ? toolbar : FakeUI.node(.button, id: "toolbar-cover-row-12", label: "Row 12", frame: FakeUI.frame(0, 770, 402, 44))
+            Self.inBars(point) ? toolbar : FakeUI.node(.button, id: "toolbar-cover-row-12", label: "Row 12", frame: FakeUI.frame(0, 770, 402, 44))
         }
         try await OnScreenRuleTests.tap(["--id", "toolbar-cover-row-12"], on: backend)
         #expect(backend.session.calls.count == 1)

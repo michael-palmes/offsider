@@ -41,19 +41,13 @@ public enum BarGroup {
         strips(of: node, viewport: viewport) != nil
     }
 
-    /// True when `node` draws at `point`: inside one of its bars for a bar group, else anywhere in its frame.
-    public static func draws(_ node: UINode, at point: UIPoint, viewport: UIFrame) -> Bool {
-        guard let strips = strips(of: node, viewport: viewport) else { return node.frame?.contains(point) == true }
-        return strips.contains { $0.contains(point) }
-    }
-
     private static func isToolbar(_ node: UINode) -> Bool {
         [node.label, node.id, node.native.typeName].contains { $0?.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("toolbar") == .orderedSame }
     }
 
-    /// An unlabelled, unpressable view the size of the screen, as SwiftUI nests around a toolbar's items: what it holds is judged, not its frame.
+    /// An unlabelled, unpressable view the size of the screen holding other views, as SwiftUI nests around a toolbar's items: what it holds is judged, not its frame; an empty one may be a backdrop.
     private static func isWrapper(_ node: UINode, drawn: UIFrame, viewport: UIFrame) -> Bool {
-        !node.isTelling && !excludedRoles.contains(node.role) && drawn.width * drawn.height >= 0.8 * viewport.width * viewport.height
+        !node.isTelling && !node.children.isEmpty && !excludedRoles.contains(node.role) && drawn.width * drawn.height >= 0.8 * viewport.width * viewport.height
     }
 
     private static let excludedRoles: Set<UIRole> = [.application, .window, .scrollView, .list, .keyboard]
