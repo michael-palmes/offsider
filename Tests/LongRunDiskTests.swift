@@ -139,6 +139,23 @@ struct LongRunDiskTests {
         #expect((try? fm.destinationOfSymbolicLink(atPath: link)) == fresh)
     }
 
+    @Test("a capture scans the captures folder at most once an hour")
+    func capturesPruneThrottled() throws {
+        let folder = try makePrivateLockRoot()
+        let fm = FileManager.default
+        let old = (folder as NSString).appendingPathComponent("Screenshot old.png")
+        func plant() throws {
+            try RunFolder.writeNew(Data("x".utf8), toPath: old)
+            try fm.setAttributes([.modificationDate: Self.now.addingTimeInterval(-90_000)], ofItemAtPath: old)
+        }
+        try plant()
+        #expect(CapturesFolder.pruneIfDue(folder, now: Self.now) == 1)
+        try plant()
+        #expect(CapturesFolder.pruneIfDue(folder, now: Self.now.addingTimeInterval(600)) == 0)
+        #expect(fm.fileExists(atPath: old))
+        #expect(CapturesFolder.pruneIfDue(folder, now: Self.now.addingTimeInterval(3_700)) == 1)
+    }
+
     @Test("free space is read from the nearest existing folder, and shown as Finder's decimal gigabytes")
     func freeSpace() throws {
         let root = try makePrivateLockRoot()

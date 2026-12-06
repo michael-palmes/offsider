@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Run files are numbered with four digits (`0001-screenshot-14.03.22.png`), so a long run still sorts by name; a folder started by an older version continues its numbering.
 - `run status` with no live run names why the last one ended, in its first line.
 - `doctor --unattended` passes `unattended.variable` as queued only while an evidence run records, and warns otherwise.
-- The private `captures/` folder no longer grows without end: each capture that writes there first deletes its files over a day old.
+- The private `captures/` folder no longer grows without end: a capture that writes there deletes its files over a day old, checking at most once an hour.
 
 ### Fixed
 

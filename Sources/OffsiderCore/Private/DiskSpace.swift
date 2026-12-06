@@ -63,6 +63,26 @@ public enum DiskSpace {
 /// The private `captures/` folder, where unnamed captures from a git checkout go: files there are kept for a day.
 public enum CapturesFolder {
     public static let keepFor: TimeInterval = 86_400
+    /// How often `pruneIfDue` scans, so a capture does not list the folder every time.
+    public static let pruneEvery: TimeInterval = 3_600
+    static let stampName = ".pruned"
+
+    /// `prune`, at most once per `pruneEvery`, marked by a stamp file in the folder; returns how many it removed.
+    @discardableResult
+    public static func pruneIfDue(_ directory: String, now: Date = Date(), uid: uid_t = getuid()) -> Int {
+        let stamp = (directory as NSString).appendingPathComponent(stampName)
+        var info = stat()
+        let statted = unsafe lstat(stamp, &info)
+        let fresh = statted == 0 && (info.st_mode & S_IFMT) == S_IFREG && now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) < pruneEvery
+        guard !fresh else { return 0 }
+        unsafe unlink(stamp)
+        let descriptor = unsafe open(stamp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        if descriptor >= 0 {
+            close(descriptor)
+            try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: stamp)
+        }
+        return prune(directory, now: now, uid: uid)
+    }
 
     /// Removes this user's regular files in `directory` last changed before `now - keepFor`; links, folders and others' files stay. Returns how many it removed.
     @discardableResult

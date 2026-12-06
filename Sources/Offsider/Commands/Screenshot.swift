@@ -417,7 +417,7 @@ struct Screenshot: AsyncParsableCommand {
         }
         if let token, runFile != nil, (result.pixels?.changedPixels ?? 0) > 0, let diffPath = try recorder.diffPath(token) {
             do {
-                try RunFolder.writeNew(ScreenImage.encode(diffImage, as: .png), toPath: diffPath)
+                try RunFolder.writeNew(ScreenImage.encode(diffImage, as: .png), toPath: diffPath, free: DiskSpace.free)
             } catch {
                 recorder.update(token) { $0.diff = nil }
                 let reason = TerminalText.line(error.localizedDescription)
@@ -434,7 +434,7 @@ struct Screenshot: AsyncParsableCommand {
         currentDirectory: String = FileManager.default.currentDirectoryPath,
         captures: () throws -> String = {
             let folder = try OffsiderPrivateDirectory.ensureSubdirectory(OffsiderPrivateDirectory.capturesDirectoryName)
-            CapturesFolder.prune(folder)
+            CapturesFolder.pruneIfDue(folder)
             return folder
         }
     ) throws -> String? {
@@ -486,7 +486,7 @@ struct Screenshot: AsyncParsableCommand {
     private static func writeRunCopy(_ encoded: Data, format: ImageFormat, token: EvidenceRecorder.Token, recorder: EvidenceRecorder, otherCopy: String?) throws -> String? {
         do {
             let runPath = try recorder.reserveFile(token, extension: format.fileExtension)
-            try RunFolder.writeNew(encoded, toPath: runPath)
+            try RunFolder.writeNew(encoded, toPath: runPath, free: DiskSpace.free)
             return runPath
         } catch {
             recorder.update(token) { $0.file = nil }

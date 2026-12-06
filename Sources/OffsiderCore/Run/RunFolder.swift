@@ -211,8 +211,8 @@ public struct RunFolder: Equatable, Sendable {
         return descriptor
     }
 
-    /// Writes a new run file through `createNew`, once the disk has room for it.
-    public static func writeNew(_ data: Data, toPath target: String, free: (String) -> Int64? = DiskSpace.free) throws {
+    /// Writes a new run file through `createNew`; with `free`, only once the disk has room for a capture.
+    public static func writeNew(_ data: Data, toPath target: String, free: ((String) -> Int64?)? = nil) throws {
         try writeNew(data, toPath: target, free: free, write: systemWrite)
     }
 
@@ -224,8 +224,8 @@ public struct RunFolder: Equatable, Sendable {
         return (count, count < 0 ? errno : 0)
     }
 
-    static func writeNew(_ data: Data, toPath target: String, free: (String) -> Int64?, write: Writer) throws {
-        try DiskSpace.requireRoom(at: target, free: free)
+    static func writeNew(_ data: Data, toPath target: String, free: ((String) -> Int64?)?, write: Writer) throws {
+        if let free { try DiskSpace.requireRoom(at: target, free: free) }
         let descriptor = try createNew(target)
         defer { Darwin.close(descriptor) }
         if let code = writeAll(data, to: descriptor, write: write) {
