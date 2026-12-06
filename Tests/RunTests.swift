@@ -1200,7 +1200,7 @@ struct RunTests {
         #expect(started.stdout.contains(#""masks":{"secure":true,"emails":true,"ids":[]}"#))
 
         let stopped = try await TestHelpers.runOffsiderCommandSeparated("run stop --summary --json", environment: ["OFFSIDER_RUN": dir])
-        #expect(stopped.stdout.hasPrefix(#"{"version":1,"dir":"\#(dir)","label":"PR 1""#))
+        #expect(stopped.stdout.hasPrefix(#"{"ok":true,"version":1,"dir":"\#(dir)","label":"PR 1""#))
         let none = try await TestHelpers.runOffsiderCommandSeparated("run stop")
         #expect(none.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "No run is active.")
         #expect(none.exitCode == 0)

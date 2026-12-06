@@ -627,7 +627,7 @@ enum UnmaskedConsent {
     static func require(profile: OutputProfile = .gated) throws {
         try CLIError.requireManaged(.forceMasks, outcome: managedOutcome)
         guard profile == .agent, !confirmed else { return }
-        throw CLIError.personRequired(refusal)
+        throw CLIError.personRequired(refusal, ask: PersonPresence.terminalAsk())
     }
 
     /// For an agent: a terminal on standard input, then Touch ID or the password; refused without either.
@@ -639,7 +639,7 @@ enum UnmaskedConsent {
     static func confirm(reason: String, refusal: String, profile: OutputProfile = .gated) async throws {
         try CLIError.requireManaged(.forceMasks, outcome: managedOutcome)
         guard profile == .agent, !confirmed else { return }
-        guard PersonPresence.terminal() else { throw CLIError.personRequired(refusal) }
+        guard PersonPresence.terminal() else { throw CLIError.personRequired(refusal, ask: PersonPresence.terminalAsk()) }
         try await PersonPresence.confirm(reason: reason)
         confirmed = true
     }

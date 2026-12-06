@@ -262,7 +262,7 @@ struct SimulatorHomePressTests {
         #expect(result.err == ["✓ Home button verified: SpringBoard is in front, attempt 1 of 1"])
         #expect(result.keys == 1)
         let json = result.out.joined()
-        #expect(json.contains(#""verified": true"#))
+        #expect(json.contains(#""verified":true"#))
         #expect(json.contains("activity"))
     }
 

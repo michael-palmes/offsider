@@ -63,6 +63,7 @@ public struct RunTimeline: Equatable, Sendable {
         if let fields = entry.fields, !fields.isEmpty { notes.append(fields.map { "\($0.field) \($0.state == "filled" ? "filled" : "not filled")" }.joined(separator: ", ")) }
         if entry.command == "biometric", let action = entry.args?.lazy.compactMap(BiometricAction.parse).first { notes.append(action.rawValue) }
         if let enrolled = entry.enrolled { notes.append(enrolled ? "enrolled" : "not enrolled") }
+        if entry.event == RunManifestLine.resumedEvent { notes.append("taken over by a new session") }
         return notes
     }
 
@@ -101,10 +102,12 @@ public struct RunStatusEntry: Equatable, Sendable {
     public let personSteps: Int
     /// Empty for a run that records every device no other run names.
     public let devices: [RunDevice]
+    /// Each device of a live run (for a run of every device, each its manifest names), with when anything last read or drove it.
+    public let activity: [RunDeviceActivity]
 
     public init(
         dir: String, label: String?, startedAt: Date, owner: ProcessIdentity?, files: Int, endedBy: String? = nil, expires: Date? = nil, personSteps: Int = 0,
-        devices: [RunDevice] = []
+        devices: [RunDevice] = [], activity: [RunDeviceActivity] = []
     ) {
         self.dir = dir
         self.label = label
@@ -115,6 +118,7 @@ public struct RunStatusEntry: Equatable, Sendable {
         self.expires = expires
         self.personSteps = personSteps
         self.devices = devices
+        self.activity = activity
     }
 
     func json(timeZone: TimeZone) -> OrderedJSON {
@@ -128,6 +132,7 @@ public struct RunStatusEntry: Equatable, Sendable {
             ("endedBy", .optional(endedBy, OrderedJSON.string)),
             ("expires", .optional(expires) { .string(RunClock.iso($0, timeZone: timeZone)) }),
             ("personSteps", .integer(personSteps)),
+            ("activity", .array(activity.map { $0.json(timeZone: timeZone) })),
         ])
     }
 
@@ -149,7 +154,8 @@ public struct RunStatusEntry: Equatable, Sendable {
         }
         let owner = self.owner.map { " (\($0.name) \($0.pid))" } ?? ""
         let until = expires.map { ", expires \(RunClock.iso($0, timeZone: timeZone))" } ?? ""
-        return "\(name) in \(dir)\(RunDevice.phrase(devices)) since \(RunClock.clock(startedAt, separator: ":", timeZone: timeZone)): \(RunTimeline.count(files, "file"))\(queued)\(owner)\(until)"
+        let idle = activity.isEmpty ? "" : "; " + activity.map(\.text).joined(separator: ", ")
+        return "\(name) in \(dir)\(RunDevice.phrase(devices)) since \(RunClock.clock(startedAt, separator: ":", timeZone: timeZone)): \(RunTimeline.count(files, "file"))\(queued)\(owner)\(until)\(idle)"
     }
 
     static func reason(_ endedBy: String) -> String {
@@ -161,9 +167,38 @@ public struct RunStatusEntry: Equatable, Sendable {
     }
 }
 
+/// When a run's device last had a capture or a command that read or drove it, and how long it has been idle since.
+public struct RunDeviceActivity: Equatable, Sendable {
+    public let device: RunDevice
+    /// Nil when nothing has touched it since its run started, as far as Offsider can tell.
+    public let lastActiveAt: Date?
+    public let idleSeconds: Int?
+
+    public init(device: RunDevice, lastActiveAt: Date?, now: Date) {
+        self.device = device
+        self.lastActiveAt = lastActiveAt
+        idleSeconds = lastActiveAt.map { max(0, Int(now.timeIntervalSince($0).rounded(.down))) }
+    }
+
+    /// `emulator-5554 idle 3 min 2 s`, or `emulator-5554 not used yet`.
+    var text: String {
+        guard let lastActiveAt, let idleSeconds else { return "\(device.id) not used yet" }
+        return "\(device.id) idle \(RunClock.duration(from: lastActiveAt, to: lastActiveAt.addingTimeInterval(TimeInterval(idleSeconds))))"
+    }
+
+    func json(timeZone: TimeZone) -> OrderedJSON {
+        .object([
+            ("id", .string(device.id)),
+            ("platform", .string(device.platform.rawValue)),
+            ("lastActiveAt", .optional(lastActiveAt) { .string(RunClock.iso($0, timeZone: timeZone)) }),
+            ("idleSeconds", .optional(idleSeconds, OrderedJSON.integer)),
+        ])
+    }
+}
+
 extension RunState {
     /// What `run start --json` prints: `{"version":1,"dir","label","startedAt","next","continued","masks":{…}}`.
-    public func startJSONLine(dir: String, continued: Bool, timeZone: TimeZone = .current) -> String {
+    public func startJSONLine(dir: String, continued: Bool, tookOver: Bool = false, timeZone: TimeZone = .current) -> String {
         OrderedJSON.object([
             ("version", .integer(1)),
             ("dir", .string(dir)),
@@ -177,8 +212,8 @@ extension RunState {
                 ("secure", .bool(masks.secure)),
                 ("emails", .bool(masks.emails)),
                 ("ids", .array(masks.ids.map(OrderedJSON.string))),
-            ])),
-        ]).rendered(compact: true)
+            ] + (masks.fileList.isEmpty ? [] : [("files", .array(masks.fileList.map(OrderedJSON.string)))]))),
+        ] + (tookOver ? [("tookOver", .bool(true))] : [])).rendered(compact: true)
     }
 
     /// `{"version":1,"active":false}`, for `run stop --json` when no run is active.

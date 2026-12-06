@@ -239,7 +239,7 @@ struct ElementSelectorOptions: ParsableArguments {
     }
 
     /// Plain text reads disabled inside a disabled control, since a touch on it goes to that control; a control answers for itself.
-    private static func withEnabledState(_ node: UINode, in roots: [UINode]) -> UINode {
+    static func withEnabledState(_ node: UINode, in roots: [UINode]) -> UINode {
         guard !node.isActionable, node.enabled != false,
               AccessibilityTargetResolver.ancestorsOf(node, in: roots).contains(where: { $0.isActionable && $0.enabled == false }) else { return node }
         var disabled = node
