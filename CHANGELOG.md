@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
+- `offsider guide long-runs`: a test session of hours with nobody at the Mac, as Offsider runs it today. Before the person leaves, `doctor --unattended` and its `beforeYouLeave` until it is empty; one lease and one evidence run per device; one plain call per step with `--deadline`, `OFFSIDER_UNATTENDED=1` in the run's environment, and every `person_required` recorded and skipped; `wake --unlock` once; and `run status`, `run stop` and `session stop --shutdown --release-lease` at the end.
 
 ### Changed
 
