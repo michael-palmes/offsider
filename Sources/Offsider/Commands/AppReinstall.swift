@@ -28,16 +28,19 @@ enum AppReinstall {
 
     /// An emulator or a test device; a phone in personal use is refused before anything is sent, as its data is its owner's.
     @MainActor
-    static func requireTestDevice(_ route: DeviceRouter.Route, gate: DevicePolicyGate = .current) throws {
+    static func requireTestDevice(
+        _ route: DeviceRouter.Route, action: String = "--reinstall", why: String = "deletes an app's data", otherwise: String = " Run the same command without --reinstall.",
+        gate: DevicePolicyGate = .current
+    ) throws {
         guard let allowance = route.allowance else { return }
         let policy = gate.policy()
         guard !policy.drivesWhole(allowance) else { return }
         let device = route.device.rawValue
         if let off = policy.testDeviceOff(allowance) {
-            throw CLIError(errorDescription: "\(device) is a test device, but \(off), so --reinstall is refused and nothing was sent. Ask the administrator of this Mac.", reason: .notSupported)
+            throw CLIError(errorDescription: "\(device) is a test device, but \(off), so \(action) is refused and nothing was sent. Ask the administrator of this Mac.", reason: .notSupported)
         }
         throw CLIError(
-            errorDescription: "\(device) is in personal use, not a test device, and --reinstall deletes an app's data, so it runs only on an emulator or a test device. Nothing was sent. Run the same command without --reinstall.",
+            errorDescription: "\(device) is in personal use, not a test device, and \(action) \(why), so it runs only on an emulator or a test device. Nothing was sent.\(otherwise)",
             reason: .notSupported, hint: "offsider devices status"
         )
     }
