@@ -11,11 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
 
 - `doctor --unattended --device <id>` (repeatable) checks only the devices a run will use, and `unattended.lease` checks each one's lease lasts the window: one that ends inside it fails with the `offsider lease set --ttl` command that covers it, unless `OFFSIDER_LEASE` names its label, since commands under that label now renew it.
-- `run stop --all` lists every entry; `run stop --summary` now prints the counts first and the latest 20 entries, saying how many earlier ones the manifest holds, and `--json` adds `entriesTotal`, `unrecordedTotal` and `manifestTruncated`.
+- `run stop --all`, with `--summary` or `--json`, lists every entry of the run.
 - `disk_full`: a screenshot or run file is refused when its disk has under 2 GB free, and a device lock on a full disk says so instead of a raw error.
 
 ### Changed
 
+- `run stop --summary` prints the counts first, then the latest 20 entries, saying how many earlier ones the manifest holds. `run stop --json` now lists only the latest 20 entries too, and adds `entriesTotal`, `unrecordedTotal` and `manifestTruncated`; a script that reads every entry from it needs `--all`.
 - A command under `--lease` or `OFFSIDER_LEASE` renews that label's live leases by their own TTL once under an hour is left, so a run of many hours keeps its devices. `doctor` and `lease` never renew.
 - Run files are numbered with four digits (`0001-screenshot-14.03.22.png`), so a long run still sorts by name; a folder started by an older version continues its numbering.
 - `run status` with no live run names why the last one ended, in its first line.
