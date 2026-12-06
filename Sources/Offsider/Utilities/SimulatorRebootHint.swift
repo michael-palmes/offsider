@@ -1,0 +1,68 @@
+import Darwin
+import Foundation
+import OffsiderCore
+
+/// Reboot once, then doctor: remembers, per simulator, the boot the first reboot hint was given on.
+struct SimulatorRebootHint {
+    var root: String = OffsiderPrivateDirectory.root
+    var now: () -> Date = Date.init
+    var currentBoot: (String) -> SimulatorBootStamp? = { udid in
+        (try? HIDBroker.currentBootIdentity(simulatorUDID: udid)).map(Self.stamp)
+    }
+
+    static func stamp(_ identity: HIDBrokerBootIdentity) -> SimulatorBootStamp {
+        SimulatorBootStamp(pid: identity.processIdentifier, startSeconds: Int(identity.startSeconds), startMicroseconds: Int(identity.startMicroseconds))
+    }
+
+    private var directory: String { (root as NSString).appendingPathComponent(OffsiderPrivateDirectory.rebootsDirectoryName) }
+
+    /// Decides once per failure, storing a first hint so a failure on a later boot reads as one the reboot did not fix.
+    func advice(udid: String) -> RebootAdvice {
+        let record = read(udid)
+        let current = currentBoot(udid)
+        let time = now()
+        if RebootAdvice.shouldRecord(record: record, current: current, now: time), let current {
+            try? write(RebootHintRecord(boot: current, hintedAt: time), udid: udid)
+        }
+        return RebootAdvice.decide(record: record, current: current, now: time)
+    }
+
+    /// The advice without recording a hint, for doctor, which reports and never counts as a failure.
+    func peek(udid: String) -> RebootAdvice {
+        peek(udid: udid, boot: currentBoot(udid))
+    }
+
+    func peek(udid: String, boot: SimulatorBootStamp?) -> RebootAdvice {
+        RebootAdvice.decide(record: read(udid), current: boot, now: now())
+    }
+
+    /// A healthy tree means the last hint's problem is over, whichever way it ended, so a later failure starts from one reboot again.
+    func forget(udid: String) {
+        OffsiderPrivateDirectory.removeFile(named: RebootHintRecord.fileName(udid: udid), in: directory)
+    }
+
+    /// A failure a reboot may clear: the step to take after `message`; under `OFFSIDER_UNATTENDED` one a reboot did not fix waits for a person.
+    func error(_ message: String, udid: String, reason: FailureReason, unattended: Bool = Unattended.isOn) -> CLIError {
+        let advice = advice(udid: udid)
+        let description = "\(message) \(advice.step(udid: udid))"
+        let doctor = RebootAdvice.doctorCommand(udid)
+        switch advice {
+        case .rebootDidNotHelp where unattended:
+            return CLIError(errorDescription: description, reason: .personRequired, hint: doctor, ask: RebootAdvice.personAsk(udid: udid))
+        case .rebootDidNotHelp:
+            return CLIError(errorDescription: description, reason: reason, hint: doctor)
+        case .rebootOnce:
+            return CLIError(errorDescription: description, reason: reason, hint: "offsider shutdown \(udid)")
+        }
+    }
+
+    func read(_ udid: String) -> RebootHintRecord? {
+        guard let data = try? OffsiderPrivateDirectory.readOwnedFile(named: RebootHintRecord.fileName(udid: udid), in: directory, maxBytes: 1024) else { return nil }
+        return RebootHintRecord.parse(String(decoding: data, as: UTF8.self))
+    }
+
+    func write(_ record: RebootHintRecord, udid: String) throws {
+        let directory = try OffsiderPrivateDirectory.ensureSubdirectory(OffsiderPrivateDirectory.rebootsDirectoryName, root: root)
+        try OffsiderPrivateDirectory.writeAtomically(Data(record.fileContents.utf8), named: RebootHintRecord.fileName(udid: udid), in: directory)
+    }
+}

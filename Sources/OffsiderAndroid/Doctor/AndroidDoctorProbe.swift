@@ -182,6 +182,7 @@ public struct AndroidDoctorProbe {
         guard facts.state == .booted else { return facts }
         facts.apiLevel = emulator.apiLevel
         facts.release = emulator.osRelease
+        facts.emulatorFootprintBytes = emulator.discovery.flatMap { host.processFootprint($0.pid) }
 
         _ = await readDeviceScript(Self.deviceScript, into: &facts, serial: serial, client: client)
         guard facts.state == .booted else { return facts }

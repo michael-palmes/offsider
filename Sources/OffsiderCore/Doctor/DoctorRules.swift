@@ -354,7 +354,7 @@ public enum DoctorRules {
         return nil
     }
 
-    public static func accessibility(_ state: AccessibilityProbeState, udid: String = "<DEVICE_ID>") -> Verdict {
+    public static func accessibility(_ state: AccessibilityProbeState, udid: String = "<DEVICE_ID>", advice: RebootAdvice = .rebootOnce) -> Verdict {
         let hint = "Launch an app, or run describe-ui to see the error."
         switch state {
         case .known:
@@ -362,7 +362,7 @@ public enum DoctorRules {
         case .emptyRoot:
             return (.warn, "Empty tree: no frontmost app, or accessibility is not ready yet", hint)
         case .emptyWithApp(let app):
-            return (.fail, emptyTreeDetail(app), emptyTreeHint(app, udid: udid))
+            return (.fail, emptyTreeDetail(app), emptyTreeHint(app, udid: udid, advice: advice))
         case .failed(let message):
             return (.fail, message, hint)
         }
@@ -372,9 +372,26 @@ public enum DoctorRules {
         "\(app.bundleID) is running (pid \(app.pid)) but its accessibility tree is empty"
     }
 
-    /// No simulator service restart reliably brings the tree back, so the fix is a relaunch, then a reboot.
-    public static func emptyTreeHint(_ app: SimLaunchctl.App, udid: String) -> String {
-        "Relaunch the app: \(relaunchCommand(app, udid: udid)). If the tree stays empty, reboot the simulator: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
+    /// No simulator service restart reliably brings the tree back, so the fix is a relaunch, then one reboot, then doctor.
+    public static func emptyTreeHint(_ app: SimLaunchctl.App, udid: String, advice: RebootAdvice = .rebootOnce) -> String {
+        let relaunch = "Relaunch the app: \(relaunchCommand(app, udid: udid))."
+        switch advice {
+        case .rebootOnce:
+            return "\(relaunch) If the tree stays empty, reboot the simulator once: \(RebootAdvice.rebootCommands(udid)). If it is still empty after that, run `\(RebootAdvice.doctorCommand(udid))`."
+        case .rebootDidNotHelp:
+            return "\(relaunch) It was empty before the last reboot too, so another reboot will not fix it: run `\(RebootAdvice.doctorCommand(udid))`."
+        }
+    }
+
+    /// Doctor never restarts testmanagerd itself; `describe-ui` does, then one reboot.
+    public static func testManagerDisconnected(udid: String, advice: RebootAdvice = .rebootOnce) -> String {
+        let restart = "The accessibility channel to testmanagerd is disconnected; `offsider describe-ui --device \(udid)` restarts it."
+        switch advice {
+        case .rebootOnce:
+            return "\(restart) If that fails, reboot the simulator once: \(RebootAdvice.rebootCommands(udid))."
+        case .rebootDidNotHelp:
+            return "\(restart) It failed before the last reboot too, so another reboot will not fix it."
+        }
     }
 
     public static func relaunchCommand(_ app: SimLaunchctl.App, udid: String) -> String {

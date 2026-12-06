@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
+- `doctor --device` warns when a long-running device has slowed: `simulator.slowdown` when the simulator's SimRenderServer holds 200 MB or more, or the simulator has been up 6 hours or more, and `android-device.host-memory` when an emulator holds over 3 times its RAM on the Mac. Each names `offsider shutdown <id>`, then `offsider boot <id>`; nothing reboots on its own.
+- `test-runner.sh` boots a simulator it booted afresh after 60 minutes of suites (`OFFSIDER_E2E_REBOOT_MINUTES`, `0` never), between suites and behind the load wait and crash check, and runs a suite that fails on one once more on a fresh boot, listing it as retried. A simulator that was already running is never rebooted or retried.
+
+### Changed
+
+- An empty accessibility tree with the app running, or accessibility automation that could not be restored, now says to reboot the simulator once, naming both commands. When it fails again on a later boot within the hour, it says another reboot will not fix it and names `offsider doctor --device <udid>`; under `OFFSIDER_UNATTENDED` that second failure is `person_required`, with the doctor step in `ask`.
 
 ### Fixed
 

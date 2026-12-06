@@ -433,7 +433,7 @@ public enum AndroidDoctorRules {
     }
 
     static let deviceDependents: [DoctorCheckID] = [
-        .androidDeviceImage, .androidDeviceMemory, .androidDeviceScreen, .androidDeviceLock, .androidDeviceStayAwake, .androidDeviceGrpc, .androidDeviceUiAutomation,
+        .androidDeviceImage, .androidDeviceMemory, .androidDeviceHostMemory, .androidDeviceScreen, .androidDeviceLock, .androidDeviceStayAwake, .androidDeviceGrpc, .androidDeviceUiAutomation,
         .androidDeviceHelper, .androidDeviceMetroReverse, .androidDeviceWebView, .androidDeviceAdbExpiry, .androidDeviceSystemUpdates,
     ]
 
@@ -453,6 +453,10 @@ public enum AndroidDoctorRules {
         } else {
             checks.append(.skipped(.androidDeviceMemory, "could not read MemTotal"))
         }
+        checks.append(DoctorCheckResult(id: .androidDeviceHostMemory, verdict: DeviceSlowdownRules.emulator(
+            footprintBytes: facts.emulatorFootprintBytes, memTotalKB: facts.awake?.memTotalKB,
+            deviceID: facts.avdName ?? facts.serial ?? facts.id, isPhysical: facts.isPhysical
+        )))
         if let awake = facts.awake {
             checks.append(DoctorCheckResult(id: .androidDeviceScreen, verdict: screen(awake, deviceID: facts.id)))
             if awake.credential == nil, awake.keyguardSecure == nil {
