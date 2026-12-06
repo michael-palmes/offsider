@@ -143,7 +143,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
         return AndroidError(
             .adbServerStartFailed,
             "Could not start the adb server: \(adb) start-server exited \(status)\(reason).",
-            hint: "ADB_MDNS=0 \(adb) start-server"
+            hint: "offsider doctor"
         )
     }
 
@@ -251,13 +251,12 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
         )
     }
 
-    /// `adb` is the SDK's adb by its full path when known, so the hint runs as printed.
-    static func appNotInstalled(_ package: String, serial: String, adb: String? = nil) -> AndroidError {
-        let adb = adb ?? "adb"
+    static func appNotInstalled(_ package: String, serial: String) -> AndroidError {
+        let install = "offsider app install <path-to-apk> --app \(package) --device \(serial)"
         return AndroidError(
             .appNotInstalled,
-            "\(package) is not installed on \(serial). Install it with `\(adb) -s \(serial) install <path-to-apk>`, or check the package name with \(adb) -s \(serial) shell pm list packages.",
-            hint: "\(adb) -s \(serial) install <path-to-apk>"
+            "\(package) is not installed on \(serial). Install it with `\(install)`, or check the package name (the app's applicationId).",
+            hint: install
         )
     }
 
@@ -407,7 +406,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func uiautomatorBusy(_ serial: String) -> AndroidError {
         AndroidError(
             .uiautomatorBusy,
-            "uiautomator returned no screen hierarchy on \(serial). Another UiAutomation client (Appium, Maestro, uiautomator, an instrumentation test or Layout Inspector) may be connected: stop it and retry. `adb -s \(serial) logcat -d` shows the cause."
+            "uiautomator returned no screen hierarchy on \(serial). Another UiAutomation client (Appium, Maestro, uiautomator, an instrumentation test or Layout Inspector) may be connected: stop it and retry. `offsider logs --all --last 1m --device \(serial)` shows the cause."
         )
     }
 
@@ -423,7 +422,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     }
 
     static func uiautomatorFailed(_ serial: String, detail: String) -> AndroidError {
-        AndroidError(.uiautomatorFailed, "uiautomator could not read the screen on \(serial) (\(detail)). Retry, or run `adb -s \(serial) shell uiautomator dump` to see why.")
+        AndroidError(.uiautomatorFailed, "uiautomator could not read the screen on \(serial) (\(detail)). Retry; `offsider logs --all --last 1m --device \(serial)` shows why.")
     }
 
     static func helperUnavailableForced(_ serial: String, reason: HelperUnavailableReason) -> AndroidError {
@@ -495,7 +494,8 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func helperBusy(_ serial: String, stalePid pid: Int32) -> AndroidError {
         AndroidError(
             .helperBusy,
-            "An earlier Offsider helper (pid \(pid)) still holds UiAutomation on \(serial). It exits within 10 s of losing its command; to free it now, run `adb -s \(serial) shell kill \(pid)`."
+            "An earlier Offsider helper (pid \(pid)) still holds UiAutomation on \(serial). It exits within 10 s of losing its command: run this again then. If it stays, `offsider session stop --device \(serial)` stops Offsider's sessions on the device.",
+            hint: "offsider session stop --device \(serial)"
         )
     }
 
@@ -510,7 +510,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func helperCrashed(_ serial: String, detail: String) -> AndroidError {
         AndroidError(
             .helperCrashed,
-            "The UiAutomation helper on \(serial) stopped unexpectedly (\(detail)). Retry; `adb -s \(serial) logcat -d -s OffsiderHelper AndroidRuntime` shows why."
+            "The UiAutomation helper on \(serial) stopped unexpectedly (\(detail)). Retry; `offsider logs --all --last 1m --device \(serial)` shows why."
         )
     }
 
@@ -736,14 +736,14 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func displayProbeUnparseable(_ serial: String, firstLine: String) -> AndroidError {
         AndroidError(
             .displayProbeUnparseable,
-            "Could not read the display size and rotation of \(serial) (\(firstLine)). Check it with `adb -s \(serial) shell dumpsys input`."
+            "Could not read the display size and rotation of \(serial) (\(firstLine)). Check the device with `offsider doctor --device \(serial)`."
         )
     }
 
     static func displaysUnreadable(_ serial: String) -> AndroidError {
         AndroidError(
             .displaysUnreadable,
-            "Could not find a built-in display in `dumpsys display` on \(serial). Check it with `adb -s \(serial) shell dumpsys display`."
+            "Could not find a built-in display in `dumpsys display` on \(serial). Check the device with `offsider doctor --device \(serial)`."
         )
     }
 

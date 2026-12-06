@@ -244,7 +244,7 @@ public enum DoctorRules {
 
     public static func bootedSimulators(count: Int) -> Verdict {
         guard count > 0 else {
-            return (.warn, "No simulators are booted", "Boot one with xcrun simctl boot <UDID>.")
+            return (.warn, "No simulators are booted", "Boot one with offsider boot <name or UDID>.")
         }
         return (.pass, "\(count) booted", nil)
     }

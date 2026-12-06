@@ -136,7 +136,7 @@ public enum ExpoDevClient {
     public static func iosNotInstalled(bundleID: String, udid: String) -> ExpoDevClientError {
         ExpoDevClientError(
             .notInstalled,
-            "\(bundleID) is not installed on simulator \(udid). Install the Debug build first (xcrun simctl install \(udid) <path/to/App.app>), then run rn prepare before launching it."
+            "\(bundleID) is not installed on simulator \(udid). Install the Debug build first (`offsider app install <path/to/App.app> --app \(bundleID) --device \(udid)`), then run rn prepare before launching it."
         )
     }
 
@@ -188,7 +188,7 @@ public enum ExpoDevClient {
     public static func androidNotInstalled(package: String, serial: String) -> ExpoDevClientError {
         ExpoDevClientError(
             .notInstalled,
-            "\(package) is not installed on \(serial). Install the debug APK first (adb -s \(serial) install -r <app-debug.apk>), then run rn prepare before launching it."
+            "\(package) is not installed on \(serial). Install the debug APK first (`offsider app install <app-debug.apk> --app \(package) --device \(serial)`), then run rn prepare before launching it."
         )
     }
 
