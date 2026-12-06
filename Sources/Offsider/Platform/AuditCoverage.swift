@@ -2,7 +2,7 @@ import Foundation
 
 /// How a command's use of a physical device reaches the audit trail.
 enum AuditCoverage: String, Sendable {
-    /// Reaches a device only through `DeviceRouter`, whose gate notes it on the command's scope.
+    /// Reaches a device only through `DeviceRouter`, whose gate notes it on the command's scope; a `--screenshot-on-fail` capture marks that record.
     case routed
     /// Reaches or changes access to a physical device another way, and notes it itself.
     case own
