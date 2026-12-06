@@ -113,8 +113,7 @@ public enum AgentPermissionRules {
         Rule(claude: "offsider unlock-code remove*", codex: ["offsider", "unlock-code", "remove"], decision: .ask, reason: "Removes a saved unlock code."),
     ]
 
-    /// Earlier ask rules that matched any line naming a raw tool's path, such as `ls <sdk>/adb`; the agent hook asks for a real run now.
-    /// Taking one out loosens a guard, so only a person's `init --retire-old-asks` does it.
+    /// Earlier asks that matched any line naming a raw tool's path; only a person's `init --retire-old-asks` takes them out.
     public static let retiredAsks: [Rule] = [
         Rule(claude: "*/adb *", codex: [], decision: .ask, reason: "Raw adb reaches any attached phone without Offsider's checks."),
         Rule(claude: "*/devicectl *", codex: [], decision: .ask, reason: "Raw devicectl reaches any attached iPhone without Offsider's checks."),

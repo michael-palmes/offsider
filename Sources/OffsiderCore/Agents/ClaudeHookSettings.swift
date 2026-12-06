@@ -131,7 +131,7 @@ public enum ClaudeHookSettings {
         case .missing: return (.warn, "Claude Code lacks Offsider's agent hook, so Offsider commands can prompt", fix)
         case .outdated: return (.warn, "Claude Code has an older Offsider agent hook", fix)
         case .current(let executable) where !runs:
-            return (.warn, "Claude Code's Offsider hook runs \(TerminalText.quoted(executable, cap: 200)), which is not there", fix)
+            return (.warn, "Claude Code's Offsider hook runs \(TerminalText.quoted(executable, cap: 200)), which is not there, so Claude Code refuses lines naming adb or devicectl by path and lines it cannot split", fix)
         case .current:
             break
         }

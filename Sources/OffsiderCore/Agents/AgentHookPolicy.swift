@@ -524,15 +524,10 @@ public enum AgentHookPolicy {
         guard !base.unicodeScalars.contains(where: { "$*?[{}".unicodeScalars.contains($0) }) else { return nil }
         if base == "adb" || base == "devicectl" { return (base, Array(words.dropFirst())) }
         guard base == "xcrun" else { return nil }
-        var rest = words.dropFirst()
-        while let word = rest.first, word.text.count > 1, word.text.hasPrefix("-") {
-            rest = rest.dropFirst()
-            if word.text == "--" { break }
-            if ["-f", "--find"].contains(word.text) || word.text.hasPrefix("--show") { return nil }
-            if ["--sdk", "--toolchain"].contains(word.text) { rest = rest.dropFirst() }
-        }
-        guard let program = rest.first, !program.expands, program.text == "devicectl" else { return nil }
-        return ("devicectl", Array(rest.dropFirst()))
+        let options = words.dropFirst().prefix { $0.text != "devicectl" }.map(\.text)
+        if options.contains(where: { ["-f", "--find", "-find"].contains($0) || $0.hasPrefix("--show") || $0.hasPrefix("-show") }) { return nil }
+        guard let index = words.dropFirst().firstIndex(where: { $0.text == "devicectl" && !$0.expands }) else { return nil }
+        return ("devicectl", Array(words[(index + 1)...]))
     }
 
     /// Wrappers that run the command after their own options, with the options that take a value.

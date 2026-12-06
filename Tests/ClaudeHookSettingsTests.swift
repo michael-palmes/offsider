@@ -132,8 +132,12 @@ struct AgentHookCommandTests {
         #expect(answer(Self.input("git status")) == nil)
         #expect(answer(Self.input("ls /opt/android-sdk/platform-tools/adb /tmp")) == nil)
         #expect(answer(Data("not json".utf8)) == nil)
-        #expect(answer(Data(repeating: 0x20, count: AgentHookClaude.maximumInputBytes + 1)) == nil)
         #expect(answer(nil) == nil)
+    }
+
+    @Test("input too long to read asks a person rather than letting a raw tool through unread")
+    func oversized() {
+        #expect(answer(Data(repeating: 0x20, count: AgentHookClaude.maximumInputBytes + 1)) == .ask)
     }
 
     @Test("an Offsider command on a simulator gets allow, and the JSON names Offsider")

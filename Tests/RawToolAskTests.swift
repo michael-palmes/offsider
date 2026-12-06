@@ -114,6 +114,7 @@ struct RawToolAskTests {
         ("timeout 5 \(sdkAdb) wait-for-device", true),
         ("nohup /usr/bin/xcrun devicectl list devices", true),
         ("xcrun --sdk iphoneos devicectl list devices", false),
+        ("xcrun -sdk iphoneos devicectl list devices", false),
         ("bash -c '\(sdkAdb) devices'", true),
         ("for s in a b; do \(sdkAdb) -s $s shell; done", true),
     ]
@@ -237,23 +238,31 @@ struct RawToolAskTests {
         #expect(Init.rulesDoctorVerdict(home: home.path).status == .pass)
     }
 
-    @Test("retiring needs a person: no terminal is refused with the command, and an agent's terminal also needs Touch ID")
+    @Test("retiring needs a person: no terminal is refused with the command, and a terminal still needs Touch ID")
     func retireNeedsAPerson() async throws {
+        let fake = FakePresence()
         let refused = await PersonPresence.$terminal.withValue({ false }) {
-            await #expect(throws: CLIError.self) { try await Init.requirePersonToRetire(profile: .person) }
+            await PersonPresence.$current.withValue(fake) {
+                await #expect(throws: CLIError.self) { try await Init.requirePersonToRetire() }
+            }
         }
         #expect(refused?.reason == .personRequired)
         #expect(refused?.userFacingDescription.contains(AgentPermissionRules.retireCommand) == true)
+        #expect(fake.reasons.isEmpty, "nothing is asked without a terminal")
 
-        let fake = FakePresence()
         try await PersonPresence.$terminal.withValue({ true }) {
             try await PersonPresence.$current.withValue(fake) {
-                try await Init.requirePersonToRetire(profile: .person)
-                #expect(fake.reasons.isEmpty, "a person at a terminal is not asked again")
-                try await Init.requirePersonToRetire(profile: .agent)
+                try await Init.requirePersonToRetire()
             }
         }
         #expect(fake.reasons.count == 1)
+
+        let cancelled = FakePresence(failure: PersonPresence.error(for: .userCancel))
+        await PersonPresence.$terminal.withValue({ true }) {
+            await PersonPresence.$current.withValue(cancelled) {
+                await #expect(throws: CLIError.self) { try await Init.requirePersonToRetire() }
+            }
+        }
     }
 
     @Test("the hook refuses an agent's retire at once, naming the command a person runs")

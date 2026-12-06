@@ -76,7 +76,11 @@ struct Init: AsyncParsableCommand {
             throw ValidationError("--rules-only cannot be used with --no-rules, --uninstall, --force, --dest or --print")
         }
 
-        if retireOldAsks, !rulesOnly || client == .agents {
+        if retireOldAsks, client == .agents {
+            throw ValidationError("--retire-old-asks is for Claude Code: run \(AgentPermissionRules.retireCommand)")
+        }
+
+        if retireOldAsks, !rulesOnly {
             throw ValidationError("--retire-old-asks needs --rules-only: run \(AgentPermissionRules.retireCommand)")
         }
     }
@@ -217,11 +221,10 @@ struct Init: AsyncParsableCommand {
         return "offsider"
     }
 
-    /// A person's `--retire-old-asks`: a terminal on standard input, and for an agent's output Touch ID or the password too, since it loosens a guard.
-    static func requirePersonToRetire(profile: OutputProfile = .gated) async throws {
+    /// A person's `--retire-old-asks`: a terminal on standard input, then Touch ID or the password, since it loosens a guard.
+    static func requirePersonToRetire() async throws {
         let instead = "Give the user this command to run in their own terminal: `\(AgentPermissionRules.retireCommand)`."
         try PersonPresence.requireTerminal(instead: instead)
-        guard profile == .agent else { return }
         try await PersonPresence.confirm(reason: "remove Offsider's older ask rules for raw adb and devicectl paths", ask: instead)
     }
 
