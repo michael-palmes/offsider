@@ -458,7 +458,7 @@ struct KeyboardBarTests {
     }
 
     /// Runs `Keyboard.hide` with `screen` giving the tree each read finds, from what was sent so far (`own`, `tap`, `drag`).
-    static func hide(tapOutside: Bool = false, readCost: TimeInterval = 0, lands: ((UIPoint) async -> Bool)? = nil, screen: ([String]) -> UITree) async throws -> HideRun {
+    static func hide(tapOutside: Bool = false, readCost: TimeInterval = 0, lands: ((UIPoint, UIFrame?) async -> Bool)? = nil, screen: ([String]) -> UITree) async throws -> HideRun {
         var sent: [String] = []
         var taps: [UIPoint] = []
         var drags: [KeyboardHide.Drag] = []
@@ -500,7 +500,7 @@ struct KeyboardBarTests {
         let up = try Self.portrait()
         let down = try Self.tree(width: 420, height: 912, [Self.field((16, 180, 388, 34))])
         var checked: [UIPoint] = []
-        let run = try await Self.hide(lands: { point in
+        let run = try await Self.hide(lands: { point, _ in
             checked.append(point)
             return checked.count > 1
         }) { $0.isEmpty ? up : down }
@@ -513,7 +513,7 @@ struct KeyboardBarTests {
     @Test("on a simulator with no spot clear of every control, nothing is sent and the error names --tap-outside")
     func simulatorWithNoSafeSpotSendsNothing() async throws {
         let up = try Self.portrait()
-        let run = try await Self.hide(lands: { _ in false }) { _ in up }
+        let run = try await Self.hide(lands: { _, _ in false }) { _ in up }
 
         #expect(run.sent.isEmpty)
         let failure = try #require(run.failure)
@@ -533,7 +533,7 @@ struct KeyboardBarTests {
     @Test("--tap-outside on a simulator skips a spot that lands on something too")
     func tapOutsideHitTests() async throws {
         let up = try Self.portrait()
-        let run = try await Self.hide(tapOutside: true, lands: { _ in false }) { _ in up }
+        let run = try await Self.hide(tapOutside: true, lands: { _, _ in false }) { _ in up }
 
         #expect(run.taps.isEmpty)
     }
@@ -546,6 +546,13 @@ struct KeyboardBarTests {
         #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.button, label: "Country", frame: Self.frame(16, 300, 388, 44))))
         #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.text, label: "Country", frame: Self.frame(16, 300, 388, 44))), "a row's text can open a picker")
         #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "row-3", frame: Self.frame(16, 300, 388, 44))))
+
+        let screen = Self.frame(0, 0, 420, 912)
+        #expect(KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "keyboard-bar-screen", frame: Self.frame(0, 116, 420, 479)), viewport: screen), "a screen's root with an id is empty space")
+        #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "keyboard-bar-screen", frame: Self.frame(0, 116, 420, 479))), "with no screen size, an id still refuses")
+        #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "row-3", frame: Self.frame(16, 300, 388, 44)), viewport: screen))
+        #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "card", frame: Self.frame(0, 300, 420, 160)), viewport: screen), "a full-width card is not a screen")
+        #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "panel", label: "Filters", frame: Self.frame(0, 116, 420, 479)), viewport: screen), "a labelled panel can act")
     }
 
     @Test("keyboard hide sends nothing with no keyboard, and reports hidden once its own way out worked")

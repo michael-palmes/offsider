@@ -102,10 +102,10 @@ struct Keyboard: AsyncParsableCommand {
 
     /// Where the device can hit-test (a simulator), whether a tap at a point lands on nothing the app acts on; nil elsewhere.
     @MainActor
-    static func landing(on route: DeviceRouter.Route) -> ((UIPoint) async -> Bool)? {
+    static func landing(on route: DeviceRouter.Route) -> ((UIPoint, UIFrame?) async -> Bool)? {
         guard route.device.platform == .ios, !route.device.isPhysicalIOSDevice, let hitter = route.backend as? any PointHitTesting else { return nil }
         let device = route.device
-        return { point in KeyboardHide.landsOnNothing((try? await hitter.hitTest(at: point, on: device)) ?? nil) }
+        return { point, viewport in KeyboardHide.landsOnNothing((try? await hitter.hitTest(at: point, on: device)) ?? nil, viewport: viewport) }
     }
 
     /// The keyboard's own way out, then taps on empty space and with `tapOutside` a drag, reading after each until the keyboard is gone.
@@ -118,7 +118,7 @@ struct Keyboard: AsyncParsableCommand {
         ownWayOut: (UITree) async throws -> Void,
         tap: (UIPoint, UITree) async throws -> Void,
         drag: (KeyboardHide.Drag, UITree) async throws -> Void,
-        lands: ((UIPoint) async -> Bool)? = nil,
+        lands: ((UIPoint, UIFrame?) async -> Bool)? = nil,
         details: InputDetails = InputDetails(),
         clock: PollClock = .live
     ) async throws -> Outcome {
@@ -170,7 +170,7 @@ struct Keyboard: AsyncParsableCommand {
         while taps < KeyboardDismiss.attempts, checked < Self.pointChecks, let point = KeyboardHide.outsidePoint(in: tree, tried: avoided) {
             avoided.append(point)
             checked += 1
-            if let lands, !(await lands(point)) { continue }
+            if let lands, !(await lands(point, tree.viewport)) { continue }
             taps += 1
             if fallsBack, taps == 1 {
                 Console.current.notice(.note(ownFailed

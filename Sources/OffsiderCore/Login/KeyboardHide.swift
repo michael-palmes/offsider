@@ -114,10 +114,17 @@ public enum KeyboardHide {
     }
 
     /// Whether a touch the hit-test says reaches `hit` lands on nothing the app acts on: the window or an unlabelled layer, never a control, field, text or row, any of which can open something.
-    public static func landsOnNothing(_ hit: UINode?) -> Bool {
+    public static func landsOnNothing(_ hit: UINode?, viewport: UIFrame? = nil) -> Bool {
         guard let hit else { return false }
         if [.application, .window].contains(hit.role) { return true }
-        return isPassThrough(hit) && !hit.isActionable && hit.role != .keyboard
+        guard [.group, .other].contains(hit.role), hit.normalizedLabel == nil, !hit.isActionable else { return false }
+        return hit.normalizedID == nil || isScreenRoot(hit, in: viewport)
+    }
+
+    /// A screen's own root container, which apps give an id but no label: it spans the screen's width and a good part of its height, where a row or card with an id does not.
+    static func isScreenRoot(_ node: UINode, in viewport: UIFrame?) -> Bool {
+        guard let viewport, let frame = node.frame, viewport.width > 0, viewport.height > 0 else { return false }
+        return frame.width >= viewport.width * 0.9 && frame.height >= viewport.height * 0.25
     }
 
     /// The next spot `--tap-outside` tries: empty space clear of every text field, of the keys and of `tried`.
