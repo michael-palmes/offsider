@@ -7,13 +7,13 @@ A hands-off bug hunt: plan short charters, run each with plain Offsider calls, w
 A person sets `OFFSIDER_UNATTENDED=1` in the agent's environment before the run (an agent cannot add it to a call), so a step that needs a person is queued for the morning instead of waiting (`guide auto-mode`). Test builds and test accounts only: never production data, real money or real people.
 
 ```bash
-offsider lease set --device <DEVICE_ID> --label explore --ttl 480
+offsider lease set --device <DEVICE_ID> --label explore --ttl <MINUTES>
 offsider doctor --device <DEVICE_ID>
 offsider run start ./explore-run --label explore --device <DEVICE_ID>
 offsider app launch --app <APP_ID> --restart --device <DEVICE_ID>
 ```
 
-Fix each device warning doctor names before you start; a fix only a person can make goes in `report.md`, not in a loop. Keep everything for the hunt in the run folder: `charters.md`, `findings.jsonl`, `repro/` and `report.md`, written with your own file tools.
+Size `--ttl` (minutes, at most 1440) to the hunt's clock plus proof, so a lease left by a crashed agent lapses soon after. Fix each device warning doctor names before you start; a fix only a person can make goes in `report.md`, not in a loop. Keep everything for the hunt in the run folder: `charters.md`, `findings.jsonl`, `repro/` and `report.md`, written with your own file tools.
 
 ## Charters
 
@@ -39,7 +39,7 @@ Five to fifteen calls, then the next charter.
 4. When a defect is on screen, capture it at once: `screenshot --json --device <DEVICE_ID>`. In a run, `path` is the numbered file, such as `004-screenshot-03.12.40.png`: the capture number is `004`.
 5. End with a note in `charters.md`: the charter's number, its outcome (`found`, `nothing`, `blocked`) and one line on why.
 
-Never send the same failed call more than twice, and never tap to pass time: `wait --id`, `wait --gone` or `wait --settled` (`guide verify`). Password fields refuse text in an argument: put test text in a file in the run folder and use `type --file <path> --into-id <id>`.
+Never send the same failed call more than twice, and never tap to pass time: `wait --id`, `wait --gone` or `wait --settled` (`guide verify`). Password fields refuse text in an argument: fill them with `login --fill password --device <DEVICE_ID>` from a saved test user (`guide login`). With none saved, put a made-up value in a file outside the run folder, use `type --file <path> --into-id <id>`, and delete the file when the hunt ends.
 
 ## What counts
 
@@ -85,7 +85,7 @@ offsider app open '<link>' --app <APP_ID> --device <DEVICE_ID>
 offsider batch --file ./explore-run/repro/F1.batch --device <DEVICE_ID>
 ```
 
-A batch types nothing into a password field: send those `type --file` calls on their own before the batch, and say so in a `#` line.
+A batch types nothing into a password field, so split the replay around it: the steps before the field as calls or a first batch, then the `login --fill password` or `type --file` call, then a batch with the rest ending in the `assert`. Say so in a `#` line.
 
 - Exit 5 on the last `assert` confirms it: set `proof` to `confirmed`. A crash that recurs (exit 1 `app_crashed`) confirms a severity 5.
 - Exit 0 rejects it: set `proof` to `rejected` with the reason.
