@@ -51,7 +51,20 @@ struct DescribeUI: AsyncParsableCommand {
     @Flag(name: .customLong("raw-source"), help: ArgumentHelp(visibility: .private))
     var rawSource = false
 
+    @Flag(
+        name: .customLong("find"),
+        help: "Print only the elements the selector matches: role, id, label, value, frame, enabled, and off screen or covered by what. One line each; no match exits 2."
+    )
+    var find = false
+
+    @OptionGroup(title: "Find")
+    var selector: ElementSelectorOptions
+
+    @Flag(name: .customLong("json"), help: "With --find, print the matches as one compact JSON object.")
+    var json = false
+
     func validate() throws {
+        try validateFind()
         _ = try parsedPoint()
         if diff {
             if point != nil {
@@ -93,7 +106,9 @@ struct DescribeUI: AsyncParsableCommand {
             return try await PhoneRead.$overSystemWindow.withValue(true) {
                 // A test device held to one app reads that app's permission prompt, and nothing else over it.
                 _ = try await (route.backend as? any AppPromptCapturing)?.promptOverSelectedApp(on: route.device)
-                return try await AccessibilityFetcher.$warnsWhenEmpty.withValue(true) { try await describe(on: route) }
+                return try await AccessibilityFetcher.$warnsWhenEmpty.withValue(true) {
+                    find ? try await findOutput(on: route) : try await describe(on: route)
+                }
             }
         }
     }
