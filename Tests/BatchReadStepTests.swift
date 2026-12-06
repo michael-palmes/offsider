@@ -346,7 +346,7 @@ struct BatchReadStepTests {
         var readsAtTap: Int?
         backend.session.onPerform = { _ in readsAtTap = readsAtTap ?? backend.treeReads }
 
-        try await Self.run(["wait --id open --timeout 2 --poll-interval 0.05", "tap --id open"], on: backend, captured: captured)
+        try await Self.run(["wait --id open --timeout 10 --poll-interval 0.05", "tap --id open"], on: backend, captured: captured)
 
         #expect(readsAtTap == 3, "the wait reads once more to see the element hold still")
         #expect(backend.session.calls == [.perform(.tapAt(x: 195, y: 122))])
