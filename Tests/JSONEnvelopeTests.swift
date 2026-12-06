@@ -141,6 +141,15 @@ struct JSONEnvelopeTests {
         }
     }
 
+    @Test("describe-ui --find --json as a binary reaches the device lookup, never a usage refusal")
+    func binaryFindTakesJSON() async throws {
+        let result = try await TestHelpers.runOffsiderCommandSeparated("describe-ui --find --id x --json --device not-a-device")
+        let object = try Self.object(try #require(result.stdout.split(separator: "\n").first.map(String.init)))
+        let error = try #require(object["error"] as? [String: Any])
+        #expect(result.exitCode != 64)
+        #expect(error["reason"] as? String != "usage")
+    }
+
     @Test("a --json usage failure still prints the error envelope with ok false, reason and hint")
     func binaryFailureHasOk() async throws {
         let result = try await TestHelpers.runOffsiderCommandSeparated("wait --json --device not-a-device --id x --timeout 1")
