@@ -293,6 +293,8 @@ struct AgentHookPolicyTests {
         ("adb -s emulator-5554 shell pm clear com.example.app", "offsider app clear --app com.example.app --device emulator-5554"),
         ("adb -s emulator-5554 shell pm clear --user 0 com.example.app", "offsider app clear --app com.example.app --device emulator-5554"),
         ("adb shell settings get system accelerometer_rotation", "offsider device-settings --device <serial> --json"),
+        ("adb -s emulator-5554 shell dumpsys meminfo com.example.app", "offsider app info --memory --app com.example.app --device emulator-5554 --json"),
+        ("adb -s emulator-5554 shell dumpsys meminfo -a com.example.app", "offsider app info --memory --app com.example.app --device emulator-5554 --json"),
         ("xcrun devicectl list devices", "offsider devices --json"),
         ("xcrun devicectl device install app --device \(testPhone) build/App.app", "offsider app install <App.app> --device \(testPhone)"),
         ("xcrun devicectl --timeout 30 device process launch --device \(testPhone) com.example.app", "offsider app launch --app <bundle id> --device \(testPhone)"),

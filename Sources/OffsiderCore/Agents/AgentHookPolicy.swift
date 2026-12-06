@@ -618,6 +618,7 @@ public enum AgentHookPolicy {
         switch program {
         case "getprop" where words.first == "ro.product.model": return "offsider devices --json"
         case "dumpsys" where words.first == "package" && words.count > 1: return "offsider app info \(app(words[1])) \(device) --json"
+        case "dumpsys" where words.first == "meminfo": return "offsider app info --memory \(app(words.dropFirst().last { !$0.hasPrefix("-") })) \(device) --json"
         case "screencap": return "offsider screenshot --output <file.png> \(device)"
         case "pm" where words.first == "clear": return "offsider app clear \(app(words.dropFirst().last { !$0.hasPrefix("-") })) \(device)"
         case "settings" where words.first == "get": return "offsider device-settings \(device) --json"

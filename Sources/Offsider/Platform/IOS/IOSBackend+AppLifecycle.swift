@@ -152,3 +152,20 @@ extension IOSBackend: AppLaunchingWithInputs {
         return AppLifecycleError(.failed, "Could not \(doing) \(bundleID) on simulator \(id.rawValue): \(TerminalText.line(line, cap: 300))")
     }
 }
+
+extension IOSBackend: AppMemoryReading {
+    /// The resident size of the app's own host process, read with `proc_pidinfo`; iOS reports no Java or native heap.
+    func appMemory(_ app: String, on id: DeviceID) async throws -> AppMemory? {
+        let bundleID = try ExpoDevClient.validate(appID: app)
+        guard let pid = await Self.runningPID(bundleID, on: id) else { return nil }
+        return AppMemory(resident: Self.residentKilobytes(pid: pid))
+    }
+
+    static func residentKilobytes(pid: Int) -> Int? {
+        guard let pid = Int32(exactly: pid), pid > 0 else { return nil }
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
+        return Int(info.pti_resident_size / 1024)
+    }
+}

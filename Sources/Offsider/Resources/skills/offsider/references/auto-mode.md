@@ -66,6 +66,7 @@ It stops the device's sessions, shuts it down only if this session booted it wit
 | launch a debug build with arguments or extras | `offsider app launch --app <id> --arg <value>` (iOS) or `--extra <key>=<value>` (Android) |
 | stop or relaunch an app | `offsider app stop --app <id>`, `offsider app launch --app <id> --restart` |
 | read an installed app's version and install time | `offsider app info --app <id> --json` (install and update times on Android) |
+| read a running app's memory | `offsider app info --memory --app <id> --json` |
 | tap, type, swipe or press | `offsider tap`, `offsider type`, `offsider swipe`, `offsider key`, `offsider button` |
 | capture the screen or read logs | `offsider screenshot`, `offsider logs --app <id>` |
 | crop a screenshot to a named file | `offsider screenshot --output <path> --region x,y,w,h` (points, as `describe-ui` prints them) |
