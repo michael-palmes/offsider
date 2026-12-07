@@ -181,7 +181,7 @@ extension CredentialCommand {
         if !settings.loosening.isEmpty, !personConfirmed {
             throw CLIError.personRequired(
                 "Letting a saved login \(settings.loosening.joined(separator: " and ")) needs a person at a terminal with Touch ID or the login password. Nothing was saved.",
-                hint: "offsider credential add"
+                hint: "offsider credential add", ask: PersonPresence.terminalAsk()
             )
         }
         for target in targets { try refuseSaving(target.id, platform: target.platform) }

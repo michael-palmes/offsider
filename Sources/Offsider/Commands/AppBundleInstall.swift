@@ -42,7 +42,7 @@ enum AppStoreCopyGate {
             throw CLIError.personRequired(
                 "\(copy.app) on \(allowance.name) (\(allowance.key)) came from the App Store or TestFlight, and \(step.consequence). Nothing was sent."
                     + ErrorAudience.current.personStep(command, agentTail: "; it asks for Touch ID or the password"),
-                hint: command
+                hint: command, ask: PersonAsk.runInTerminal(command)
             )
         }
         try await PersonPresence.confirm(reason: step.reason(copy.app, on: name))

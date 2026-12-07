@@ -227,6 +227,7 @@ struct Logs: AsyncParsableCommand {
         let raw = self.raw
         let zone = tz.timeZone
         let device = booted.id.rawValue
+        if follow, json { JSONEnvelope.shared.stream() }
         let reading = Task { @MainActor in
             try await reader.readLogs(query, on: booted.id, onEntry: { entry in
                 sink.retention.add(entry)

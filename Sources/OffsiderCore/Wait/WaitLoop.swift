@@ -128,7 +128,7 @@ extension WaitCondition {
 
     var explain: ((UITree) -> WaitNearMiss?)? {
         switch self {
-        case .element(_, _, _, let explain), .anyElement(_, _, let explain): explain
+        case .element(_, _, _, let explain, _), .anyElement(_, _, let explain, _): explain
         case .settled, .region, .duration, .toast: nil
         }
     }
@@ -136,9 +136,10 @@ extension WaitCondition {
 
 public enum WaitCondition {
     /// `stableFor` is how long the element must stay present (or gone) across reads before the wait is met; `explain` reads the last tree once when a wait for it times out not found.
-    case element(probe: (UITree) -> ElementProbe, gone: Bool, stableFor: TimeInterval = 0, explain: ((UITree) -> WaitNearMiss?)? = nil)
+    /// With `holdsStill`, a present element is met only once two reads agree on its frame.
+    case element(probe: (UITree) -> ElementProbe, gone: Bool, stableFor: TimeInterval = 0, explain: ((UITree) -> WaitNearMiss?)? = nil, holdsStill: Bool = false)
     /// Met when the first of several selectors, in order, is present; each entry names its selector for the report.
-    case anyElement([(selector: WaitMatch, probe: (UITree) -> ElementProbe)], stableFor: TimeInterval = 0, explain: ((UITree) -> WaitNearMiss?)? = nil)
+    case anyElement([(selector: WaitMatch, probe: (UITree) -> ElementProbe)], stableFor: TimeInterval = 0, explain: ((UITree) -> WaitNearMiss?)? = nil, holdsStill: Bool = false)
     /// With `ignoreValues`, label and value changes do not count; with `gate`, a pass waits for a recent input's effect; `leaveOut` does not count at all.
     /// With `drawHold`, a tree-only wait whose input changed the tree also waits for the pixels to hold still, for at most that long after the tree last changed.
     case settled(by: SettleSource, quiet: TimeInterval, ignoreValues: Bool = false, gate: SettleGate? = nil, leaveOut: SettleLeaveOut = .none, drawHold: TimeInterval? = nil)
@@ -327,7 +328,7 @@ public enum WaitLoop {
         var succeededOnce = false
         var lastBlock: LogBoxBlock?
         var lastMasked = false
-        let gone = if case .element(_, let isGone, _, _) = condition { isGone } else { false }
+        let gone = if case .element(_, let isGone, _, _, _) = condition { isGone } else { false }
 
         while true {
             do {
@@ -357,6 +358,7 @@ public enum WaitLoop {
             } catch where error.isTransientFailure {
                 state.metSince = nil
                 state.metReads = 0
+                state.stillFrame = nil
                 state.blockedSince = nil
                 state.blockedReads = 0
                 lastBlock = nil
@@ -368,8 +370,10 @@ public enum WaitLoop {
             }
 
             let remaining = deadline - sources.now()
-            guard remaining > 0 else { break }
-            try await sources.sleep(.milliseconds(Int((min(interval, remaining) * 1000).rounded())))
+            guard remaining >= 0.000_5 else { break }
+            let gap = state.stillCheckDue ? Self.stillGap : interval
+            state.stillCheckDue = false
+            try await sources.sleep(.milliseconds(Int((min(gap, remaining) * 1000).rounded())))
         }
 
         if condition.looksForElements {
@@ -473,6 +477,10 @@ public enum WaitLoop {
         /// The app the wait began on, from the tree cache or the first read.
         var firstApp: ShownApp?
         var appNoted = false
+        /// `holdsStill`: the frame the last read found the element at, whether two reads ever disagreed, and whether the next read comes after `stillGap`.
+        var stillFrame: UIFrame?
+        var sawMotion = false
+        var stillCheckDue = false
 
         @MainActor mutating func noteApp(_ tree: UITree, sources: WaitSources) {
             guard !appNoted, sources.appBefore == nil, let check = sources.appExit else { return }
@@ -492,7 +500,39 @@ public enum WaitLoop {
             blockedSince = nil
             blockedReads = 0
             missed = false
+            stillFrame = nil
         }
+    }
+
+    /// How soon a wait that has just found its element reads again to see whether it holds still.
+    nonisolated public static let stillGap: TimeInterval = 0.1
+    nonisolated public static let stillChecking = "on screen; checking it holds still"
+    nonisolated public static let stillMoving = "on screen but still moving"
+
+    /// A slide moves the origin, the centre and the far corner; a frame that only grows or shrinks, such as a filling bar or ticking text, keeps one of them.
+    nonisolated public static func heldStill(_ previous: UIFrame, _ current: UIFrame) -> Bool {
+        ElementMotion.hasSettled(previous: previous.center, current: current.center)
+            || ElementMotion.hasSettled(previous: UIPoint(x: previous.x, y: previous.y), current: UIPoint(x: current.x, y: current.y))
+            || ElementMotion.hasSettled(
+                previous: UIPoint(x: previous.x + previous.width, y: previous.y + previous.height),
+                current: UIPoint(x: current.x + current.width, y: current.y + current.height)
+            )
+    }
+
+    /// Holds a found element back until two reads agree on where it is; one read is enough with no time left and no movement seen, so `--timeout 0` still answers.
+    private static func holdStill(_ step: Step, state: inout State, sources: WaitSources) -> Step {
+        guard step.met else {
+            state.stillFrame = nil
+            return step
+        }
+        guard let frame = step.match?.frame else { return step }
+        let previous = state.stillFrame
+        state.stillFrame = frame
+        if let previous, Self.heldStill(previous, frame) { return step }
+        if previous != nil { state.sawMotion = true }
+        guard sources.now() < state.deadline || state.sawMotion else { return step }
+        state.stillCheckDue = true
+        return Step(met: false, reason: previous == nil ? stillChecking : stillMoving)
     }
 
     private static func evaluate(_ condition: WaitCondition, state: inout State, sources: WaitSources) async throws -> Step {
@@ -512,8 +552,8 @@ public enum WaitLoop {
             // Counts only: another toast's text is never quoted here, so no mask is needed for the reason.
             return Step(met: false, reason: toasts.isEmpty ? "no toast yet" : "\(toasts.count) other toast\(toasts.count == 1 ? "" : "s"), none matching")
 
-        case .element(let probe, let gone, let stableFor, _):
-            let step: Step
+        case .element(let probe, let gone, let stableFor, _, let holdsStill):
+            var step: Step
             let tree = try await sources.tree()
             state.lastTree = tree
             state.noteApp(tree, sources: sources)
@@ -545,9 +585,10 @@ public enum WaitLoop {
             case .refused(let refusal):
                 throw refusal
             }
+            if holdsStill, !gone { step = holdStill(step, state: &state, sources: sources) }
             return dwell(step, stableFor: stableFor, gone: gone, state: &state, sources: sources)
 
-        case .anyElement(let selectors, let stableFor, _):
+        case .anyElement(let selectors, let stableFor, _, let holdsStill):
             let tree = try await sources.tree()
             state.lastTree = tree
             state.noteApp(tree, sources: sources)
@@ -584,8 +625,10 @@ public enum WaitLoop {
             } else if state.metSelector != step.matched {
                 state.metSince = nil
                 state.metReads = 0
+                state.stillFrame = nil
             }
             state.metSelector = step.matched
+            if holdsStill { step = holdStill(step, state: &state, sources: sources) }
             return dwell(step, stableFor: stableFor, gone: false, state: &state, sources: sources)
 
         case .settled(let source, let quiet, let ignoreValues, let gate, let leaveOut, let drawHold):

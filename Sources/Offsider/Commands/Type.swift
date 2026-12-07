@@ -847,7 +847,8 @@ enum AllowPathConsent {
         try CLIError.requireManaged(.allowFileInput, outcome: "Nothing was read.")
         guard PersonPresence.terminal() else {
             throw CLIError.personRequired(
-                "--allow-path needs a person at a terminal to confirm \(TerminalText.line(found.resolvedPath)). Nothing was read. Run it from your own terminal."
+                "--allow-path needs a person at a terminal to confirm \(TerminalText.line(found.resolvedPath)). Nothing was read. Run it from your own terminal.",
+                ask: PersonPresence.terminalAsk()
             )
         }
         try await PersonPresence.confirm(reason: "let \(command) read \(found.resolvedPath)")
