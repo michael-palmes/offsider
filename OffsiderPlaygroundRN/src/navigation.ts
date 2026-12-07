@@ -267,6 +267,12 @@ export const routeInfo = {
     menuTitle: 'Late Draw Test',
     subtitle: 'A page the tree lists before its pixels arrive',
   },
+  'slide-in': {
+    section: 'Real-world RN',
+    title: 'Slide In',
+    menuTitle: 'Slide In Test',
+    subtitle: 'A target that slides in after a delay',
+  },
   'drawer-test': {
     section: 'Real-world RN',
     title: 'Side Drawer',

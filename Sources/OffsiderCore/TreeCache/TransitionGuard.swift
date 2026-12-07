@@ -92,6 +92,16 @@ public enum TransitionGuard {
         }
     }
 
+    /// How long after the first read a target with no recent input is read again; the read's own time makes the two about 100 ms apart.
+    public static let stillGap: Duration = .milliseconds(50)
+
+    /// With no recent input, a target the cached read showed at the same frame is at rest; any other is read once more after `stillGap`, so one still sliding in waits.
+    public static func confirmingStill(_ decision: TransitionDecision, target: UINode, record: TreeCacheRecord?) -> TransitionDecision {
+        guard decision == .actNow(.noRecentInput) else { return decision }
+        if let roots = record?.roots, hasSameFrame(target, in: roots) { return decision }
+        return .recheck(after: stillGap)
+    }
+
     public static let pixelGap: Duration = .milliseconds(33)
 
     /// No read since an input under 1.5 s ago listed the target, so it may have come up with that input and still be sliding in.
