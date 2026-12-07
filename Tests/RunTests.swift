@@ -522,6 +522,7 @@ struct RunTests {
         #expect(fixture.manifest().count == 1)
         #expect(FileManager.default.fileExists(atPath: fixture.folder()))
         #expect(RunRegistry.endedRun(in: fixture.environment())?.expired == true)
+        #expect(RunRegistry.endedRun(in: fixture.environment())?.resumable == false)
         #expect(EvidenceRecorder.endedRunNotice(dir: fixture.folder(), expired: true).agentText?.contains("expired, so this capture is not in it") == true)
     }
 
@@ -589,7 +590,7 @@ struct RunTests {
         Self.newSession(after: fixture)
         let outputs = (0..<3).map { _ in ScreenshotMaskTests.temporaryPath() }
         defer { outputs.forEach { try? FileManager.default.removeItem(atPath: $0) } }
-        let note = "Note: The run in \(fixture.folder()) ended with its session, so this capture is not in it; `offsider run start \(fixture.folder())` carries on its numbering.\n"
+        let note = "Note: The run in \(fixture.folder()) ended with its session, so this capture is not in it; `offsider run start \(fixture.folder())` takes it over, keeping its masks and numbering.\n"
 
         let single = ConsoleCapture()
         try await Console.$current.withValue(single.console(out: .agent, err: .agent)) {

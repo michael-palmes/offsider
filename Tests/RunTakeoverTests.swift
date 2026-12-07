@@ -80,6 +80,34 @@ struct RunTakeoverTests {
         #expect(started.state.startJSONLine(dir: fixture.folder(), continued: true, tookOver: true).hasSuffix(#","tookOver":true}"#))
     }
 
+    @Test("run status names the takeover for a run its session left, and a takeover of a manifest missing its last newline keeps every line whole and four-digit numbering")
+    func takeoverAfterMissingNewline() async throws {
+        let fixture = try RunFixture()
+        try await Self.endedRun(fixture)
+        #expect(RunRegistry.endedRun(in: Self.newEnvironment(fixture))?.resumable == true)
+        _ = try RunRegistry.endStale(in: Self.newEnvironment(fixture))
+        #expect(RunRegistry.endedRun(in: Self.newEnvironment(fixture))?.resumable == true)
+
+        let manifest = (fixture.folder() as NSString).appendingPathComponent(RunFolder.manifestName)
+        let handle = try #require(FileHandle(forUpdatingAtPath: manifest))
+        let size = try handle.seekToEnd()
+        try handle.truncate(atOffset: size - 1)
+        try handle.close()
+
+        let started = try RunRegistry.start(fixture.folder(), label: nil, masks: .defaults, in: Self.newEnvironment(fixture))
+        #expect(started.tookOver)
+        var path: String?
+        try await fixture.command(EvidenceRecorder(environment: Self.newEnvironment(fixture), command: "screenshot", arguments: [])) {
+            let recorder = EvidenceRecorder.current
+            guard let token = try recorder.begin(device: Self.emulator, kind: "screenshot") else { return }
+            path = try recorder.reserveFile(token, extension: "png")
+        }
+        #expect(path.map { ($0 as NSString).lastPathComponent.hasPrefix("0002-screenshot-") } == true)
+        let lines = fixture.manifest()
+        #expect(lines.map(\.event) == [nil, "resumed", nil])
+        #expect(lines.compactMap(\.n) == [1, 2])
+    }
+
     @Test("a takeover adds devices the new start names and never drops one")
     func takeoverAddsDevices() async throws {
         let fixture = try RunFixture()

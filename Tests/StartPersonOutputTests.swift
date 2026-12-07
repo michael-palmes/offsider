@@ -347,12 +347,18 @@ struct StartPersonOutputTests {
 
     @Test("run status with no run names why the last one ended in its first line, for both readers")
     func runStatusLastEnded() {
-        let expired = StartPersonView.runStatus(runs: [], ended: [], lastEnded: (dir: "/Users/me/runs/night 1", expired: true, start: "offsider run start '/Users/me/runs/night 1'"))
+        let expired = StartPersonView.runStatus(
+            runs: [], ended: [], lastEnded: (dir: "/Users/me/runs/night 1", expired: true, start: "offsider run start '/Users/me/runs/night 1'", takesOver: false)
+        )
         let agent = StartFixtures.capture(expired, out: .agent, err: .agent).out
-        #expect(agent == "No run is active: the run in /Users/me/runs/night 1 ended because it expired; its folder is kept. `offsider run start '/Users/me/runs/night 1'` continues its numbering.\n")
+        #expect(agent == "No run is active: the run in /Users/me/runs/night 1 ended because it expired; its folder is kept. `offsider run start '/Users/me/runs/night 1'` carries on its numbering.\n")
         #expect(StartFixtures.capture(expired).out.split(whereSeparator: \.isWhitespace).joined(separator: " ").hasPrefix("No run is active: the run in /Users/me/runs/night 1 ended because it expired"))
-        let exited = StartPersonView.runStatus(runs: [], ended: [], lastEnded: (dir: "/Users/me/runs/pr-1", expired: false, start: "offsider run start /Users/me/runs/pr-1 --device emulator-5554"))
-        #expect(StartFixtures.capture(exited, out: .agent, err: .agent).out.hasPrefix("No run is active: the run in /Users/me/runs/pr-1 ended because the session that started it has exited. `offsider run start /Users/me/runs/pr-1 --device emulator-5554` continues its numbering.\n"))
+        let exited = StartPersonView.runStatus(
+            runs: [], ended: [], lastEnded: (dir: "/Users/me/runs/pr-1", expired: false, start: "offsider run start /Users/me/runs/pr-1 --device emulator-5554", takesOver: true)
+        )
+        #expect(StartFixtures.capture(exited, out: .agent, err: .agent).out == "No run is active: the run in /Users/me/runs/pr-1 ended because the session that started it has exited. `offsider run start /Users/me/runs/pr-1 --device emulator-5554` takes it over, keeping its masks and numbering.\n")
+        let older = StartPersonView.runStatus(runs: [], ended: [], lastEnded: (dir: "/Users/me/runs/pr-1", expired: false, start: "offsider run start /Users/me/runs/pr-1", takesOver: false))
+        #expect(StartFixtures.capture(older, out: .agent, err: .agent).out.hasSuffix("`offsider run start /Users/me/runs/pr-1` carries on its numbering.\n"))
     }
 
     // MARK: Lease

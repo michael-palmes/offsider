@@ -601,13 +601,16 @@ enum RunRegistry {
         endedRun(in: environment)?.dir
     }
 
-    /// The latest ended run's folder and devices, and whether it ended at its expiry rather than with its session.
-    static func endedRun(in environment: EvidenceRunEnvironment) -> (dir: String, expired: Bool, devices: [RunDevice])? {
+    /// The latest ended run's folder and devices, whether it ended at its expiry rather than with its session, and whether `run start` there takes it over.
+    static func endedRun(in environment: EvidenceRunEnvironment) -> (dir: String, expired: Bool, devices: [RunDevice], resumable: Bool)? {
         guard case .none = environment.override else { return nil }
+        let now = environment.now()
         let waiting = ((try? allRecords(in: environment)) ?? []).filter { !environment.processes.isAlive($0.owner) }
-            .map { (dir: $0.dir, startedAt: $0.startedAt, expired: false, devices: $0.deviceList) }
-        let ended = endedMarkers(in: environment).map { (dir: $0.marker.dir, startedAt: $0.marker.startedAt, expired: $0.marker.endedBy == "expired", devices: $0.marker.devices ?? []) }
-        return (waiting + ended).max { $0.startedAt < $1.startedAt }.map { ($0.dir, $0.expired, $0.devices) }
+            .map { (dir: $0.dir, startedAt: $0.startedAt, expired: false, devices: $0.deviceList, resumable: !$0.isExpired(at: now) && (try? trusted($0)) != nil) }
+        let ended = endedMarkers(in: environment).map {
+            (dir: $0.marker.dir, startedAt: $0.marker.startedAt, expired: $0.marker.endedBy == "expired", devices: $0.marker.devices ?? [], resumable: $0.marker.canBeTakenOver(at: now))
+        }
+        return (waiting + ended).max { $0.startedAt < $1.startedAt }.map { ($0.dir, $0.expired, $0.devices, $0.resumable) }
     }
 
     /// The markers still inside their day; an older or unreadable one is removed.

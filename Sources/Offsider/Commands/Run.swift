@@ -255,7 +255,7 @@ struct RunStatus: AsyncParsableCommand {
         if json {
             return console.data(RunStatusEntry.jsonLine(runs: status.runs, ended: status.ended, timeZone: environment.timeZone) + "\n")
         }
-        let lastEnded = status.runs.isEmpty && status.ended.isEmpty ? RunRegistry.endedRun(in: environment).map { (dir: $0.dir, expired: $0.expired, start: RunRegistry.startCommand($0.dir, devices: $0.devices)) } : nil
+        let lastEnded = status.runs.isEmpty && status.ended.isEmpty ? RunRegistry.endedRun(in: environment).map { (dir: $0.dir, expired: $0.expired, start: RunRegistry.startCommand($0.dir, devices: $0.devices), takesOver: $0.resumable) } : nil
         console.show(StartPersonView.runStatus(runs: status.runs, ended: status.ended, lastEnded: lastEnded, now: environment.now(), timeZone: environment.timeZone))
     }
 }

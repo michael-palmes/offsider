@@ -40,7 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `run stop --summary` prints the counts first, then the latest 20 entries, saying how many earlier ones the manifest holds. `run stop --json` now lists only the latest 20 entries too, and adds `entriesTotal`, `unrecordedTotal` and `manifestTruncated`; a script that reads every entry from it needs `--all`.
 - A command under `--lease` or `OFFSIDER_LEASE` renews that label's live leases by their own TTL once under an hour is left, so a run of many hours keeps its devices. `doctor` and `lease` never renew.
 - Run files are numbered with four digits (`0001-screenshot-14.03.22.png`), so a long run still sorts by name; a folder started by an older version continues its numbering.
-- `run status` with no live run names why the last one ended, in its first line.
+- `run status` with no live run names why the last one ended, in its first line. For a run its session left, it and the capture-time note say `run start` takes the run over, keeping its masks and numbering.
 - `doctor --unattended` passes `unattended.variable` as queued only while an evidence run records, and warns otherwise.
 - The private `captures/` folder no longer grows without end: a capture that writes there deletes its files over a day old, checking at most once an hour.
 

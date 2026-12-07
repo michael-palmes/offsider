@@ -148,7 +148,7 @@ final class EvidenceRecorder {
             return
         }
         guard let ended = RunRegistry.endedRun(in: environment) else { return }
-        Console.current.notice(Self.endedRunNotice(dir: ended.dir, expired: ended.expired, devices: ended.devices))
+        Console.current.notice(Self.endedRunNotice(dir: ended.dir, expired: ended.expired, devices: ended.devices, resumable: ended.resumable))
     }
 
     /// Under `OFFSIDER_RUN`, a folder whose run was stopped records nothing until `run start` there again.
@@ -195,12 +195,13 @@ final class EvidenceRecorder {
         )
     }
 
-    nonisolated static func endedRunNotice(dir: String, expired: Bool = false, devices: [RunDevice] = []) -> Notice {
+    nonisolated static func endedRunNotice(dir: String, expired: Bool = false, devices: [RunDevice] = [], resumable: Bool = false) -> Notice {
         let start = RunRegistry.startCommand(dir, devices: devices)
         let how = expired ? "expired" : "ended with its session"
+        let next = resumable ? "takes it over, keeping its masks and numbering" : "carries on its numbering"
         return .note(
             "Not recorded: the run in \(TerminalText.homePath(dir)) \(how)",
-            agent: "The run in \(dir) \(how), so this capture is not in it; `\(start)` carries on its numbering.",
+            agent: "The run in \(dir) \(how), so this capture is not in it; `\(start)` \(next).",
             see: start, label: "Try"
         )
     }
