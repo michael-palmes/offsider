@@ -44,33 +44,81 @@ struct SimulatorOrientationReader {
 
     private static func probeOrientation(of simulator: FBSimulator, screenID: Int, logger: OffsiderLogger) async -> SimulatorOrientation? {
         await Timings.measure("orientation") {
-            do {
-                try FBSimulatorControlFrameworkLoader.xcodeFrameworks.loadPrivateFrameworks(logger)
-            } catch {
-                logger.info().log("Orientation probe failed: \(error)")
-                return nil
+            guard let id = UInt32(exactly: screenID) else { return nil }
+            let udid = simulator.udid
+            if !servesOrientation, (try? IOSBackend.keepsInputWarm()) == true,
+               let raw = await HIDBroker.offMain({ askBroker(simulatorUDID: udid, screenID: id) }) {
+                logger.info().log("Orientation probe: screen \(id) uiOrientation=\(raw) from the input broker")
+                return mapUIOrientation(raw)
             }
-            guard let device = sendObject(simulator, selector: "device") else {
-                logger.info().log("Orientation probe: simulator device unavailable")
-                return nil
-            }
-            // SimulatorKit's screen can be briefly unavailable on a busy Mac, so give it a few tries.
-            for attempt in 1...screenReadAttempts {
-                if let orientation = readOrientation(from: device, screenID: screenID, logger: logger) {
-                    return orientation
-                }
-                if attempt < screenReadAttempts {
-                    try? await Task.sleep(for: screenReadRetryDelay)
-                }
-            }
+            return await readRawOrientation(of: simulator, screenID: id, logger: logger).flatMap(mapUIOrientation)
+        }
+    }
+
+    /// Set in the HID broker, which answers other commands' reads and so never asks itself.
+    static var servesOrientation = false
+
+    /// The broker's answer to an `orientation` request: a read through the screen this process keeps.
+    static func rawOrientation(simulatorUDID: String, screenID: UInt32, logger: OffsiderLogger) async -> UInt32? {
+        guard let simulator = try? await cachedSimulator(udid: simulatorUDID, logger: logger) else { return nil }
+        return await readRawOrientation(of: simulator, screenID: screenID, logger: logger)
+    }
+
+    /// The simulator's render server keeps memory for each process that opens a `SimDeviceScreen` until it shuts down, so a process opens one per display and reads through it for its whole life.
+    private static var heldScreens: [String: AnyObject] = [:]
+
+    private static func readRawOrientation(of simulator: FBSimulator, screenID: UInt32, logger: OffsiderLogger) async -> UInt32? {
+        do {
+            try FBSimulatorControlFrameworkLoader.xcodeFrameworks.loadPrivateFrameworks(logger)
+        } catch {
+            logger.info().log("Orientation probe failed: \(error)")
             return nil
         }
+        guard let device = sendObject(simulator, selector: "device") else {
+            logger.info().log("Orientation probe: simulator device unavailable")
+            return nil
+        }
+        let key = "\(simulator.udid)#\(screenID)"
+        guard let screenDevice = heldScreens[key] ?? makeScreen(for: device, screenID: screenID, logger: logger) else { return nil }
+        heldScreens[key] = screenDevice
+        // SimulatorKit's screen can be briefly unavailable on a busy Mac, so give the same screen a few tries.
+        for attempt in 1...screenReadAttempts {
+            if let raw = readOrientation(from: screenDevice, screenID: screenID, logger: logger) {
+                return raw
+            }
+            if attempt < screenReadAttempts {
+                try? await Task.sleep(for: screenReadRetryDelay)
+            }
+        }
+        heldScreens[key] = nil
+        return nil
     }
 
     private static let screenReadAttempts = 4
     private static let screenReadRetryDelay: Duration = .milliseconds(200)
+    nonisolated static let askMilliseconds = 1_500
 
-    private static func readOrientation(from device: AnyObject, screenID: Int, logger: OffsiderLogger) -> SimulatorOrientation? {
+    /// One `orientation` request to a running broker: no broker started, none replaced, and any failure is nil.
+    nonisolated static func askBroker(simulatorUDID: String, screenID: UInt32) -> UInt32? {
+        guard let endpoint = try? HIDBroker.endpointPath(simulatorUDID: simulatorUDID), HIDBroker.liveness(endpoint: endpoint) == .alive else { return nil }
+        return askBroker(endpoint: endpoint, screenID: screenID)
+    }
+
+    nonisolated static func askBroker(endpoint: String, screenID: UInt32, connector: (String) throws -> Int32 = HIDBroker.connect(to:)) -> UInt32? {
+        var request = HIDBrokerRequest(op: .orientation)
+        request.screenID = screenID
+        guard var data = try? JSONEncoder().encode(request),
+              let descriptor = try? connector(endpoint) else { return nil }
+        defer { Darwin.close(descriptor) }
+        data.append(0x0A)
+        guard (try? HIDBroker.configureReceiveTimeout(descriptor, milliseconds: askMilliseconds)) != nil,
+              let handshake = try? HIDBroker.readMessage(from: descriptor, withinMilliseconds: askMilliseconds),
+              (try? JSONDecoder().decode(HIDBrokerHandshake.self, from: handshake))?.ready == true,
+              let reply = try? HIDBroker.exchange(data, on: descriptor, timeoutMilliseconds: askMilliseconds) else { return nil }
+        return reply.orientation
+    }
+
+    private static func makeScreen(for device: AnyObject, screenID: UInt32, logger: OffsiderLogger) -> AnyObject? {
         guard let screenClass = NSClassFromString("SimulatorKit.SimDeviceScreen") as? NSObject.Type else {
             logger.info().log("Orientation probe: SimulatorKit.SimDeviceScreen unavailable")
             return nil
@@ -85,11 +133,15 @@ struct SimulatorOrientationReader {
             logger.info().log("Orientation probe: \(error.localizedDescription)")
             return nil
         }
-        guard let screenID = UInt32(exactly: screenID), let screenDevice = makeScreen(screenClass, device: device, screenID: screenID, selector: initSelector) else {
+        guard let screenDevice = makeScreen(screenClass, device: device, screenID: screenID, selector: initSelector) else {
             logger.info().log("Orientation probe: SimDeviceScreen could not be made for screen \(screenID)")
             return nil
         }
+        Timings.record("orientation-screen-made", seconds: 0)
+        return screenDevice
+    }
 
+    private static func readOrientation(from screenDevice: AnyObject, screenID: UInt32, logger: OffsiderLogger) -> UInt32? {
         guard let screen = sendObject(screenDevice, selector: "screen") else {
             logger.info().log("Orientation probe: screen unavailable")
             return nil
@@ -118,7 +170,7 @@ struct SimulatorOrientationReader {
         }
 
         logger.info().log("Orientation probe: screen \(screenID) uiOrientation=\(rawOrientation)")
-        return mapUIOrientation(rawOrientation)
+        return rawOrientation
     }
 
     /// The type encodings (offsets stripped) SimulatorKit has with Xcode 27; checked before each cast below.
