@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `init --rules-only --retire-old-asks`, for a person at a terminal, takes out the older Claude Code ask rules `Bash(*/adb *)`, `Bash(*/devicectl *)` and `Bash(*/xcrun devicectl *)` and writes the current agent hook in the same change. An agent's `init` never takes them out, since that loosens a guard: it, and `doctor`'s `install.rules`, say they are there and print this one command. It needs a terminal on standard input and Touch ID or the login password; the agent hook refuses it for an agent.
 - `doctor --device` warns when a long-running device has slowed: `simulator.slowdown` when the simulator's SimRenderServer holds 200 MB or more, or the simulator has been up 6 hours or more, and `android-device.host-memory` when an emulator holds over 3 times its RAM on the Mac. Each names `offsider shutdown <id>`, then `offsider boot <id>`; nothing reboots on its own.
-- `test-runner.sh` boots a simulator it booted afresh after 60 minutes of suites (`OFFSIDER_E2E_REBOOT_MINUTES`, `0` never), between suites and behind the load wait and crash check, and runs a suite that fails on one once more on a fresh boot, listing it as retried. A simulator that was already running is never rebooted or retried.
+- `test-runner.sh` can boot a simulator it booted afresh after a number of minutes of suites (`OFFSIDER_E2E_REBOOT_MINUTES`, off unless set; `60` suits a run of hours), between suites and behind the load wait and crash check. While it is set, a suite that fails on such a simulator runs once more on a fresh boot and is listed as retried. A simulator that was already running is never rebooted or retried.
 
 ### Changed
 

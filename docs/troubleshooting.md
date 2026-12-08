@@ -28,7 +28,7 @@ When `describe-ui`, `screenshot`, `displays`, `rn logbox`, `rn devmenu`, `rn ope
 
 On the iPhone Duo simulator's inner display, input goes through the simulator's input daemon (`dtuhidd`). When it refuses a connection, Offsider tries once more a second later; when it refuses again, the input exits 1 (`input_failed`) naming the daemon. Check it with `offsider doctor --device <UDID>`, then restart the simulator with `offsider shutdown <UDID>`, then `offsider boot <UDID>`: a daemon that has died stays down until then. Folding the simulator to its cover display also works.
 
-A simulator slows over hours of input: its SimRenderServer grows, and taps and reads can take 5 to 12 times as long after 3 hours. `doctor --device <UDID>` warns `simulator.slowdown` when that SimRenderServer holds 200 MB or more, or the simulator has been up 6 hours or more, and names the fix: `offsider shutdown <UDID>`, then `offsider boot <UDID>`. Nothing reboots on its own; in a run of hours, check it every hour. `test-runner.sh` reboots a simulator it booted after 60 minutes of suites (`OFFSIDER_E2E_REBOOT_MINUTES`).
+A simulator slows over hours of input: its SimRenderServer grows, and taps and reads can take 5 to 12 times as long after 3 hours. `doctor --device <UDID>` warns `simulator.slowdown` when that SimRenderServer holds 200 MB or more, or the simulator has been up 6 hours or more, and names the fix: `offsider shutdown <UDID>`, then `offsider boot <UDID>`. Nothing reboots on its own; in a run of hours, check it every hour. `OFFSIDER_E2E_REBOOT_MINUTES=60` makes `test-runner.sh` reboot a simulator it booted after every 60 minutes of suites (off by default).
 
 ## Android devices
 

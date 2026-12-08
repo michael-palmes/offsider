@@ -53,8 +53,8 @@ RUNNER_COMMAND="$0"
 # What this run booted, shut down when it ends: a simulator by UDID, an AVD by name, as a restart can change its serial.
 RUNNER_BOOTED_SIMULATOR=""
 RUNNER_BOOTED_AVD=""
-# A simulator's input slows as a boot ages, so one this run booted is booted afresh, between suites, after this many minutes of them; 0 never.
-E2E_REBOOT_MINUTES="${OFFSIDER_E2E_REBOOT_MINUTES:-60}"
+# A simulator's input slows as a boot ages, so one this run booted is booted afresh, between suites, after this many minutes of them; off unless set.
+E2E_REBOOT_MINUTES="${OFFSIDER_E2E_REBOOT_MINUTES:-0}"
 # SECONDS when the first suite on the current boot started, and how many fresh boots and retried suites the run had.
 SIMULATOR_FRESH_AT=""
 REBOOTS=0
@@ -220,9 +220,9 @@ All modes:
 
 Simulator (--simulator, --rn-ios, --foldable):
   OFFSIDER_E2E_REBOOT_MINUTES  Minutes of suites before a simulator this run booted is booted afresh, between
-                            suites and behind the same load wait (default 60; 0 never). A suite that fails on
-                            one is run once more on a fresh boot and listed as retried. A simulator that was
-                            already running is never rebooted or retried
+                            suites and behind the same load wait (default off; 60 suits a run of hours). While
+                            set, a suite that fails on one is run once more on a fresh boot and listed as
+                            retried. A simulator that was already running is never rebooted or retried
   OFFSIDER_SIMULATOR_NAME   Exact name of the simulator to test on (default: a stock iPhone on the Xcode's iOS major, booted first)
   SIMULATOR_UDID            UDID of the simulator to test on (overrides OFFSIDER_SIMULATOR_NAME)
   OFFSIDER_LANDSCAPE_E2E=1  Run gated landscape orientation precision tests when Simulator menu automation is available
