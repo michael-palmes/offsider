@@ -200,7 +200,7 @@ struct DoctorRunner {
                 id: .simulatorState,
                 status: .fail,
                 detail: "\(simulator.name) is not booted (\(FBiOSTargetStateStringFromState(simulator.state)))",
-                hint: "Boot it: xcrun simctl boot \(udid)"
+                hint: "Boot it: offsider boot \(udid)"
             )] + dependents.map { .skipped($0, "requires simulator.state") }
         }
         context.simulatorBooted = true

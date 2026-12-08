@@ -22,9 +22,18 @@ public struct PrivateDirectoryError: Error, Equatable, Sendable {
 }
 
 extension PrivateDirectoryError: OffsiderFailure {
-    public var reason: FailureReason { .privateDirectoryUnsafe }
+    /// A full disk is not an unsafe folder: it gets its own reason and fix.
+    public var isDiskFull: Bool {
+        if case .system(_, let code) = kind { return code == ENOSPC || code == EDQUOT }
+        return false
+    }
+
+    public var reason: FailureReason { isDiskFull ? .diskFull : .privateDirectoryUnsafe }
+
+    public var hint: String? { isDiskFull ? "offsider doctor" : nil }
 
     public var failureMessage: String {
+        if isDiskFull { return DiskFull(path: path, freeBytes: nil).failureMessage }
         switch kind {
         case .unsafeDirectory:
             return "\(path) is not a private directory owned by this user."

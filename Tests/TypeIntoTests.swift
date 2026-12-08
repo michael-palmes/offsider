@@ -20,11 +20,15 @@ struct TypeIntoTests {
         return FakeUI.tree(platform: platform, children)
     }
 
-    /// Runs `body` with its own tree cache in which the test devices saw no recent input, so the transition guard acts at once.
-    static func quiet<T>(_ body: () async throws -> T) async throws -> T {
+    /// Runs `body` with its own tree cache in which the test devices saw no recent input, so the transition guard acts at once; `seen` is the last read, which spares a target already in place its still check.
+    static func quiet<T>(seen: UITree? = nil, _ body: () async throws -> T) async throws -> T {
         let fixture = try TreeCacheFixture()
         for device in [android, simulator, iPhone] {
-            try fixture.write(TreeCacheRecord(platform: device.platform, device: device.rawValue, command: "tap", writtenAt: fixture.now - 5))
+            let roots = seen?.roots
+            try fixture.write(TreeCacheRecord(
+                platform: device.platform, device: device.rawValue, command: "tap", writtenAt: fixture.now - 5, treeReadAt: roots == nil ? nil : fixture.now - 5,
+                treeRole: roots == nil ? nil : .read, appFrame: roots.flatMap(UITree.applicationFrame(in:)), roots: roots
+            ))
         }
         return try await fixture.run(body)
     }
@@ -32,7 +36,7 @@ struct TypeIntoTests {
     static func focus(_ arguments: [String], trees: [UITree], device: DeviceID = android, warnings: Box<[String]> = Box([])) async throws -> [InputEvent] {
         let backend = FakeDeviceBackend(platform: device.platform, trees: trees)
         var sent: [InputEvent] = []
-        try await quiet {
+        try await quiet(seen: backend.trees.first) {
             try await Type.parse(arguments + ["text", "--device", device.rawValue]).ensureFocus(
                 backend: backend, device: device, logger: OffsiderLogger(), clock: ScriptedClock().poll, warn: { warnings.value.append($0) }
             ) { sent.append($0) }
@@ -185,7 +189,7 @@ struct TypeIntoTests {
 
     static func focusCheck(_ arguments: [String], trees: [UITree], device: DeviceID) async throws -> Type.FocusCheck {
         let backend = FakeDeviceBackend(platform: device.platform, trees: trees)
-        return try await quiet {
+        return try await quiet(seen: backend.trees.first) {
             try await Type.parse(arguments + ["text", "--device", device.rawValue]).ensureFocus(
                 backend: backend, device: device, logger: OffsiderLogger(), clock: ScriptedClock().poll, warn: { _ in }
             ) { _ in }
@@ -371,7 +375,7 @@ struct TypeIntoTests {
         let thrown = await #expect(throws: ReportedFailure.self) {
             try await DispatchTracker.$current.withValue(tracker) {
                 try await VerifyOutput.reportingFailures(command: "type", target: "text", options: command.verification, scope: CommandScope(), write: { written.append($0) }) { progress in
-                    try await Self.quiet { try await command.execute(on: DeviceRouter.Route(backend: backend, device: Self.android), progress: progress, logger: OffsiderLogger()) }
+                    try await Self.quiet(seen: backend.trees.first) { try await command.execute(on: DeviceRouter.Route(backend: backend, device: Self.android), progress: progress, logger: OffsiderLogger()) }
                 }
             }
         }
@@ -709,7 +713,7 @@ struct TypeIntoTests {
         let command = try Type.parse(arguments + ["--json", "--device", device.rawValue])
         do {
             try await VerifyOutput.reportingFailures(command: "type", target: "text", options: command.verification, scope: CommandScope(), write: { _ in }) { progress in
-                try await Self.quiet { try await command.execute(on: DeviceRouter.Route(backend: backend, device: device), progress: progress, logger: OffsiderLogger()) }
+                try await Self.quiet(seen: backend.trees.first) { try await command.execute(on: DeviceRouter.Route(backend: backend, device: device), progress: progress, logger: OffsiderLogger()) }
             }
             return false
         } catch is ExitCode {
@@ -824,7 +828,7 @@ struct TypeReadBackTests {
             try await Console.$current.withValue(capture.console(out: .agent, err: .agent)) {
                 do {
                     try await VerifyOutput.reportingFailures(command: "type", target: "text", options: command.verification, scope: CommandScope()) { progress in
-                        try await TypeIntoTests.quiet { try await command.execute(on: DeviceRouter.Route(backend: backend, device: TypeIntoTests.android), progress: progress, logger: OffsiderLogger()) }
+                        try await TypeIntoTests.quiet(seen: backend.trees.first) { try await command.execute(on: DeviceRouter.Route(backend: backend, device: TypeIntoTests.android), progress: progress, logger: OffsiderLogger()) }
                     }
                 } catch is ExitCode {
                     failed = true

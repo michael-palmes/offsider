@@ -39,7 +39,8 @@ struct RunnerBuildCommand: AsyncParsableCommand {
     /// A new OFFSIDER_IOS_RUNNER_PREFIX creates App IDs in the person's team, so its first build needs a terminal and Touch ID or the password.
     static func confirmPrefix(udid: String) -> @Sendable (String) async throws -> Void {
         { prefix in
-            try PersonPresence.requireTerminal(instead: "Ask the user to run `offsider runner build --device \(udid)` in their own terminal.")
+            let command = "offsider runner build --device \(udid)"
+            try PersonPresence.requireTerminal(instead: "Ask the user to run `\(command)` in their own terminal.", ask: PersonAsk.runInTerminal(command))
             try await PersonPresence.confirm(reason: "build Offsider's runner under the new bundle prefix \(prefix) in your Apple developer team")
         }
     }
@@ -49,10 +50,11 @@ struct RunnerBuildCommand: AsyncParsableCommand {
         let udid = try RunnerSessions.physicalUDID(device, command: "runner build")
         if registerDevice {
             try CLIError.requireManaged(.allowRunnerRegistration, outcome: "Nothing was built or registered.")
-            let instead = "Ask the user to run `offsider runner build --register-device --device \(udid)` in their own terminal."
-            try PersonPresence.requireTerminal(instead: instead)
+            let command = "offsider runner build --register-device --device \(udid)"
+            let instead = "Ask the user to run `\(command)` in their own terminal."
+            try PersonPresence.requireTerminal(instead: instead, ask: PersonAsk.runInTerminal(command))
             guard isatty(STDOUT_FILENO) != 0 else {
-                throw CLIError.personRequired("This step needs a person at a terminal, and standard output is not one. Nothing was changed. \(instead)")
+                throw CLIError.personRequired("This step needs a person at a terminal, and standard output is not one. Nothing was changed. \(instead)", ask: PersonAsk.runInTerminal(command))
             }
             try await PersonPresence.confirm(reason: "register the iPhone or iPad \(udid) with your Apple developer team")
         }

@@ -74,11 +74,11 @@ A file that does not parse stops every input command with exit 64, naming the er
 | --- | --- |
 | `guard status` | Where each app's guard stands and what to do next (`--app`) |
 | `guard init --app <id>` | Writes a starter file in the working directory or `--project`: plain English labels, money controls under `ask`, sign-in and account security under `never`, with a todo list (swap labels for the app's ids or testIDs, scope common labels to a screen, leave device-only settings such as Face ID out); `--app` repeats for each build |
-| `guard check` | Checks the file; with `--device <DEVICE_ID>`, says for each rule whether its control is on screen, or its screen is up without it, which usually means it was renamed |
+| `guard check` | Checks the file; with `--device <DEVICE_ID>`, says for each rule whether its control is on screen, or its screen is up without it, which usually means it was renamed; `--json` gives each rule `live`, true when it would guard a tap right now (its control and screen are up, in its own app, and the app has rules) |
 | `guard show` | Lists the rules in force, and any waiting for approval |
 | `guard approve` | You approve the file's rules, with Touch ID |
 
-Each takes `--json`, and `--project <dir>` to look somewhere other than the working directory. `tap --dry-run` also names the rule that guards its target, sending nothing.
+Each takes `--json`, and `--project <dir>` to look somewhere other than the working directory. `tap --dry-run` also names the rule that guards its target, sending nothing, and exits as the tap would; `--json` carries it as `guard` (`null` when free).
 
 ## Limits
 

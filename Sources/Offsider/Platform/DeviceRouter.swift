@@ -158,9 +158,9 @@ enum DeviceRouter {
             throw error
         } catch {
             throw CLIError(
-                errorDescription: "adb could not list devices, so Offsider cannot confirm \(serial) is an emulator and sent nothing to it. Start adb with `ADB_MDNS=0 adb start-server`, then retry.",
+                errorDescription: "adb could not list devices, so Offsider cannot confirm \(serial) is an emulator and sent nothing to it. Start it with `offsider doctor --fix`, then retry.",
                 reason: .deviceListFailed,
-                hint: "ADB_MDNS=0 adb start-server"
+                hint: "offsider doctor --fix"
             )
         }
         if usb {

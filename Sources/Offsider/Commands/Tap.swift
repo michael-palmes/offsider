@@ -254,11 +254,18 @@ struct Tap: AsyncParsableCommand, VerifiableCommand {
         if dryRun {
             details?.dryRun = true
             let guarded = try await AppGuard.preview(at: UIPoint(x: resolution.point.x, y: resolution.point.y), backend: backend, device: device)
+            details?.guardHit = guarded?.verdict
+            if var refusal = guarded?.refusal {
+                refusal.queuesPersonStep = false
+                throw refusal
+            }
+            let at = VerifyOutput.pointDescription(x: resolution.point.x, y: resolution.point.y)
             Console.current.show(InputPersonView.receipt(
                 "Would tap \(verifyTarget)",
-                aside: VerifyOutput.pointDescription(x: resolution.point.x, y: resolution.point.y),
-                details: ["Nothing was sent"] + (guarded.map { [$0] } ?? []),
-                agent: "✓ Dry run: a tap on \(verifyTarget) at \(VerifyOutput.pointDescription(x: resolution.point.x, y: resolution.point.y)) would reach it. \(guarded.map { $0 + " " } ?? "")Nothing was sent.\n"
+                aside: at,
+                details: ["Nothing was sent"] + (guarded.map { [$0.text] } ?? []),
+                agent: guarded.map { "! Dry run: a tap on \(verifyTarget) at \(at) would meet a guard. \($0.text) Nothing was sent.\n" }
+                    ?? "✓ Dry run: a tap on \(verifyTarget) at \(at) would reach it. Nothing was sent.\n"
             ))
             return
         }
@@ -311,10 +318,21 @@ struct Tap: AsyncParsableCommand, VerifiableCommand {
                 beforeAction: { tree in
                     guard query != nil, Self.verifierRereads(verification.mode) else { return }
                     let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-                    let tap = try await resolvedAgain(in: tree, waitTimeout: max(0, resolvedWaitTimeout - elapsed), coverSettle: TapCover.coverSettle(lastInput: lastInput))
+                    var tap = try await resolvedAgain(in: tree, waitTimeout: max(0, resolvedWaitTimeout - elapsed), coverSettle: TapCover.coverSettle(lastInput: lastInput))
                     guard !isAimed(tap.point) else { return }
+                    var latest = tree
+                    if !noSettle {
+                        let started = ContinuousClock.now
+                        // Still moving: read until two reads agree, so the tap lands where it stops.
+                        while !isAimed(tap.point), ContinuousClock.now - started < TransitionGuard.movingLimit {
+                            aimed = tap.point
+                            try await Task.sleep(for: TransitionGuard.movingGap)
+                            latest = try await watchdog.guardingInputRead(of: device) { try await backend.accessibilityTree(for: device) }
+                            tap = try await resolvedAgain(in: latest, waitTimeout: 0, coverSettle: TapCover.coverSettle(lastInput: lastInput))
+                        }
+                    }
                     logger.info().log("\(verifyTarget) moved to \(VerifyOutput.pointDescription(x: tap.point.x, y: tap.point.y)) while settling; tapping there")
-                    physicalPoint = try await watchdog.inputPoints([tap.point], tree: tree, backend: backend, device: device)[0]
+                    physicalPoint = try await watchdog.inputPoints([tap.point], tree: latest, backend: backend, device: device)[0]
                     aimed = tap.point
                     aimedFrame = (tap.target ?? tap.matched)?.frame
                 },

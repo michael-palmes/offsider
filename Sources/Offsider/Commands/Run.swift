@@ -10,8 +10,8 @@ struct RunCommand: AsyncParsableCommand {
         discussion: """
         After `run start <dir>`, every screenshot, logs and batch screenshot step from this session (the agent or \
         terminal that ran `run start`, found through the process's parents) is also written to <dir> as \
-        NNN-<command>-<HH.MM.SS>.<ext>, and manifest.ndjson gets one line per capture, failures included. \
-        `run stop --summary` ends the run and prints its timeline. A run masks password fields and email addresses in \
+        NNNN-<command>-<HH.MM.SS>.<ext>, and manifest.ndjson gets one line per capture, failures included. \
+        `run stop --summary` ends the run and prints its counts and latest 20 entries (`--all` for every one). A run masks password fields and email addresses in \
         every capture unless started with --no-mask-secure or --no-mask-emails; its masks apply on top of the capture's own, \
         and a capture's --no-mask-secure never drops the run's. `run start` again on the active folder adds the masks its \
         flags name and never removes one. A run ends on its own after --expires (7 days by default; `run status` shows when), and \
@@ -90,6 +90,12 @@ struct RunStart: AsyncParsableCommand {
     @Option(name: .customLong("mask-id"), parsing: .upToNextOption, help: ArgumentHelp("Mask elements with this id in every capture of the run, on top of its own masks. Repeatable.", valueName: "id"))
     var maskIDs: [String] = []
 
+    @Option(name: .customLong("mask-file"), help: ArgumentHelp(
+        "Apply this mask file (offsider.mask.json format) to every capture of the run, whatever the working folder, on top of an offsider.mask.json found there. Repeatable.",
+        valueName: "path"
+    ))
+    var maskFiles: [String] = []
+
     @Option(help: ArgumentHelp("How long the run records before it ends on its own: <n>d, 1 to 30 days (default 7d). Its folder is kept.", valueName: "days"))
     var expires: String?
 
@@ -107,8 +113,9 @@ struct RunStart: AsyncParsableCommand {
     func run() async throws {
         let environment = try runEnvironment()
         let lasting = expires.flatMap(RunExpiry.seconds) ?? TimeInterval(RunExpiry.defaultDays) * 86_400
-        let masks = RunMasks(secure: maskSecure ?? true, emails: maskEmails ?? true, ids: maskIDs)
-        let explicit = RunMasks(secure: maskSecure == true, emails: maskEmails == true, ids: maskIDs)
+        let files = try Self.maskFilePaths(maskFiles)
+        let masks = RunMasks(secure: maskSecure ?? true, emails: maskEmails ?? true, ids: maskIDs, files: files)
+        let explicit = RunMasks(secure: maskSecure == true, emails: maskEmails == true, ids: maskIDs, files: files)
         let bound = try await RunDeviceArgument.resolve(devices)
         let started = try RunRegistry.start(dir, label: label, masks: masks, explicit: explicit, lasting: lasting, devices: bound, in: environment)
         let path = started.folder.path
@@ -123,7 +130,7 @@ struct RunStart: AsyncParsableCommand {
             console.hold("Warning: other users can write to \(path), so they could add or change files in the run.", person: .warning("Other users can write to this run's folder"))
         }
         let start: StartPersonView.RunStart
-        if started.unchanged, expires != nil {
+        if started.unchanged || started.tookOver, expires != nil {
             let until = started.state.expires.map { " (it ends \(RunClock.iso($0, timeZone: environment.timeZone)))" } ?? ""
             console.hold(
                 "Warning: --expires does not change a run that is already active\(until); run `offsider run stop`, then start it again with --expires.",
@@ -133,18 +140,37 @@ struct RunStart: AsyncParsableCommand {
         if started.unchanged {
             start = .active(added: started.addedMasks || !started.addedDevices.isEmpty)
             console.hold(Self.activeRunLine(path: path, masks: started.state.masks, added: started.addedMasks, devices: started.addedDevices), person: nil)
+        } else if started.tookOver {
+            start = .continued(next: started.state.next)
+            console.hold(Self.tookOverLine(path: path, state: started.state), person: nil)
         } else if started.continued {
             start = .continued(next: started.state.next)
-            console.hold("Continuing the run in \(path) from \(String(format: "%03d", started.state.next)).", person: nil)
+            console.hold("Continuing the run in \(path) from \(RunFolder.numberText(started.state.next)).", person: nil)
         } else {
             start = .started
             let from = bound.isEmpty ? "this session" : RunDevice.names(bound)
             console.hold("Started a run in \(path); screenshots and logs from \(from) are numbered into it. Run `offsider run stop --summary` when done.", person: nil)
         }
         if json {
-            return console.data(started.state.startJSONLine(dir: path, continued: started.continued, timeZone: environment.timeZone) + "\n")
+            return console.data(started.state.startJSONLine(dir: path, continued: started.continued, tookOver: started.tookOver, timeZone: environment.timeZone) + "\n")
         }
         console.show(StartPersonView.runStarted(path: path, state: started.state, start: start))
+    }
+
+    /// Each `--mask-file` as the run records it (absolute, links above it resolved), once it reads and checks as a found `offsider.mask.json` does.
+    static func maskFilePaths(_ raw: [String]) throws -> [String] {
+        var paths: [String] = []
+        for file in raw {
+            let path = RunRegistry.absolute(file)
+            _ = try MaskConfigs.load(file: path)
+            if !paths.contains(path) { paths.append(path) }
+        }
+        return paths
+    }
+
+    /// What `run start` says when it took over a run whose session exited.
+    static func tookOverLine(path: String, state: RunState) -> String {
+        "Took over the run in \(path)\(RunDevice.phrase(state.devices)) from the session that started it; numbering carries on from \(String(format: "%03d", state.next)), masks in force: \(state.masks.summary)."
     }
 
     /// What `run start` says when this session's run already writes to the folder.
@@ -169,11 +195,18 @@ struct RunStop: AsyncParsableCommand {
     @Option(help: ArgumentHelp("Stop only the run this device records into, with every device it names.", valueName: "id"))
     var device: String?
 
-    @Flag(help: "Print the run's timeline: one line per capture, then counts of files, failures and unrecorded files.")
+    @Flag(help: "Print the run's timeline: counts of entries, files, failures and unrecorded files, then the latest 20 entries.")
     var summary = false
 
-    @Flag(name: .customLong("json"), help: "Print each stopped run's timeline as one JSON line to stdout; human text goes to stderr.")
+    @Flag(help: "With --summary or --json, list every entry, not only the latest 20.")
+    var all = false
+
+    @Flag(name: .customLong("json"), help: "Print each stopped run's timeline as one JSON line to stdout, its latest 20 entries unless --all; human text goes to stderr.")
     var json = false
+
+    func validate() throws {
+        if all, !summary, !json { throw ValidationError("--all goes with --summary or --json.") }
+    }
 
     @MainActor
     func run() async throws {
@@ -187,7 +220,8 @@ struct RunStop: AsyncParsableCommand {
         if timelines.count > 1, dir == nil, bound == nil {
             console.notice(.note("Stopped all \(timelines.count) runs of this session", agent: "Stopped all \(timelines.count) runs of this session; `offsider run stop <dir>` stops one."))
         }
-        for timeline in timelines {
+        for var timeline in timelines {
+            timeline.recent = all ? nil : RunTimeline.recentDefault
             if json {
                 console.data(timeline.jsonLine(timeZone: environment.timeZone) + "\n")
             } else {
@@ -221,6 +255,7 @@ struct RunStatus: AsyncParsableCommand {
         if json {
             return console.data(RunStatusEntry.jsonLine(runs: status.runs, ended: status.ended, timeZone: environment.timeZone) + "\n")
         }
-        console.show(StartPersonView.runStatus(runs: status.runs, ended: status.ended, now: environment.now(), timeZone: environment.timeZone))
+        let lastEnded = status.runs.isEmpty && status.ended.isEmpty ? RunRegistry.endedRun(in: environment).map { (dir: $0.dir, expired: $0.expired, start: RunRegistry.startCommand($0.dir, devices: $0.devices), takesOver: $0.resumable) } : nil
+        console.show(StartPersonView.runStatus(runs: status.runs, ended: status.ended, lastEnded: lastEnded, now: environment.now(), timeZone: environment.timeZone))
     }
 }

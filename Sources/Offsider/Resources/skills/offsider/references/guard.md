@@ -17,7 +17,7 @@ Before a production or store build, or when the repository has an `offsider.guar
 
 1. In the repository root, `offsider guard init --app <bundle id> --app <package>` writes a starter file of plain English labels, in force at once: money controls under `ask`, sign-in and account security under `never`.
 2. Do its `todo` list. Search the app's source for each label and swap it for the control's testID or accessibility id (`"id": "order-confirm-button"`); delete rules the app has no control for; add any other control that moves money or assets (`ask`) or changes sign-in or account security (`never`); scope a common label such as Confirm to its screen (`"screen": { "id": "<an id on that screen>" }`); leave device-only settings such as Face ID out.
-3. `offsider guard check` validates the file. Then open each guarded screen and prove its rules with `offsider guard check --device <DEVICE_ID> --app <id> --json`: `onScreen` is true where the control shows.
+3. `offsider guard check` validates the file. Then open each guarded screen and prove its rules with `offsider guard check --device <DEVICE_ID> --app <id> --json`: `onScreen` is true where the control shows, and `live` where the rule would guard a tap right now.
 4. Give the user, on its own line, `offsider guard approve`. It takes Touch ID, once.
 
 `alert accept` and `alert choose` on a permission prompt are judged against the rules of the app `--app` names, with every rule's `screen` taken as showing; `alert deny` is free.
@@ -32,7 +32,7 @@ A rule matches by `id` (exact), `idPrefix`, `label` or `labelContains` (case, qu
 
 ## At a guarded control
 
-Before a guarded tap, screenshot the review screen and tell the user in one line what you are about to tap.
+Before a guarded tap, screenshot the review screen and tell the user in one line what you are about to tap. `tap --dry-run --json` says whether a target is guarded: `guard` names the rule, or is `null` when the tap is free; never read exit 0 alone as free.
 
 - An `ask` is offered only on a simulator, emulator or test device, when `offsider login` signed the account in with a saved login `askUsers` allows. The user approves that one tap with Touch ID at the Mac.
 - `guarded_control` (exit 1, nothing sent): a `never` control, or an `ask` the guard may not offer. Leave it, or tell the user it is theirs, passing on `error.ask`.

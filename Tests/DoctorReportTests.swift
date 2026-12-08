@@ -155,6 +155,7 @@ struct DoctorReportTests {
             "unattended.keychain",
             "unattended.logins",
             "unattended.device",
+            "unattended.lease",
             "unattended.wait-lock",
             "unattended.variable",
             "unattended.guard",
