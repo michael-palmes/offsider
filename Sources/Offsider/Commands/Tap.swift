@@ -318,10 +318,21 @@ struct Tap: AsyncParsableCommand, VerifiableCommand {
                 beforeAction: { tree in
                     guard query != nil, Self.verifierRereads(verification.mode) else { return }
                     let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-                    let tap = try await resolvedAgain(in: tree, waitTimeout: max(0, resolvedWaitTimeout - elapsed), coverSettle: TapCover.coverSettle(lastInput: lastInput))
+                    var tap = try await resolvedAgain(in: tree, waitTimeout: max(0, resolvedWaitTimeout - elapsed), coverSettle: TapCover.coverSettle(lastInput: lastInput))
                     guard !isAimed(tap.point) else { return }
+                    var latest = tree
+                    if !noSettle {
+                        let started = ContinuousClock.now
+                        // Still moving: read until two reads agree, so the tap lands where it stops.
+                        while !isAimed(tap.point), ContinuousClock.now - started < TransitionGuard.movingLimit {
+                            aimed = tap.point
+                            try await Task.sleep(for: TransitionGuard.movingGap)
+                            latest = try await watchdog.guardingInputRead(of: device) { try await backend.accessibilityTree(for: device) }
+                            tap = try await resolvedAgain(in: latest, waitTimeout: 0, coverSettle: TapCover.coverSettle(lastInput: lastInput))
+                        }
+                    }
                     logger.info().log("\(verifyTarget) moved to \(VerifyOutput.pointDescription(x: tap.point.x, y: tap.point.y)) while settling; tapping there")
-                    physicalPoint = try await watchdog.inputPoints([tap.point], tree: tree, backend: backend, device: device)[0]
+                    physicalPoint = try await watchdog.inputPoints([tap.point], tree: latest, backend: backend, device: device)[0]
                     aimed = tap.point
                     aimedFrame = (tap.target ?? tap.matched)?.frame
                 },

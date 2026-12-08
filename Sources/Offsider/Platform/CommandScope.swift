@@ -65,8 +65,35 @@ final class CommandScope {
         routes.last { $0.device.rawValue == device }?.appArgument ?? ""
     }
 
+    /// Where `renewLeases` reads and writes; tests bind a scratch store.
+    var leaseStore: DeviceLeaseStore?
+
+    /// The label `--lease` or `OFFSIDER_LEASE` names; tests set it.
+    var sessionLabel: () -> String? = { DeviceLeaseRules.sessionLabel(environment: ProcessInfo.processInfo.environment) }
+
+    private var leasesRenewed = false
+
+    /// `doctor` only reads, and `lease` sets or checks leases itself.
+    static let leaseRenewalSkips: Set<String> = ["doctor", "lease"]
+
+    /// Once per command: renews this session's label's leases that are near their end, with one note each, so a long run keeps its devices.
+    func renewLeases(now: Date = Date()) {
+        guard !leasesRenewed else { return }
+        leasesRenewed = true
+        if let command, let first = command.split(separator: " ").first, Self.leaseRenewalSkips.contains(String(first)) { return }
+        guard let label = sessionLabel() else { return }
+        for leased in (leaseStore ?? DeviceLeaseStore()).renew(label: label, now: now) {
+            let until = DeviceLeaseRules.clock(leased.lease.expires)
+            Console.current.notice(.note(
+                "Renewed the lease on \(leased.key) until \(until)",
+                agent: "Renewed the lease '\(leased.lease.label)' on \(leased.key) until \(until), since \(DeviceLeaseRules.sessionVariable) or --lease names it."
+            ))
+        }
+    }
+
     func noteRoute(_ route: DeviceRouter.Route) {
         routes.append(route)
+        renewLeases()
         guard let allowance = route.allowance, announced.insert("\(allowance.platform.rawValue) \(allowance.key)").inserted else { return }
         let policy = DevicePolicyGate.current.policy()
         let managed = policy.managed.present
@@ -77,10 +104,20 @@ final class CommandScope {
             bannerNote(line)
             return
         }
+        JSONEnvelope.shared.attachOnce("physicalDevice", json: allowance.bannerJSON(managed: managed, wholeDevice: whole))
         let console = Console.current
         let err = console.err
-        // Never a notice: a safety line is never deduped or capped.
+        guard err.profile == .person || Self.bannerFirstTime(line, live: console.isLive) else { return }
+        // Never a notice: a safety line is never capped, and an agent session reads it once per device.
         console.data(err.profile == .person ? Self.personBanner(for: allowance, managed: managed, wholeDevice: whole, now: Date(), timeZone: .current, canvas: err.canvas) : line + "\n", to: .err)
+    }
+
+    /// False when this agent session has already read this exact banner; a person at a terminal reads it on every command.
+    nonisolated static func bannerFirstTime(_ line: String, live: Bool = true, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        if let seen = BannerOnce.firstTime { return seen(line) }
+        guard live, SessionNoticeAudience.once(environment: environment, stderrIsTerminal: isatty(STDERR_FILENO) != 0),
+              let owner = ProcessAncestry.owner(from: getppid(), in: .live) else { return true }
+        return SessionNoticeStore().firstTime(line, owner: owner)
     }
 
     /// Every physical device the gate lets this command reach gets one audit record when the command ends.
@@ -170,4 +207,9 @@ final class CommandScope {
             await backend.close()
         }
     }
+}
+
+/// Tests decide whether the banner is new to the session; nil reads the private store.
+enum BannerOnce {
+    @TaskLocal static var firstTime: (@Sendable (String) -> Bool)?
 }

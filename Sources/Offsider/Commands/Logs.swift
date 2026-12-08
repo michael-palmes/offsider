@@ -227,6 +227,7 @@ struct Logs: AsyncParsableCommand {
         let raw = self.raw
         let zone = tz.timeZone
         let device = booted.id.rawValue
+        if follow, json { JSONEnvelope.shared.stream() }
         let reading = Task { @MainActor in
             try await reader.readLogs(query, on: booted.id, onEntry: { entry in
                 sink.retention.add(entry)
@@ -283,6 +284,7 @@ struct Logs: AsyncParsableCommand {
     private static func openRunFile(_ token: EvidenceRecorder.Token, recorder: EvidenceRecorder, extension pathExtension: String) -> (handle: FileHandle, path: String)? {
         do {
             let path = try recorder.reserveFile(token, extension: pathExtension)
+            try DiskSpace.requireRoom(at: path)
             return (FileHandle(fileDescriptor: try RunFolder.createNew(path), closeOnDealloc: true), path)
         } catch {
             recorder.update(token) { $0.file = nil }

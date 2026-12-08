@@ -252,7 +252,7 @@ struct LeaseCommand: AsyncParsableCommand {
             )
         }
         let created = existing.flatMap { $0.label == label ? $0.created : nil } ?? now
-        return DeviceLease(label: label, created: created, expires: now.addingTimeInterval(TimeInterval(minutes * 60)), pid: pid, owner: owner)
+        return DeviceLease(label: label, created: created, expires: now.addingTimeInterval(TimeInterval(minutes * 60)), pid: pid, owner: owner, minutes: minutes)
     }
 
     static func report(_ action: String, target: (platform: DevicePlatform, key: String), lease: DeviceLease?) -> String {

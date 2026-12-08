@@ -17,6 +17,11 @@ extension Doctor {
         var settings: @Sendable () -> [UnattendedHarness.File]
         var device: @Sendable (DeviceAllowance, PhysicalDevicePolicy) async -> UnattendedFacts.Device
         var environment: [String: String]
+        /// Each `--device` as the preflight checks it: its lease key, and its allow-list key when it is a physical device.
+        var scope: @Sendable ([String]) async -> [ScopedDevice] = { ids in ids.map { ScopedDevice(lease: StableDeviceKey.of(id: $0) ?? (.android, $0), physical: nil) } }
+        /// The leases to check: with a scope, those devices'; without, this session's.
+        var leases: @Sendable ([(platform: DevicePlatform, key: String)]?, Date) -> [UnattendedFacts.Lease] = { _, _ in [] }
+        var runActive: @Sendable () async -> Bool = { true }
         /// Checks another part of Offsider adds to the preflight; each must be listed in `DoctorCheckID.unattendedPreflight`.
         var extra: @Sendable () async -> [DoctorCheckResult] = { [] }
 
@@ -30,9 +35,24 @@ extension Doctor {
                 guards: liveGuards,
                 settings: { liveSettings(home: Init.homeDirectoryPath()) },
                 device: { await liveDevice($0, policy: $1, host: host) },
-                environment: ProcessInfo.processInfo.environment
+                environment: ProcessInfo.processInfo.environment,
+                scope: { await liveScope($0, host: host) },
+                leases: { scope, now in
+                    UnattendedLeases.facts(
+                        scope: scope, store: DeviceLeaseStore(), sessionLabel: DeviceLeaseRules.sessionLabel(environment: ProcessInfo.processInfo.environment),
+                        ancestors: ProcessAncestry.ancestors(of: getpid(), in: .live), processes: .live, now: now
+                    )
+                },
+                runActive: { await MainActor.run { RunRegistry.isRecording(in: .live()) } }
             )
         }
+    }
+
+    /// One `--device` of a scoped preflight.
+    struct ScopedDevice: Sendable {
+        var lease: (platform: DevicePlatform, key: String)
+        /// Nil for a simulator or an emulator, which has no allowance.
+        var physical: (platform: DevicePlatform, key: String)?
     }
 
     @TaskLocal static var unattendedSources: UnattendedSources?
@@ -41,7 +61,8 @@ extension Doctor {
     func unattendedReport(host: AndroidHost, window: TimeInterval, now: Date = Date()) async -> DoctorReport {
         let base = await makeReport(host: host)
         let sources = Self.unattendedSources ?? .live(host: host)
-        let facts = await Self.unattendedFacts(sources, window: window, now: now)
+        let scope = deviceOption.explicitIDs.isEmpty ? nil : await sources.scope(deviceOption.explicitIDs)
+        let facts = await Self.unattendedFacts(sources, window: window, now: now, scope: scope)
         let outcome = UnattendedRules.outcome(facts)
         let extra = await sources.extra().filter(\.id.isUnattendedPreflight)
         let report = DoctorReport(
@@ -52,11 +73,19 @@ extension Doctor {
         return report
     }
 
-    static func unattendedFacts(_ sources: UnattendedSources, window: TimeInterval, now: Date, policy: PhysicalDevicePolicy = DevicePolicyGate.current.policy()) async -> UnattendedFacts {
-        let entries = policy.list.entries
+    static func unattendedFacts(
+        _ sources: UnattendedSources, window: TimeInterval, now: Date, scope: [ScopedDevice]? = nil, policy: PhysicalDevicePolicy = DevicePolicyGate.current.policy()
+    ) async -> UnattendedFacts {
+        let physical = scope?.compactMap(\.physical)
+        let entries = policy.list.entries.filter { entry in physical?.contains { $0.platform == entry.platform && $0.key == entry.key } ?? true }
         var devices: [UnattendedFacts.Device] = []
         for entry in entries {
             devices.append(await sources.device(entry, policy))
+        }
+        for target in physical ?? [] where !entries.contains(where: { $0.platform == target.platform && $0.key == target.key }) {
+            var device = UnattendedFacts.Device(name: target.key, key: target.key, platform: target.platform, testDevice: false, expires: nil, link: .unknown)
+            if case .refused(let refusal) = policy.decision(platform: target.platform, key: target.key) { device.refusal = refusal.code }
+            devices.append(device)
         }
         let phones = policy.list.entries.filter { $0.platform == .android && !policy.drivesWhole($0) }
         let logins = sources.logins().compactMap { login -> UnattendedFacts.LoginAsk? in
@@ -68,8 +97,28 @@ extension Doctor {
         return UnattendedFacts(
             window: window, now: now, console: sources.console(), power: await sources.power(), keychainLocked: sources.keychainLocked(), seals: sources.seals(),
             logins: logins, devices: devices, waitLock: sources.environment["OFFSIDER_WAIT_LOCK"], unattended: sources.environment[UnattendedMode.variable],
-            guards: sources.guards(), harness: UnattendedHarness.read(sources.settings())
+            guards: sources.guards(), harness: UnattendedHarness.read(sources.settings()),
+            leases: sources.leases(scope?.map(\.lease), now), sessionLabel: DeviceLeaseRules.sessionLabel(environment: sources.environment),
+            runActive: await sources.runActive()
         )
+    }
+
+    /// Each `--device`: its lease key (an emulator serial is asked for its AVD name) and, for a phone, its allow-list key; reads no phone.
+    @MainActor
+    private static func liveScope(_ ids: [String], host: AndroidHost) async -> [ScopedDevice] {
+        var scoped: [ScopedDevice] = []
+        for id in ids {
+            let physical = await physicalTarget(
+                id, isListedPhone: { await AndroidPhoneListing.isListedPhone(serial: $0, host: host) }, isDefinedAVD: { AndroidPhoneListing.isDefinedAVD(name: $0, host: host) }
+            )
+            let lease = physical ?? StableDeviceKey.of(id: id)
+            if let lease {
+                scoped.append(ScopedDevice(lease: lease, physical: physical))
+            } else {
+                scoped.append(ScopedDevice(lease: (try? await LeaseCommand.resolve(id)) ?? (.android, id), physical: nil))
+            }
+        }
+        return scoped
     }
 
     /// `Before you leave`, then each command on its own line; nothing when there is nothing to run.

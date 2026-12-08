@@ -382,6 +382,21 @@ struct DevicePersonOutputTests {
         }
     }
 
+    @Test("an agent session that has read the banner reads it no more; a person reads it on every command")
+    func bannerOncePerAgentSession() {
+        let route = DeviceRouter.Route(backend: FakeDeviceBackend(platform: .ios, trees: []), device: DeviceID(rawValue: Self.iPhone, platform: .ios), allowance: Self.allowance)
+        let gate = DevicePolicyGate.fixed(PhysicalDevicePolicy(managed: .none, list: DeviceAllowList(entries: [Self.allowance])), now: PolicyFixtures.now)
+        for person in [false, true] {
+            let (shown, console) = person ? Self.person() : Self.agent()
+            BannerOnce.$firstTime.withValue({ _ in false }) {
+                Console.$current.withValue(console) {
+                    DevicePolicyGate.$current.withValue(gate) { CommandScope().noteRoute(route) }
+                }
+            }
+            #expect(shown.err.isEmpty == !person)
+        }
+    }
+
     @Test("an off or locked screen's note reads to an agent as the line it always was, and to a person as the cause and a Try line")
     func screenNote() {
         let sentence = "ZY22FAKE01 is showing its password lock screen, so input and screen reads do not reach the app. Run `offsider wake --device ZY22FAKE01`, then retry."

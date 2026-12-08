@@ -28,6 +28,32 @@ struct SessionCleanupTests {
         #expect(BootOwnership.foundRunning.leftRunning("Offsider_E2E") == "Left Offsider_E2E running: this session did not boot it.")
     }
 
+    @Test("--shutdown fails when it leaves a device this session booted, naming the shutdown to run, and stays quiet for one it never booted")
+    func leftOwnBootFails() throws {
+        let chain = [ProcessIdentity(pid: 300, startTime: 300_000, name: "offsider"), Self.session]
+        let mine = Self.record(owner: Self.session)
+        let left = try #require(SessionStop.kept(.bootedAgain, record: mine, ancestors: chain, name: "Offsider_E2E", id: "emulator-5554"))
+        let cleanup = SessionCleanup(device: "emulator-5554", shutdown: left)
+        let failure = try #require(SessionStop.failure(cleanup))
+        #expect(failure.reason == .shutdownFailed)
+        #expect(failure.reason.exitCode.rawValue != 0)
+        #expect(failure.hint == "offsider shutdown emulator-5554")
+        #expect(failure.errorDescription?.contains("though this session booted it") == true)
+        let shutdown = try #require(cleanup.jsonFields(booted: []).fields["shutdown"] as? [String: Any])
+        #expect(shutdown["state"] as? String == "left")
+        #expect(shutdown["bootedBySession"] as? Bool == true)
+        #expect(shutdown["hint"] as? String == "offsider shutdown emulator-5554")
+
+        #expect(SessionStop.kept(.thisSession, record: mine, ancestors: chain, name: "Offsider_E2E", id: "emulator-5554") == nil)
+        for (ownership, record) in [(BootOwnership.bootedAgain, Self.record(owner: Self.other)), (.foundRunning, nil), (.otherSession(Self.other), Self.record(owner: Self.other))] {
+            let kept = try #require(SessionStop.kept(ownership, record: record, ancestors: chain, name: "Offsider_E2E", id: "emulator-5554"))
+            guard case .left = kept else { Issue.record("\(ownership) failed the stop: \(kept)"); continue }
+            #expect(SessionStop.failure(SessionCleanup(device: "emulator-5554", shutdown: kept)) == nil)
+        }
+        #expect(SessionStop.failure(SessionCleanup(device: "emulator-5554", shutdown: .done(name: "Offsider_E2E"))) == nil)
+        #expect(SessionStop.failure(nil) == nil)
+    }
+
     @Test("a boot record reads back only under its own device, from a private file")
     func storeRoundTrip() throws {
         let store = BootRecordStore(root: try makePrivateLockRoot())

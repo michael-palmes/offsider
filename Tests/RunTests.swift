@@ -180,7 +180,7 @@ struct RunTests {
         var report: ScreenshotReport?
         try await fixture.command(fixture.recorder("screenshot")) { report = try await Self.screenshot([], on: try Self.emailBackend()) }
 
-        #expect(report?.path?.hasPrefix(evidence + "/001-screenshot-") == true, "\(report?.path ?? "no path")")
+        #expect(report?.path?.hasPrefix(evidence + "/0001-screenshot-") == true, "\(report?.path ?? "no path")")
         #expect(report?.maskedBy == [.rules: 1], "the run's email mask painted the address")
         #expect(fixture.manifest(evidence).map(\.n) == [1])
     }
@@ -522,6 +522,7 @@ struct RunTests {
         #expect(fixture.manifest().count == 1)
         #expect(FileManager.default.fileExists(atPath: fixture.folder()))
         #expect(RunRegistry.endedRun(in: fixture.environment())?.expired == true)
+        #expect(RunRegistry.endedRun(in: fixture.environment())?.resumable == false)
         #expect(EvidenceRecorder.endedRunNotice(dir: fixture.folder(), expired: true).agentText?.contains("expired, so this capture is not in it") == true)
     }
 
@@ -589,7 +590,7 @@ struct RunTests {
         Self.newSession(after: fixture)
         let outputs = (0..<3).map { _ in ScreenshotMaskTests.temporaryPath() }
         defer { outputs.forEach { try? FileManager.default.removeItem(atPath: $0) } }
-        let note = "Note: The run in \(fixture.folder()) ended with its session, so this capture is not in it; `offsider run start \(fixture.folder())` carries on its numbering.\n"
+        let note = "Note: The run in \(fixture.folder()) ended with its session, so this capture is not in it; `offsider run start \(fixture.folder())` takes it over, keeping its masks and numbering.\n"
 
         let single = ConsoleCapture()
         try await Console.$current.withValue(single.console(out: .agent, err: .agent)) {
@@ -742,8 +743,8 @@ struct RunTests {
             report = try await Self.screenshot([], on: backend)
         }
         let line = try #require(fixture.manifest().first)
-        #expect(line.file == "001-screenshot-15.11.07.png")
-        #expect(report?.path == fixture.folder() + "/001-screenshot-15.11.07.png")
+        #expect(line.file == "0001-screenshot-15.11.07.png")
+        #expect(report?.path == fixture.folder() + "/0001-screenshot-15.11.07.png")
         #expect(report?.runFile == report?.path)
         #expect(line.args == ["--scale", "points"])
         #expect(line.exit == 0 && line.output == nil && line.platform == "ios")
@@ -763,7 +764,7 @@ struct RunTests {
         recorder.finish(token, exit: 0, reason: nil)
 
         let line = try #require(fixture.manifest().first)
-        #expect(line.file == "001-screenshot-15.11.08.png")
+        #expect(line.file == "0001-screenshot-15.11.08.png")
         #expect(abs(line.time.timeIntervalSince(base + 1.25)) < 0.001)
         #expect(line.ms == 1400)
     }
@@ -945,7 +946,7 @@ struct RunTests {
         #expect(lines[1].reason == "condition_not_met")
         #expect(lines[1].changed == true)
         #expect(lines[1].expect == "unchanged")
-        #expect(lines[1].diff == "002-screenshot-15.11.07-diff.png")
+        #expect(lines[1].diff == "0002-screenshot-15.11.07-diff.png")
         #expect(lines.allSatisfy { $0.args == nil })
         #expect(!String(decoding: try Data(contentsOf: URL(fileURLWithPath: fixture.folder() + "/manifest.ndjson")), as: UTF8.self).contains("secret"))
     }
@@ -1044,7 +1045,7 @@ struct RunTests {
                 .read(from: DeviceRouter.Route(backend: backend, device: DeviceID(rawValue: "emulator-5554", platform: .android))) { stdout.append($0) }
         }
         let line = try #require(fixture.manifest().first)
-        #expect(line.file == "001-logs-15.11.07.json")
+        #expect(line.file == "0001-logs-15.11.07.json")
         let file = try String(contentsOfFile: fixture.folder() + "/" + (line.file ?? ""), encoding: .utf8)
         #expect(file == stdout.map { $0 + "\n" }.joined())
         #expect(line.entries == 2 && line.redacted == 1)
@@ -1116,7 +1117,7 @@ struct RunTests {
         _ = try fixture.start()
         let outside = fixture.folder("outside.txt")
         try Data("keep".utf8).write(to: URL(fileURLWithPath: outside))
-        let planted = fixture.folder() + "/001-logs-15.11.07.log"
+        let planted = fixture.folder() + "/0001-logs-15.11.07.log"
         try FileManager.default.createSymbolicLink(atPath: planted, withDestinationPath: outside)
         let backend = FakeLogBackend(entries: [LogEntry(message: "one"), LogEntry(message: "two")])
         var stdout: [String] = []
@@ -1157,26 +1158,56 @@ struct RunTests {
         let started = Date(timeIntervalSince1970: 1_791_178_867)
         let state = RunState(label: "PR 123", startedAt: started, stoppedAt: started + 1903, next: 4)
         let entries = [
-            RunManifestLine(n: 1, file: "001-screenshot-15.13.22.png", command: "screenshot", device: "emulator-5554", time: started + 135, ms: 412, exit: 0, masked: 2),
+            RunManifestLine(n: 1, file: "0001-screenshot-15.13.22.png", command: "screenshot", device: "emulator-5554", time: started + 135, ms: 412, exit: 0, masked: 2),
             RunManifestLine(command: "screenshot", device: "emulator-5554", time: started + 200, ms: 98, exit: 1, reason: "mask_unproven"),
-            RunManifestLine(n: 2, file: "002-logs-15.16.00.log", command: "logs", device: "emulator-5554", time: started + 293, ms: 1200, exit: 0, entries: 14, redacted: 3),
-            RunManifestLine(n: 3, file: "003-screenshot-15.17.00.png", command: "batch", step: 4, line: "screenshot", device: "emulator-5554", time: started + 353, ms: 300, exit: 0),
+            RunManifestLine(n: 2, file: "0002-logs-15.16.00.log", command: "logs", device: "emulator-5554", time: started + 293, ms: 1200, exit: 0, entries: 14, redacted: 3),
+            RunManifestLine(n: 3, file: "0003-screenshot-15.17.00.png", command: "batch", step: 4, line: "screenshot", device: "emulator-5554", time: started + 353, ms: 300, exit: 0),
         ]
-        let timeline = RunTimeline(dir: "/tmp/run", state: state, entries: entries, unrecorded: ["004-screenshot-15.20.00.png"])
+        let timeline = RunTimeline(dir: "/tmp/run", state: state, entries: entries, unrecorded: ["0004-screenshot-15.20.00.png"])
 
         #expect(timeline.text(now: started, timeZone: RunFixture.timeZone) == """
         Run "PR 123" in /tmp/run, 15:11:07 to 15:42:50 (31 min 43 s)
-        001 15:13:22 screenshot emulator-5554 ok 001-screenshot-15.13.22.png (masked 2)
-        --- 15:14:27 screenshot emulator-5554 exit 1 mask_unproven
-        002 15:16:00 logs emulator-5554 ok 002-logs-15.16.00.log (14 entries, redacted 3)
-        003 15:17:00 batch step 4 emulator-5554 ok 003-screenshot-15.17.00.png
-        004 unrecorded 004-screenshot-15.20.00.png
-        3 files, 1 failure, 1 unrecorded
+        4 entries, 3 files, 1 failure, 1 unrecorded
+        0001 15:13:22 screenshot emulator-5554 ok 0001-screenshot-15.13.22.png (masked 2)
+        ---- 15:14:27 screenshot emulator-5554 exit 1 mask_unproven
+        0002 15:16:00 logs emulator-5554 ok 0002-logs-15.16.00.log (14 entries, redacted 3)
+        0003 15:17:00 batch step 4 emulator-5554 ok 0003-screenshot-15.17.00.png
+        0004 unrecorded 0004-screenshot-15.20.00.png
         """)
         let json = timeline.jsonLine(timeZone: RunFixture.timeZone)
         #expect(json.hasPrefix(#"{"version":1,"dir":"/tmp/run","label":"PR 123","devices":[],"startedAt":"2026-10-05T15:11:07.000+09:30","stoppedAt":"2026-10-05T15:42:50.000+09:30","entries":[{"n":1,"#))
-        #expect(json.hasSuffix(#""files":3,"failures":1,"unrecorded":["004-screenshot-15.20.00.png"]}"#))
+        #expect(json.hasSuffix(#""entriesTotal":4,"files":3,"failures":1,"unrecorded":["0004-screenshot-15.20.00.png"],"unrecordedTotal":1,"manifestTruncated":false}"#))
         _ = fixture
+    }
+
+    @Test("a long run's summary gives the counts and only the latest entries, unless all are asked for")
+    func summaryLimit() throws {
+        let started = Date(timeIntervalSince1970: 1_791_178_867)
+        let state = RunState(label: nil, startedAt: started, stoppedAt: started + 3600, next: 1801)
+        let entries = (1...1800).map { RunManifestLine(n: $0, file: "\(RunFolder.numberText($0))-screenshot-15.20.00.png", command: "screenshot", time: started + Double($0), ms: 1, exit: 0) }
+        var timeline = RunTimeline(dir: "/tmp/run", state: state, entries: entries, unrecorded: [])
+        timeline.recent = RunTimeline.recentDefault
+
+        let text = timeline.text(now: started, timeZone: RunFixture.timeZone).split(separator: "\n").map(String.init)
+        #expect(text[1] == "1800 entries, 1800 files, 0 failures, 0 unrecorded")
+        #expect(text[2] == "1780 earlier entries not shown: every entry is in /tmp/run/manifest.ndjson.")
+        #expect(text.count == 23)
+        #expect(text[3].hasPrefix("1781 "))
+        #expect(text.last?.hasPrefix("1800 ") == true)
+        let json = timeline.jsonLine(timeZone: RunFixture.timeZone)
+        #expect(json.components(separatedBy: #"{"n":"#).count - 1 == 20)
+        #expect(json.contains(#""entriesTotal":1800"#))
+
+        timeline.recent = nil
+        #expect(timeline.text(now: started, timeZone: RunFixture.timeZone).split(separator: "\n").count == 1802)
+        #expect(timeline.omitted == nil)
+    }
+
+    @Test("--all goes only with --summary or --json")
+    func stopAllNeedsSummary() throws {
+        #expect(throws: (any Error).self) { try RunStop.parse(["--all"]) }
+        #expect(throws: Never.self) { try RunStop.parse(["--summary", "--all"]) }
+        #expect(throws: Never.self) { try RunStop.parse(["--json", "--all"]) }
     }
 
     @Test("a numbered file no manifest line names is unrecorded")
@@ -1200,7 +1231,7 @@ struct RunTests {
         #expect(started.stdout.contains(#""masks":{"secure":true,"emails":true,"ids":[]}"#))
 
         let stopped = try await TestHelpers.runOffsiderCommandSeparated("run stop --summary --json", environment: ["OFFSIDER_RUN": dir])
-        #expect(stopped.stdout.hasPrefix(#"{"version":1,"dir":"\#(dir)","label":"PR 1""#))
+        #expect(stopped.stdout.hasPrefix(#"{"ok":true,"version":1,"dir":"\#(dir)","label":"PR 1""#))
         let none = try await TestHelpers.runOffsiderCommandSeparated("run stop")
         #expect(none.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "No run is active.")
         #expect(none.exitCode == 0)

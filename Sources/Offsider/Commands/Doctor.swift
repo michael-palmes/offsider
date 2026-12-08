@@ -18,7 +18,7 @@ struct Doctor: AsyncParsableCommand {
     @Flag(name: .customLong("fix"), help: "Apply safe, repeatable fixes, then check again.")
     var fix = false
 
-    @Flag(name: .customLong("unattended"), help: "Check that this Mac and every allowed device can run with nobody at the Mac, then print what a person runs before leaving. Reads only.")
+    @Flag(name: .customLong("unattended"), help: "Check that this Mac, every allowed device (or only each --device) and this session's leases can run with nobody at the Mac, then print what a person runs before leaving. Reads only.")
     var unattended = false
 
     @Option(name: .customLong("for"), help: ArgumentHelp("With --unattended, how long the run lasts: 30m, 8h or 2d (default 8h, at most 7d).", valueName: "duration"))
@@ -26,7 +26,7 @@ struct Doctor: AsyncParsableCommand {
 
     func validate() throws {
         if window != nil, !unattended { throw ValidationError("--for needs --unattended.") }
-        if unattended, deviceOption.id != nil, deviceOption.source != .environment { throw ValidationError("--unattended checks every allowed device; leave out --device.") }
+        if !unattended, deviceOption.explicitIDs.count > 1 { throw ValidationError("doctor checks one device at a time; pass --device once, or add --unattended to check several.") }
         if unattended, fix { throw ValidationError("--unattended only reads; leave out --fix.") }
         if let window, UnattendedWindow.parse(window) == nil { throw ValidationError("--for takes 10m to 7d, such as 30m, 8h or 2d.") }
     }

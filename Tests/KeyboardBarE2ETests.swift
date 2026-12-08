@@ -109,15 +109,18 @@ struct KeyboardBarE2ETests {
         #expect(shot.report["maskUnproven"] == nil)
     }
 
-    @Test("keyboard hide sends nothing where the keyboard has no way out, and --tap-outside closes it")
+    @Test("keyboard hide with no way out taps empty space a hit-test proves clear, says so once, and --tap-outside closes it too")
     func hideByTappingOutside() async throws {
         try await Self.focus("keyboard-suggest-field", on: "keyboard-bar")
 
-        let refused = try await TestHelpers.runOffsiderCommandSeparated("keyboard hide --json", simulatorUDID: defaultSimulatorUDID)
-        #expect(refused.exitCode == 1)
-        #expect(refused.stdout.contains(#""reason":"state_not_reached""#) && refused.stdout.contains(#""dispatched":"no""#), "\(refused.stdout)")
-        #expect(Self.keyboardShown(try await Self.tree()))
+        let fellBack = try await TestHelpers.runOffsiderCommandSeparated("keyboard hide --json", simulatorUDID: defaultSimulatorUDID)
+        #expect(fellBack.exitCode == 0, "\(fellBack.stdout) \(fellBack.stderr)")
+        #expect(fellBack.stdout.contains(#""worked":"tap""#), "\(fellBack.stdout)")
+        #expect(fellBack.stderr.contains("tapped empty space"), "\(fellBack.stderr)")
+        #expect(!Self.keyboardShown(try await Self.treeOnceKeyboard(is: false)))
 
+        try await TestHelpers.runOffsiderCommand("tap --id keyboard-suggest-field", simulatorUDID: defaultSimulatorUDID)
+        #expect(Self.keyboardShown(try await Self.treeOnceKeyboard(is: true)), "the keyboard never came up again")
         let hidden = try await TestHelpers.runOffsiderCommandSeparated("keyboard hide --tap-outside --json", simulatorUDID: defaultSimulatorUDID)
         #expect(hidden.exitCode == 0, "\(hidden.stdout) \(hidden.stderr)")
         #expect(hidden.stdout.contains(#""value":"hidden""#), "\(hidden.stdout)")

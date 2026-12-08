@@ -154,7 +154,7 @@ struct GuardCommand: AsyncParsableCommand, AppNaming {
     @MainActor
     func approve(_ loaded: GuardSources.Loaded, context: Context) async throws -> String {
         let instead = "Give the user this command to run in their own terminal, in the app's repository: `offsider guard approve`."
-        try PersonPresence.requireTerminal(instead: instead)
+        try PersonPresence.requireTerminal(instead: instead, ask: "Can you run `offsider guard approve` in your own terminal, in the app's repository?")
         if let problem = loaded.problem { throw CLIError(errorDescription: "\(problem) Fix the file, or move it aside.", reason: .usage) }
         guard let file = loaded.file else {
             throw CLIError(errorDescription: "No \(GuardConfig.fileName) here or above, so there is nothing to approve. Run this in the app's repository, or pass --project.", reason: .usage)
