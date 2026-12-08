@@ -151,6 +151,7 @@ extension TestHelpers {
         case "modal-navigation-test": return .identifier("modal-navigation-test-open")
         case "long-scroll-test", "hold-scroll-test": return .identifier("long-scroll-test-scroll-view")
         case "paste-prompt-test": return .identifier("paste-prompt-test-read")
+        case "toolbar-cover-test": return .identifier("toolbar-cover-row-1")
         case "parked-sheet-test": return .identifier("parked-sheet-test-open")
         case "presented-sheet-test": return .identifier("presented-sheet-test-open")
         case "environment-test": return .identifier("environment-test-scheme")
