@@ -80,6 +80,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
     case unattendedKeychain = "unattended.keychain"
     case unattendedLogins = "unattended.logins"
     case unattendedDevice = "unattended.device"
+    case unattendedLease = "unattended.lease"
     case unattendedWaitLock = "unattended.wait-lock"
     case unattendedVariable = "unattended.variable"
     case unattendedGuard = "unattended.guard"
@@ -88,7 +89,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
 
     /// The checks `doctor --unattended` adds after the host's own; a check joins the preflight by being listed here.
     public static let unattendedPreflight: [DoctorCheckID] = [
-        .unattendedSession, .unattendedSleep, .unattendedKeychain, .unattendedLogins, .unattendedDevice, .unattendedWaitLock, .unattendedVariable,
+        .unattendedSession, .unattendedSleep, .unattendedKeychain, .unattendedLogins, .unattendedDevice, .unattendedLease, .unattendedWaitLock, .unattendedVariable,
         .unattendedGuard, .unattendedPrompts, .unattendedAutoMode,
     ]
 
@@ -193,6 +194,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
         case .unattendedLogins: return "Saved logins"
         case .unattendedDevice: return "Allowed device"
         case .unattendedWaitLock: return "Device lock wait"
+        case .unattendedLease: return "Device lease"
         case .unattendedVariable: return "OFFSIDER_UNATTENDED"
         case .unattendedGuard: return "Guard rules"
         case .unattendedPrompts: return "Approval prompts"

@@ -63,6 +63,7 @@ public enum FailureReason: String, CaseIterable, Sendable {
     case shutdownTimedOut = "shutdown_timed_out"
     case hidBrokerFailed = "hid_broker_failed"
     case privateDirectoryUnsafe = "private_directory_unsafe"
+    case diskFull = "disk_full"
     case timedOut = "timed_out"
     case initFailed = "init_failed"
     case deviceListFailed = "device_list_failed"

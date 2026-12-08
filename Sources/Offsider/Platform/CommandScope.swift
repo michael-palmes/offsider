@@ -65,8 +65,35 @@ final class CommandScope {
         routes.last { $0.device.rawValue == device }?.appArgument ?? ""
     }
 
+    /// Where `renewLeases` reads and writes; tests bind a scratch store.
+    var leaseStore: DeviceLeaseStore?
+
+    /// The label `--lease` or `OFFSIDER_LEASE` names; tests set it.
+    var sessionLabel: () -> String? = { DeviceLeaseRules.sessionLabel(environment: ProcessInfo.processInfo.environment) }
+
+    private var leasesRenewed = false
+
+    /// `doctor` only reads, and `lease` sets or checks leases itself.
+    static let leaseRenewalSkips: Set<String> = ["doctor", "lease"]
+
+    /// Once per command: renews this session's label's leases that are near their end, with one note each, so a long run keeps its devices.
+    func renewLeases(now: Date = Date()) {
+        guard !leasesRenewed else { return }
+        leasesRenewed = true
+        if let command, let first = command.split(separator: " ").first, Self.leaseRenewalSkips.contains(String(first)) { return }
+        guard let label = sessionLabel() else { return }
+        for leased in (leaseStore ?? DeviceLeaseStore()).renew(label: label, now: now) {
+            let until = DeviceLeaseRules.clock(leased.lease.expires)
+            Console.current.notice(.note(
+                "Renewed the lease on \(leased.key) until \(until)",
+                agent: "Renewed the lease '\(leased.lease.label)' on \(leased.key) until \(until), since \(DeviceLeaseRules.sessionVariable) or --lease names it."
+            ))
+        }
+    }
+
     func noteRoute(_ route: DeviceRouter.Route) {
         routes.append(route)
+        renewLeases()
         guard let allowance = route.allowance, announced.insert("\(allowance.platform.rawValue) \(allowance.key)").inserted else { return }
         let policy = DevicePolicyGate.current.policy()
         let managed = policy.managed.present

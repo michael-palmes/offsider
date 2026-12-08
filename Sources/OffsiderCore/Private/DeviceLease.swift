@@ -14,13 +14,32 @@ public struct DeviceLease: Equatable, Sendable {
     public let pid: Int32
     /// The session that set it: the first ancestor of `lease set` that is not a shell or wrapper, such as an agent harness or a terminal's `login`; nil in older lease files.
     public let owner: ProcessIdentity?
+    /// The `--ttl` it was set with, which a renewal under `OFFSIDER_LEASE` adds again; nil in older lease files.
+    public let minutes: Int?
 
-    public init(label: String, created: Date, expires: Date, pid: Int32, owner: ProcessIdentity? = nil) {
+    public init(label: String, created: Date, expires: Date, pid: Int32, owner: ProcessIdentity? = nil, minutes: Int? = nil) {
         self.label = label
         self.created = created
         self.expires = expires
         self.pid = pid
         self.owner = owner
+        self.minutes = minutes
+    }
+
+    /// The minutes a renewal adds: the TTL it was set with, else the default.
+    public var renewalMinutes: Int { minutes ?? Self.defaultMinutes }
+
+    /// A renewal starts once less than an hour is left, or half the TTL when that is shorter, so a short lease is not rewritten on every command.
+    public var renewalWindow: TimeInterval { min(3_600, TimeInterval(renewalMinutes * 30)) }
+
+    /// Whether a command under this lease's label renews it now.
+    public func wantsRenewal(now: Date) -> Bool {
+        expires > now && expires.timeIntervalSince(now) < renewalWindow
+    }
+
+    /// The same lease, running `renewalMinutes` from `now`; its start, setter and TTL stay.
+    public func renewed(now: Date) -> DeviceLease {
+        DeviceLease(label: label, created: created, expires: now.addingTimeInterval(TimeInterval(renewalMinutes * 60)), pid: pid, owner: owner, minutes: minutes)
     }
 
     /// 1 to 200 printable characters, trimmed and never cut, since `OFFSIDER_LEASE` must match it whole; nil otherwise.
@@ -46,6 +65,7 @@ public struct DeviceLease: Equatable, Sendable {
             let name = String(owner.name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
             text += "owner=\(owner.pid):\(owner.startTime):\(name)\n"
         }
+        if let minutes { text += "ttl=\(minutes)\n" }
         return text
     }
 
@@ -70,7 +90,8 @@ public struct DeviceLease: Equatable, Sendable {
             created: Date(timeIntervalSince1970: created),
             expires: Date(timeIntervalSince1970: expires),
             pid: fields["pid"].flatMap { Int32($0) } ?? 0,
-            owner: fields["owner"].flatMap(parseOwner)
+            owner: fields["owner"].flatMap(parseOwner),
+            minutes: fields["ttl"].flatMap { Int($0) }.flatMap { DeviceLease.minutes.contains($0) ? $0 : nil }
         )
     }
 }
@@ -144,6 +165,20 @@ public struct DeviceLeaseStore: Sendable {
             unsafe unlink((directory as NSString).appendingPathComponent(name))
             return true
         }) ?? false
+    }
+
+    /// Renews every live lease under `label` that `wantsRenewal`, each re-read under its lock; returns the leases as renewed. Reads one small file per lease and writes only on a renewal.
+    public func renew(label: String, now: Date) -> [LeasedDevice] {
+        all(now: now).filter { $0.lease.label == label && $0.lease.wantsRenewal(now: now) }.compactMap { leased in
+            let name = Self.fileName(platform: leased.platform, key: leased.key)
+            let renewed = try? locked(name) { directory -> DeviceLease? in
+                guard let current = liveLease(named: name, now: now, locked: true), current.label == label, current.wantsRenewal(now: now) else { return nil }
+                let lease = current.renewed(now: now)
+                try OffsiderPrivateDirectory.writeAtomically(Data(lease.fileContents.utf8), named: name, in: directory)
+                return lease
+            }
+            return renewed.flatMap { $0 }.map { LeasedDevice(platform: leased.platform, key: leased.key, lease: $0) }
+        }
     }
 
     /// Removes the device's lease only if, read again under its lock, it has expired; a fresh lease that replaced the one a reader saw stays.

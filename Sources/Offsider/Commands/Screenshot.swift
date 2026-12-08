@@ -417,7 +417,7 @@ struct Screenshot: AsyncParsableCommand {
         }
         if let token, runFile != nil, (result.pixels?.changedPixels ?? 0) > 0, let diffPath = try recorder.diffPath(token) {
             do {
-                try RunFolder.writeNew(ScreenImage.encode(diffImage, as: .png), toPath: diffPath)
+                try RunFolder.writeNew(ScreenImage.encode(diffImage, as: .png), toPath: diffPath, free: DiskSpace.free)
             } catch {
                 recorder.update(token) { $0.diff = nil }
                 let reason = TerminalText.line(error.localizedDescription)
@@ -429,10 +429,14 @@ struct Screenshot: AsyncParsableCommand {
         return report
     }
 
-    /// Where a capture with no run and no `--output` goes when the current folder is a git work tree, where an untracked picture is one `git add` from a commit: the private `captures/`. Nil elsewhere, which keeps the current folder.
+    /// Where a capture with no run and no `--output` goes when the current folder is a git work tree, where an untracked picture is one `git add` from a commit: the private `captures/`, cleared of captures over a day old. Nil elsewhere, which keeps the current folder.
     nonisolated static func folderOutsideCheckout(
         currentDirectory: String = FileManager.default.currentDirectoryPath,
-        captures: () throws -> String = { try OffsiderPrivateDirectory.ensureSubdirectory(OffsiderPrivateDirectory.capturesDirectoryName) }
+        captures: () throws -> String = {
+            let folder = try OffsiderPrivateDirectory.ensureSubdirectory(OffsiderPrivateDirectory.capturesDirectoryName)
+            CapturesFolder.pruneIfDue(folder)
+            return folder
+        }
     ) throws -> String? {
         guard GitWorkTree.root(containing: currentDirectory) != nil else { return nil }
         return try captures()
@@ -482,10 +486,11 @@ struct Screenshot: AsyncParsableCommand {
     private static func writeRunCopy(_ encoded: Data, format: ImageFormat, token: EvidenceRecorder.Token, recorder: EvidenceRecorder, otherCopy: String?) throws -> String? {
         do {
             let runPath = try recorder.reserveFile(token, extension: format.fileExtension)
-            try RunFolder.writeNew(encoded, toPath: runPath)
+            try RunFolder.writeNew(encoded, toPath: runPath, free: DiskSpace.free)
             return runPath
         } catch {
             recorder.update(token) { $0.file = nil }
+            if error is DiskFull || (error as? PrivateDirectoryError)?.isDiskFull == true { throw error }
             let message = "Could not write the screenshot into the run: \(OffsiderCommand.message(for: error))"
             guard otherCopy != nil else {
                 throw CLIError(errorDescription: message + ". Fix the run folder, or stop the run with `offsider run stop`.", reason: .runUnavailable, hint: "offsider run status")

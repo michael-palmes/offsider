@@ -31,8 +31,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Every `person_required` now carries `error.ask`, the complete command for the person to run in their own terminal (or the step in plain words when the command held a value Offsider does not repeat), and in an evidence run adds its manifest line and counts in `personSteps`. Some refusals, such as a terminal-only step or a Touch ID that was cancelled, had none, so an unattended run lost them.
 - `session stop --shutdown` exits 1 with `shutdown_failed`, and `offsider shutdown <id>` as the hint, when it leaves running a simulator or emulator this session booted, as when another tool started it again or a lease or command holds it; `--json` marks it `bootedBySession`. Before, it exited 0 with a line a script could miss.
 
+- `doctor --unattended --device <id>` (repeatable) checks only the devices a run will use, and `unattended.lease` checks each one's lease lasts the window: one that ends inside it fails with the `offsider lease set --ttl` command that covers it, unless `OFFSIDER_LEASE` names its label, since commands under that label now renew it.
+- `run stop --all`, with `--summary` or `--json`, lists every entry of the run.
+- `disk_full`: a screenshot or run file is refused when its disk has under 2 GB free, and a device lock on a full disk says so instead of a raw error.
+
+### Changed
+
+- `run stop --summary` prints the counts first, then the latest 20 entries, saying how many earlier ones the manifest holds. `run stop --json` now lists only the latest 20 entries too, and adds `entriesTotal`, `unrecordedTotal` and `manifestTruncated`; a script that reads every entry from it needs `--all`.
+- A command under `--lease` or `OFFSIDER_LEASE` renews that label's live leases by their own TTL once under an hour is left, so a run of many hours keeps its devices. `doctor` and `lease` never renew.
+- Run files are numbered with four digits (`0001-screenshot-14.03.22.png`), so a long run still sorts by name; a folder started by an older version continues its numbering.
+- `run status` with no live run names why the last one ended, in its first line. For a run its session left, it and the capture-time note say `run start` takes the run over, keeping its masks and numbering.
+- `doctor --unattended` passes `unattended.variable` as queued only while an evidence run records, and warns otherwise.
+- The private `captures/` folder no longer grows without end: a capture that writes there deletes its files over a day old, checking at most once an hour.
+
 ### Fixed
 
+- A manifest line cut short by a full disk is taken back whole, and the next line starts on its own line, so `run stop --summary` reads every entry; a run file that fails to write is removed rather than left partial; the unrecorded check sorts files numerically; and a manifest over 16 MB is reported as read in part rather than silently cut.
 - A line that only names an `adb` or `devicectl` path, such as `ls <sdk>/platform-tools/adb <folder>` or `grep -F "*/adb *"`, no longer prompts in Claude Code, in Auto mode or any other. `offsider init` no longer writes the `*/adb *` style ask rules, whose leading wildcard matched any such line; the agent hook now asks instead, only when `adb`, `devicectl` or `xcrun devicectl` is the program a part of the line runs, by name, by path or behind `env`, `sudo`, `command`, `nohup`, `timeout` and the like. The ask rules for the bare names stay. The hook's entries for a path carry `onFailure: block`, so when the hook is missing, fails or times out Claude Code (2.1.295 or later) refuses such a line instead of letting a raw tool run by path go unasked, and two more entries (`* adb *`, `* devicectl *`) reach a raw tool behind `env` or `sudo`. A call too long for the hook to read (over 1 MiB) now asks rather than getting no answer. `doctor`'s `install.hook` warns until `init --rules-only` brings the hook up to date. Codex is unchanged: its rules match the bare names only.
 
 ## [0.19.0] - 2026-12-03

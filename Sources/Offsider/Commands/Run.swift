@@ -10,8 +10,8 @@ struct RunCommand: AsyncParsableCommand {
         discussion: """
         After `run start <dir>`, every screenshot, logs and batch screenshot step from this session (the agent or \
         terminal that ran `run start`, found through the process's parents) is also written to <dir> as \
-        NNN-<command>-<HH.MM.SS>.<ext>, and manifest.ndjson gets one line per capture, failures included. \
-        `run stop --summary` ends the run and prints its timeline. A run masks password fields and email addresses in \
+        NNNN-<command>-<HH.MM.SS>.<ext>, and manifest.ndjson gets one line per capture, failures included. \
+        `run stop --summary` ends the run and prints its counts and latest 20 entries (`--all` for every one). A run masks password fields and email addresses in \
         every capture unless started with --no-mask-secure or --no-mask-emails; its masks apply on top of the capture's own, \
         and a capture's --no-mask-secure never drops the run's. `run start` again on the active folder adds the masks its \
         flags name and never removes one. A run ends on its own after --expires (7 days by default; `run status` shows when), and \
@@ -145,7 +145,7 @@ struct RunStart: AsyncParsableCommand {
             console.hold(Self.tookOverLine(path: path, state: started.state), person: nil)
         } else if started.continued {
             start = .continued(next: started.state.next)
-            console.hold("Continuing the run in \(path) from \(String(format: "%03d", started.state.next)).", person: nil)
+            console.hold("Continuing the run in \(path) from \(RunFolder.numberText(started.state.next)).", person: nil)
         } else {
             start = .started
             let from = bound.isEmpty ? "this session" : RunDevice.names(bound)
@@ -195,11 +195,18 @@ struct RunStop: AsyncParsableCommand {
     @Option(help: ArgumentHelp("Stop only the run this device records into, with every device it names.", valueName: "id"))
     var device: String?
 
-    @Flag(help: "Print the run's timeline: one line per capture, then counts of files, failures and unrecorded files.")
+    @Flag(help: "Print the run's timeline: counts of entries, files, failures and unrecorded files, then the latest 20 entries.")
     var summary = false
 
-    @Flag(name: .customLong("json"), help: "Print each stopped run's timeline as one JSON line to stdout; human text goes to stderr.")
+    @Flag(help: "With --summary or --json, list every entry, not only the latest 20.")
+    var all = false
+
+    @Flag(name: .customLong("json"), help: "Print each stopped run's timeline as one JSON line to stdout, its latest 20 entries unless --all; human text goes to stderr.")
     var json = false
+
+    func validate() throws {
+        if all, !summary, !json { throw ValidationError("--all goes with --summary or --json.") }
+    }
 
     @MainActor
     func run() async throws {
@@ -213,7 +220,8 @@ struct RunStop: AsyncParsableCommand {
         if timelines.count > 1, dir == nil, bound == nil {
             console.notice(.note("Stopped all \(timelines.count) runs of this session", agent: "Stopped all \(timelines.count) runs of this session; `offsider run stop <dir>` stops one."))
         }
-        for timeline in timelines {
+        for var timeline in timelines {
+            timeline.recent = all ? nil : RunTimeline.recentDefault
             if json {
                 console.data(timeline.jsonLine(timeZone: environment.timeZone) + "\n")
             } else {
@@ -247,6 +255,7 @@ struct RunStatus: AsyncParsableCommand {
         if json {
             return console.data(RunStatusEntry.jsonLine(runs: status.runs, ended: status.ended, timeZone: environment.timeZone) + "\n")
         }
-        console.show(StartPersonView.runStatus(runs: status.runs, ended: status.ended, now: environment.now(), timeZone: environment.timeZone))
+        let lastEnded = status.runs.isEmpty && status.ended.isEmpty ? RunRegistry.endedRun(in: environment).map { (dir: $0.dir, expired: $0.expired, start: RunRegistry.startCommand($0.dir, devices: $0.devices), takesOver: $0.resumable) } : nil
+        console.show(StartPersonView.runStatus(runs: status.runs, ended: status.ended, lastEnded: lastEnded, now: environment.now(), timeZone: environment.timeZone))
     }
 }

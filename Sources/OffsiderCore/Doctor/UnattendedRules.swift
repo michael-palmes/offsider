@@ -170,6 +170,21 @@ public struct UnattendedFacts: Equatable, Sendable {
         }
     }
 
+    /// A lease the run depends on: one this session holds, or the one on a device `--device` names (nil when it is not leased).
+    public struct Lease: Equatable, Sendable {
+        public var platform: DevicePlatform
+        public var key: String
+        public var lease: DeviceLease?
+        public var mine: Bool
+
+        public init(platform: DevicePlatform, key: String, lease: DeviceLease?, mine: Bool) {
+            self.platform = platform
+            self.key = key
+            self.lease = lease
+            self.mine = mine
+        }
+    }
+
     public var window: TimeInterval
     public var now: Date
     public var console: Console
@@ -182,11 +197,19 @@ public struct UnattendedFacts: Equatable, Sendable {
     public var unattended: String?
     public var guards: [Guard]
     public var harness: Harness
+    public var leases: [Lease]
+    /// `--lease` or `OFFSIDER_LEASE`, whose leases the run's commands renew.
+    public var sessionLabel: String?
+    /// Whether an evidence run records this session's captures, so a person step has somewhere to be queued.
+    public var runActive: Bool
 
     public init(
         window: TimeInterval, now: Date, console: Console, power: Power?, keychainLocked: Bool?, seals: [Seal], logins: [LoginAsk], devices: [Device],
-        waitLock: String?, unattended: String?, guards: [Guard], harness: Harness
+        waitLock: String?, unattended: String?, guards: [Guard], harness: Harness, leases: [Lease] = [], sessionLabel: String? = nil, runActive: Bool = true
     ) {
+        self.leases = leases
+        self.sessionLabel = sessionLabel
+        self.runActive = runActive
         self.window = window
         self.now = now
         self.console = console
@@ -287,14 +310,22 @@ public enum UnattendedRules {
         for device in facts.devices {
             deviceChecks(device, now: facts.now, end: facts.windowEnd, endText: end, window: window, add: add)
         }
+        for lease in facts.leases {
+            leaseCheck(lease, facts: facts, endText: end, add: add)
+        }
 
         if let wait = facts.waitLock, let seconds = Int(wait), seconds > 0 {
             add(.unattendedWaitLock, .pass, "OFFSIDER_WAIT_LOCK=\(seconds): a busy device is waited for")
         } else {
             add(.unattendedWaitLock, .warn, "OFFSIDER_WAIT_LOCK is not set, so a device another session holds fails at once with device_busy", hint: "Set OFFSIDER_WAIT_LOCK=120 in the run's environment.")
         }
-        if UnattendedMode.isOn(facts.unattended) {
-            add(.unattendedVariable, .pass, "OFFSIDER_UNATTENDED is on: person gates refuse at once and are queued")
+        if UnattendedMode.isOn(facts.unattended), facts.runActive {
+            add(.unattendedVariable, .pass, "OFFSIDER_UNATTENDED is on: person gates refuse at once and are queued in the run")
+        } else if UnattendedMode.isOn(facts.unattended) {
+            add(
+                .unattendedVariable, .warn, "OFFSIDER_UNATTENDED is on, but no run is recording, so a person gate refuses and nothing keeps the step for the morning",
+                hint: "From the agent's own session, run `offsider run start offsider-run` before the run begins; each refused step is kept in its manifest."
+            )
         } else {
             add(.unattendedVariable, .warn, "OFFSIDER_UNATTENDED is off, so a Touch ID sheet or guard ask waits up to 5 minutes for nobody", hint: "Set OFFSIDER_UNATTENDED=1 in the run's environment.")
         }
@@ -345,6 +376,41 @@ public enum UnattendedRules {
         if device.expires.map({ $0 >= end }) ?? true, device.link == .usb, device.testDevice, device.profileExpiry.map({ $0 >= end }) ?? true,
            !device.live.contains(where: { $0.status == .fail || $0.status == .warn }) {
             add(.unattendedDevice, .pass, "\(name): wired, a test device, allowed past the window", nil, nil)
+        }
+    }
+
+    /// `--ttl` minutes that cover the window from now, at most the 24 hours a lease may last.
+    static func ttlCovering(_ window: TimeInterval) -> Int {
+        min(DeviceLease.minutes.upperBound, Int((window / 60).rounded(.up)))
+    }
+
+    /// A lease that ends inside the window fails unless the run's commands renew it; one another session holds, or none, warns.
+    private static func leaseCheck(_ held: UnattendedFacts.Lease, facts: UnattendedFacts, endText: String, add: (DoctorCheckID, CheckStatus, String, String?, String?) -> Void) {
+        let ttl = ttlCovering(facts.window)
+        let longer = facts.window > TimeInterval(DeviceLease.minutes.upperBound * 60)
+            ? "A lease lasts at most 24 h: set \(DeviceLeaseRules.sessionVariable) to its label in the run's environment so its commands renew it." : nil
+        func setCommand(_ label: String) -> String {
+            "offsider lease set --device \(held.key) --label \(DeviceLeaseRules.shellQuoted(label)) --ttl \(ttl)"
+        }
+        guard let lease = held.lease else {
+            let label = facts.sessionLabel ?? "unattended run"
+            let owned = facts.sessionLabel == nil
+                ? "Set \(DeviceLeaseRules.sessionVariable)=\(DeviceLeaseRules.shellQuoted(label)) in the run's environment too, so its commands own and renew the lease." : longer
+            add(.unattendedLease, .warn, "\(held.key): not leased, so another session may take it mid run", owned, setCommand(label))
+            return
+        }
+        let label = "'\(lease.label)'"
+        let until = ProcessStamp.timestamp(lease.expires)
+        guard held.mine else {
+            add(.unattendedLease, .warn, "\(held.key): leased to \(label) by another session until \(until)", "Choose another device from `offsider devices`, or pass --lease with the lease's label if it is yours.", nil)
+            return
+        }
+        if lease.expires >= facts.windowEnd {
+            add(.unattendedLease, .pass, "\(held.key): leased to \(label) until \(until), past the window", nil, nil)
+        } else if facts.sessionLabel == lease.label {
+            add(.unattendedLease, .pass, "\(held.key): leased to \(label) until \(until); commands under \(DeviceLeaseRules.sessionVariable) renew it by \(lease.renewalMinutes) min before it ends", nil, nil)
+        } else {
+            add(.unattendedLease, .fail, "\(held.key): leased to \(label) until \(until), before the window ends at \(endText)", longer, setCommand(lease.label))
         }
     }
 
@@ -405,6 +471,25 @@ public enum UnattendedRules {
     static func isRaw(_ rule: String) -> Bool {
         rawCommands.contains { PlanBlockingRules.claudeMatches(rule, command: $0) }
             || ["adb", "devicectl", "simctl"].contains { tool in rule.split(whereSeparator: { $0 == " " || $0 == "(" || $0 == "/" || $0 == ":" }).contains { $0 == tool } }
+    }
+}
+
+/// The leases `doctor --unattended` checks against its window.
+public enum UnattendedLeases {
+    /// With `scope`, the lease on each device `--device` named, leased or not; without, every live lease this session holds.
+    public static func facts(
+        scope: [(platform: DevicePlatform, key: String)]?, store: DeviceLeaseStore, sessionLabel: String?, ancestors: [ProcessIdentity], processes: ProcessTable, now: Date
+    ) -> [UnattendedFacts.Lease] {
+        func mine(_ lease: DeviceLease) -> Bool {
+            DeviceLeaseRules.ownership(of: lease, sessionLabel: sessionLabel, ancestors: ancestors, processes: processes) == .thisSession
+        }
+        guard let scope else {
+            return store.all(now: now).filter { mine($0.lease) }.map { UnattendedFacts.Lease(platform: $0.platform, key: $0.key, lease: $0.lease, mine: true) }
+        }
+        return scope.map { target in
+            let lease = store.lease(platform: target.platform, key: target.key, now: now)
+            return UnattendedFacts.Lease(platform: target.platform, key: target.key, lease: lease, mine: lease.map(mine) ?? false)
+        }
     }
 }
 

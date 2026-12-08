@@ -33,7 +33,7 @@ struct DoctorUnattendedTests {
     @Test("the preflight's own checks are the listed set, each with the unattended. prefix, and every one it emits is a member or a device probe's")
     func preflightSet() {
         #expect(DoctorCheckID.unattendedPreflight.map(\.rawValue) == [
-            "unattended.session", "unattended.sleep", "unattended.keychain", "unattended.logins", "unattended.device", "unattended.wait-lock",
+            "unattended.session", "unattended.sleep", "unattended.keychain", "unattended.logins", "unattended.device", "unattended.lease", "unattended.wait-lock",
             "unattended.variable", "unattended.guard", "unattended.prompts", "unattended.auto-mode",
         ])
         let prefixed = DoctorCheckID.allCases.filter { $0.rawValue.hasPrefix("unattended.") }
@@ -311,10 +311,116 @@ struct DoctorUnattendedTests {
         #expect(AndroidDoctorRules.battery(phone)?.detail == "20%, not charging, -0.5 °C")
     }
 
-    @Test("--for needs --unattended, which reads every allowed device and fixes nothing")
+    static let sim = (platform: DevicePlatform.ios, key: "00000000-0000-4000-8000-000000000001")
+
+    static func lease(_ label: String, endsIn seconds: TimeInterval, minutes: Int? = nil) -> DeviceLease {
+        DeviceLease(label: label, created: now, expires: now.addingTimeInterval(seconds), pid: 7, minutes: minutes)
+    }
+
+    static func leaseOutcome(_ leases: [UnattendedFacts.Lease], label: String? = nil, window: TimeInterval = 8 * 3_600) -> UnattendedRules.Outcome {
+        var facts = Self.facts()
+        facts.window = window
+        facts.leases = leases
+        facts.sessionLabel = label
+        return UnattendedRules.outcome(facts)
+    }
+
+    @Test("a lease of this session's that ends inside the window fails with the lease set --ttl that covers it, unless OFFSIDER_LEASE renews it")
+    func leaseWindow() {
+        let short = UnattendedFacts.Lease(platform: .ios, key: Self.sim.key, lease: Self.lease("soak", endsIn: 4 * 3_600), mine: true)
+        let failing = Self.leaseOutcome([short])
+        #expect(Self.statuses(failing, .unattendedLease) == [.fail])
+        #expect(failing.steps == ["offsider lease set --device \(Self.sim.key) --label 'soak' --ttl 480"])
+
+        let renewing = Self.leaseOutcome([short], label: "soak")
+        #expect(Self.statuses(renewing, .unattendedLease) == [.pass])
+        #expect(renewing.checks.contains { $0.detail.contains("renew it by 240 min") })
+        #expect(renewing.steps.isEmpty)
+
+        let long = UnattendedFacts.Lease(platform: .ios, key: Self.sim.key, lease: Self.lease("soak", endsIn: 9 * 3_600), mine: true)
+        #expect(Self.statuses(Self.leaseOutcome([long]), .unattendedLease) == [.pass])
+    }
+
+    @Test("a window past a day asks for the longest lease and names OFFSIDER_LEASE; an unleased or someone else's device warns")
+    func leaseEdges() {
+        let short = UnattendedFacts.Lease(platform: .ios, key: Self.sim.key, lease: Self.lease("soak", endsIn: 3_600), mine: true)
+        let twoDays = Self.leaseOutcome([short], window: 2 * 86_400)
+        #expect(twoDays.steps == ["offsider lease set --device \(Self.sim.key) --label 'soak' --ttl 1440"])
+        #expect(twoDays.checks.contains { $0.id == .unattendedLease && $0.hint?.contains("OFFSIDER_LEASE") == true })
+
+        let free = Self.leaseOutcome([UnattendedFacts.Lease(platform: .android, key: "Offsider_E2E", lease: nil, mine: false)], label: "night run")
+        #expect(Self.statuses(free, .unattendedLease) == [.warn])
+        #expect(free.steps == ["offsider lease set --device Offsider_E2E --label 'night run' --ttl 480"])
+
+        let unnamed = Self.leaseOutcome([UnattendedFacts.Lease(platform: .android, key: "Offsider_E2E", lease: nil, mine: false)])
+        #expect(unnamed.steps == ["offsider lease set --device Offsider_E2E --label 'unattended run' --ttl 480"])
+        #expect(unnamed.checks.first { $0.id == .unattendedLease }?.hint == "Set OFFSIDER_LEASE='unattended run' in the run's environment too, so its commands own and renew the lease.")
+
+        let other = Self.leaseOutcome([UnattendedFacts.Lease(platform: .android, key: "Offsider_E2E", lease: Self.lease("theirs", endsIn: 600), mine: false)])
+        #expect(Self.statuses(other, .unattendedLease) == [.warn])
+        #expect(other.steps.isEmpty)
+    }
+
+    @Test("with OFFSIDER_UNATTENDED on, person gates pass as queued only while a run records; otherwise it warns with run start")
+    func queuedOnlyInARun() {
+        var facts = Self.facts()
+        #expect(UnattendedRules.outcome(facts).checks.first { $0.id == .unattendedVariable }?.detail.contains("queued in the run") == true)
+        facts.runActive = false
+        let check = UnattendedRules.outcome(facts).checks.first { $0.id == .unattendedVariable }
+        #expect(check?.status == .warn)
+        #expect(check?.hint?.contains("`offsider run start offsider-run`") == true)
+    }
+
+    @Test("without --device the session's own leases are checked; with it, each named device's lease, leased or not")
+    func leaseSelection() throws {
+        let store = DeviceLeaseStore(root: try makePrivateLockRoot())
+        _ = try LeaseCommand.perform(.set, target: Self.sim, label: "soak", minutes: 60, force: false, json: true, store: store, now: Self.now, pid: 7)
+        _ = try LeaseCommand.perform(.set, target: (.android, "Offsider_E2E"), label: "theirs", minutes: 60, force: false, json: true, store: store, now: Self.now, pid: 8)
+        let table = ProcessTable { _ in nil }
+        let own = UnattendedLeases.facts(scope: nil, store: store, sessionLabel: "soak", ancestors: [], processes: table, now: Self.now)
+        #expect(own.map(\.key) == [Self.sim.key])
+        let scoped = UnattendedLeases.facts(
+            scope: [(.android, "Offsider_E2E"), (.android, "Offsider_E2E_Fold")], store: store, sessionLabel: "soak", ancestors: [], processes: table, now: Self.now
+        )
+        #expect(scoped.map(\.key) == ["Offsider_E2E", "Offsider_E2E_Fold"])
+        #expect(scoped.map(\.mine) == [false, false])
+        #expect(scoped.map { $0.lease?.label } == ["theirs", nil])
+    }
+
+    @Test("--device scopes the preflight to the phones it names: another allowed phone is not read, and a named phone off the list fails")
+    func scopedDevices() async {
+        let named = DeviceAllowance(platform: .android, key: "ZY22FAKE01", name: "Test Pixel", added: PolicyFixtures.added, expires: nil, apps: [], testDevice: true)
+        let other = DeviceAllowance(platform: .android, key: "ZY22FAKE02", name: "Pixel 9", added: PolicyFixtures.added, expires: nil, apps: [])
+        let policy = PhysicalDevicePolicy(managed: .none, list: DeviceAllowList(entries: [named, other]))
+        let read = ReadLog()
+        var sources = Doctor.UnattendedSources(
+            console: { .onConsole }, power: { nil }, keychainLocked: { false }, seals: { [] }, logins: { [] }, guards: { [] }, settings: { [] },
+            device: { entry, policy in
+                read.append(entry.key)
+                return UnattendedFacts.Device(name: entry.name, key: entry.key, platform: entry.platform, testDevice: policy.drivesWhole(entry), expires: entry.expires, link: .usb)
+            },
+            environment: [:]
+        )
+        sources.runActive = { false }
+        let scope = [
+            Doctor.ScopedDevice(lease: (.android, "ZY22FAKE01"), physical: (.android, "ZY22FAKE01")),
+            Doctor.ScopedDevice(lease: (.android, "ZY22FAKE03"), physical: (.android, "ZY22FAKE03")),
+            Doctor.ScopedDevice(lease: Self.sim, physical: nil),
+        ]
+        let facts = await Doctor.unattendedFacts(sources, window: 3_600, now: Self.now, scope: scope, policy: policy)
+        #expect(read.keys == ["ZY22FAKE01"])
+        #expect(facts.devices.map(\.key) == ["ZY22FAKE01", "ZY22FAKE03"])
+        #expect(facts.devices.last?.refusal != nil)
+        #expect(facts.runActive == false)
+        let outcome = UnattendedRules.outcome(facts)
+        #expect(outcome.checks.contains { $0.id == .unattendedDevice && $0.status == .fail && $0.detail.hasPrefix("ZY22FAKE03") })
+    }
+
+    @Test("--for needs --unattended, which reads every allowed device or each --device and fixes nothing")
     func validation() throws {
         #expect(throws: (any Error).self) { try Doctor.parse(["--for", "8h"]) }
-        #expect(throws: (any Error).self) { try Doctor.parse(["--unattended", "--device", "emulator-5554"]) }
+        #expect(try Doctor.parse(["--unattended", "--device", "emulator-5554", "--device", "Offsider_E2E"]).deviceOption.explicitIDs == ["emulator-5554", "Offsider_E2E"])
+        #expect(throws: (any Error).self) { try Doctor.parse(["--device", "emulator-5554", "--device", "Offsider_E2E"]) }
         #expect(throws: (any Error).self) { try Doctor.parse(["--unattended", "--fix"]) }
         #expect(throws: (any Error).self) { try Doctor.parse(["--unattended", "--for", "12"]) }
         #expect(try Doctor.parse(["--unattended", "--for", "2d"]).window == "2d")
@@ -335,4 +441,13 @@ struct DoctorUnattendedTests {
         #expect(try StayAwakeCommand.parse(["status", "--device", "emulator-5554"]).target() == nil)
         #expect(throws: (any Error).self) { try StayAwakeCommand.parse(["maybe", "--device", "emulator-5554"]) }
     }
+}
+
+/// The allowance keys a fake device probe was asked to read.
+private final class ReadLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var read: [String] = []
+
+    func append(_ key: String) { lock.withLock { read.append(key) } }
+    var keys: [String] { lock.withLock { read } }
 }

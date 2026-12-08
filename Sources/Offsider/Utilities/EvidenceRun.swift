@@ -119,6 +119,17 @@ enum RunRegistry {
         CLIError(errorDescription: message, reason: .runUnavailable)
     }
 
+    /// Whether the caller's captures are recorded now, read without creating a folder or ending an expired run, for `doctor`.
+    static func isRecording(in environment: EvidenceRunEnvironment) -> Bool {
+        switch environment.override {
+        case .off: return false
+        case .folder: return true
+        case .none:
+            let records = (try? sessionRecords(of: environment)) ?? []
+            return records.contains { !$0.isExpired(at: environment.now()) }
+        }
+    }
+
     /// The caller's run for `device`: the `OFFSIDER_RUN` folder, else the device's own run, else the session's run with no device.
     static func active(in environment: EvidenceRunEnvironment, device: RunDevice? = nil) throws -> ActiveRun? {
         switch environment.override {
@@ -467,8 +478,8 @@ enum RunRegistry {
 
     private static func timeline(ending folder: RunFolder, at now: Date) throws -> RunTimeline {
         let state = try end(folder, by: "run-stop", at: now)
-        let lines = folder.manifest()
-        return RunTimeline(dir: folder.path, state: state, entries: lines, unrecorded: folder.unrecorded(given: lines))
+        let read = folder.manifestRead()
+        return RunTimeline(dir: folder.path, state: state, entries: read.lines, unrecorded: read.truncated ? [] : folder.unrecorded(given: read.lines), manifestTruncated: read.truncated)
     }
 
     /// `OFFSIDER_RUN` records every device into its folder, so no device can have a run of its own beside it.
@@ -590,13 +601,16 @@ enum RunRegistry {
         endedRun(in: environment)?.dir
     }
 
-    /// The latest ended run's folder and devices, and whether it ended at its expiry rather than with its session.
-    static func endedRun(in environment: EvidenceRunEnvironment) -> (dir: String, expired: Bool, devices: [RunDevice])? {
+    /// The latest ended run's folder and devices, whether it ended at its expiry rather than with its session, and whether `run start` there takes it over.
+    static func endedRun(in environment: EvidenceRunEnvironment) -> (dir: String, expired: Bool, devices: [RunDevice], resumable: Bool)? {
         guard case .none = environment.override else { return nil }
+        let now = environment.now()
         let waiting = ((try? allRecords(in: environment)) ?? []).filter { !environment.processes.isAlive($0.owner) }
-            .map { (dir: $0.dir, startedAt: $0.startedAt, expired: false, devices: $0.deviceList) }
-        let ended = endedMarkers(in: environment).map { (dir: $0.marker.dir, startedAt: $0.marker.startedAt, expired: $0.marker.endedBy == "expired", devices: $0.marker.devices ?? []) }
-        return (waiting + ended).max { $0.startedAt < $1.startedAt }.map { ($0.dir, $0.expired, $0.devices) }
+            .map { (dir: $0.dir, startedAt: $0.startedAt, expired: false, devices: $0.deviceList, resumable: !$0.isExpired(at: now) && (try? trusted($0)) != nil) }
+        let ended = endedMarkers(in: environment).map {
+            (dir: $0.marker.dir, startedAt: $0.marker.startedAt, expired: $0.marker.endedBy == "expired", devices: $0.marker.devices ?? [], resumable: $0.marker.canBeTakenOver(at: now))
+        }
+        return (waiting + ended).max { $0.startedAt < $1.startedAt }.map { ($0.dir, $0.expired, $0.devices, $0.resumable) }
     }
 
     /// The markers still inside their day; an older or unreadable one is removed.
