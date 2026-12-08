@@ -53,6 +53,14 @@ RUNNER_COMMAND="$0"
 # What this run booted, shut down when it ends: a simulator by UDID, an AVD by name, as a restart can change its serial.
 RUNNER_BOOTED_SIMULATOR=""
 RUNNER_BOOTED_AVD=""
+# A simulator's input slows as a boot ages, so one this run booted is booted afresh, between suites, after this many minutes of them; off unless set.
+E2E_REBOOT_MINUTES="${OFFSIDER_E2E_REBOOT_MINUTES:-0}"
+# SECONDS when the first suite on the current boot started, and how many fresh boots and retried suites the run had.
+SIMULATOR_FRESH_AT=""
+REBOOTS=0
+RETRIED=0
+# Set while a failed suite runs again, so its result replaces the first attempt's.
+SUITE_NOTE=""
 # The simulator whose crash reports the run counts, and a file made as it began, before any boot.
 CRASH_UDID=""
 CRASH_MARKER=""
@@ -80,10 +88,15 @@ plan_suites() {
 }
 
 record_suite() {
-    RESULT_NAMES+=("$1")
-    RESULT_STATES+=("$2")
-    RESULT_TIMES+=("$3")
-    UI_ROW_LABEL_WIDTH="$SUITE_WIDTH" ui_row "$2" "$1" "$3"
+    local at=${#RESULT_NAMES[@]} detail="$3"
+    if [[ -n "$SUITE_NOTE" ]]; then
+        at=$(( at - 1 ))
+        detail="$SUITE_NOTE $UI_DOT $3"
+    fi
+    RESULT_NAMES[at]="$1"
+    RESULT_STATES[at]="$2"
+    RESULT_TIMES[at]="$detail"
+    UI_ROW_LABEL_WIDTH="$SUITE_WIDTH" ui_row "$2" "$1" "$detail"
 }
 
 # The counts so far and a row per suite that ran, when more than one did.
@@ -102,6 +115,7 @@ show_results() {
     summary="$passed passed"
     if (( failed > 0 )); then summary="$summary $UI_DOT $failed failed"; fi
     if (( empty > 0 )); then summary="$summary $UI_DOT $empty with no tests"; fi
+    if (( RETRIED > 0 )); then summary="$summary $UI_DOT $RETRIED retried"; fi
     if (( planned > ${#RESULT_NAMES[@]} )); then summary="$summary $UI_DOT $(( planned - ${#RESULT_NAMES[@]} )) not run"; fi
     ui_header "🧪" "Results" "$summary"
     k=0
@@ -204,7 +218,11 @@ All modes:
                             one already running is always left as it was. A boot first waits up to 10 minutes
                             for the 1-minute load to fall to twice the cores
 
-Simulator (--simulator, --rn-ios):
+Simulator (--simulator, --rn-ios, --foldable):
+  OFFSIDER_E2E_REBOOT_MINUTES  Minutes of suites before a simulator this run booted is booted afresh, between
+                            suites and behind the same load wait (default off; 60 suits a run of hours). While
+                            on, a suite that fails on one is run once more on a fresh boot and listed as
+                            retried. A simulator that was already running is never rebooted or retried
   OFFSIDER_SIMULATOR_NAME   Exact name of the simulator to test on (default: a stock iPhone on the Xcode's iOS major, booted first)
   SIMULATOR_UDID            UDID of the simulator to test on (overrides OFFSIDER_SIMULATOR_NAME)
   OFFSIDER_LANDSCAPE_E2E=1  Run gated landscape orientation precision tests when Simulator menu automation is available
@@ -347,6 +365,7 @@ SIMULATOR_SUITES=(
     "VerifyTests"
     "AppExitE2ETests"
     "WaitSettleE2ETests"
+    "SlideInE2ETests"
 )
 ANDROID_SUITES=(
     "AndroidListDevicesTests"
@@ -399,6 +418,7 @@ RN_SUITES=(
     "ReactNativeGapFillTests"
     "ReactNativeGotchaTests"
     "ReactNativeSettleTests"
+    "ReactNativeSlideInTests"
     "ReactNativeDisabledTargetTests"
     "ReactNativeVerifyHoldTests"
     "ReactNativeLoginTests"
@@ -459,6 +479,70 @@ shutdown_runner_device() {
         why="$(printf '%s\n' "$why" | grep -v '^$' | head -1)"
         warn "Could not shut down $name, which this run booted: ${why:-exit $status}" "$(offsider_command) shutdown $id"
     fi
+}
+
+# Succeeds when the simulator under test is one this run booted, the only kind it may reboot.
+simulator_rebootable() {
+    [[ -n "$RUNNER_BOOTED_SIMULATOR" && "$RUNNER_BOOTED_SIMULATOR" == "${SIMULATOR_UDID:-}" && -x "${OFFSIDER_BIN_PATH:-}" ]]
+}
+
+# Shuts the simulator this run booted down and boots it again behind the load gate; a SpringBoard, PosterBoard or playground crash so far stops the run instead.
+reboot_runner_simulator() {
+    local why="$1" udid="$SIMULATOR_UDID" name="${SIMULATOR_NAME:-$SIMULATOR_UDID}" out="" status=0
+    ui_heading "" "Fresh boot of $name: $why"
+    e2e_run_crashes "$HOME/Library/Logs/DiagnosticReports" "$CRASH_UDID" "$CRASH_MARKER" "$BUNDLE_ID"
+    if [[ -n "$E2E_CRASHES_FATAL" ]]; then
+        report_run_crashes fail
+        return 1
+    fi
+    "$OFFSIDER_BIN_PATH" session stop --device "$udid" >/dev/null 2>&1 || true
+    spinner_start "Shutting down $name"
+    out="$("$OFFSIDER_BIN_PATH" shutdown "$udid" 2>&1 >/dev/null)" || status=$?
+    spinner_stop
+    if (( status != 0 )); then
+        out="$(printf '%s\n' "$out" | grep -v '^$' | head -1)"
+        warn "Could not shut down $name to boot it afresh, so the run goes on as it is: ${out:-exit $status}" "$(offsider_command) shutdown $udid"
+        SIMULATOR_FRESH_AT=$SECONDS
+        return 1
+    fi
+    ui_row ok "Shut down $name" "this run booted it"
+    e2e_wait_for_quiet_mac "$name" || die "$E2E_BUSY_MESSAGE" "$RUNNER_COMMAND"
+    run_step "Booting $name" xcrun simctl bootstatus "$udid" -b ||
+        die "$name did not boot again." "$(offsider_command) boot $udid"
+    SIMULATOR_FRESH_AT=$SECONDS
+    REBOOTS=$(( REBOOTS + 1 ))
+}
+
+# Boots the simulator afresh before the next suite once suites have run on this boot for E2E_REBOOT_MINUTES.
+reboot_simulator_if_due() {
+    simulator_rebootable || return 0
+    if [[ -z "$SIMULATOR_FRESH_AT" ]]; then
+        SIMULATOR_FRESH_AT=$SECONDS
+        return 0
+    fi
+    (( E2E_REBOOT_MINUTES > 0 )) || return 0
+    local minutes=$(( (SECONDS - SIMULATOR_FRESH_AT) / 60 ))
+    (( minutes >= E2E_REBOOT_MINUTES )) || return 0
+    reboot_runner_simulator "up $minutes min of suites" || true
+}
+
+# Runs one suite; on a simulator this run booted it first boots it afresh when due, and runs a failed suite once more on a fresh boot.
+run_device_suite() {
+    local name="$1" capture="$2" status=0
+    shift 2
+    reboot_simulator_if_due
+    run_swift_suite "$name" "$capture" "$@" || status=$?
+    if (( status == 0 || E2E_REBOOT_MINUTES == 0 )) || ! simulator_rebootable; then
+        return "$status"
+    fi
+    ui_row warn "$name failed" "running it once more on a fresh boot"
+    reboot_runner_simulator "$name failed" || return "$status"
+    RETRIED=$(( RETRIED + 1 ))
+    status=0
+    SUITE_NOTE="retried on a fresh boot"
+    run_swift_suite "$name" "$capture" "$@" || status=$?
+    SUITE_NOTE=""
+    return "$status"
 }
 
 cleanup_test_runner() {
@@ -667,6 +751,11 @@ check_prerequisites() {
         die "xcodegen not found (it generates the playground project)." "brew install xcodegen"
     fi
 
+    if [[ ! "$E2E_REBOOT_MINUTES" =~ ^[0-9]+$ ]]; then
+        die "OFFSIDER_E2E_REBOOT_MINUTES must be a whole number of minutes, or 0 to never reboot; it is \"$E2E_REBOOT_MINUTES\"." "OFFSIDER_E2E_REBOOT_MINUTES=60 $0"
+    fi
+    E2E_REBOOT_MINUTES=$(( 10#$E2E_REBOOT_MINUTES ))
+
     if ! configure_e2e_environment; then
         die "Xcode 26 or later is required to build and test Offsider." "DEVELOPER_DIR=<Xcode 27.app>/Contents/Developer $0"
     fi
@@ -837,7 +926,7 @@ run_suite_list() {
     plan_suites "$@"
     for suite in "$@"; do
         output_log="$(mktemp "${TMPDIR:-/tmp}/offsider-e2e-suite.XXXXXX")"
-        if ! run_swift_suite "$suite" "$output_log" --filter "$suite"; then
+        if ! run_device_suite "$suite" "$output_log" --filter "$suite"; then
             local missing_on
             missing_on="$(grep -oE "${ANDROID_PLAYGROUND_PACKAGE//./\\.} is not installed on [A-Za-z0-9_:-]+" "$output_log" | head -1)"
             rm -f "$output_log"
@@ -1247,7 +1336,7 @@ run_tests() {
     log "Environment: SIMULATOR_UDID=$SIMULATOR_UDID, OFFSIDER_E2E=$OFFSIDER_E2E, OFFSIDER_LANDSCAPE_E2E=$OFFSIDER_LANDSCAPE_E2E, OFFSIDER_BIN_PATH=$OFFSIDER_BIN_PATH"
 
     if [[ -n "$TEST_FILTER" ]]; then
-        run_swift_suite "$TEST_FILTER" "" --filter "$TEST_FILTER" || die "$TEST_FILTER failed."
+        run_device_suite "$TEST_FILTER" "" --filter "$TEST_FILTER" || die "$TEST_FILTER failed."
         return
     fi
 
@@ -1256,7 +1345,7 @@ run_tests() {
         local suite
         plan_suites "${SIMULATOR_SUITES[@]}"
         for suite in "${SIMULATOR_SUITES[@]}"; do
-            if ! run_swift_suite "$suite" "" --filter "$suite"; then
+            if ! run_device_suite "$suite" "" --filter "$suite"; then
                 show_results
                 die "$suite failed." "$0 -t $suite"
             fi

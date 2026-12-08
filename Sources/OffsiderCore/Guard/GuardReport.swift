@@ -107,8 +107,15 @@ public enum GuardReport {
             + ["Then check it: offsider guard check", "Then the user runs, in this folder: \(approveCommand)"]).joined(separator: "\n")
     }
 
-    /// `seen` holds, by rule name, whether the rule's screen and control were on the device's screen; empty without a device.
-    public static func check(_ sets: [GuardSet], file: String?, front: String?, seen: [String: (screen: Bool, control: Bool)], json: Bool) -> String {
+    /// Whether a tap on `rule`'s control would meet it now: its control and screen are up, in an app on screen, and its app's rules are in force.
+    public static func live(_ rule: GuardRule, in set: GuardSet, seen: (screen: Bool, control: Bool), appsOnScreen: Set<String>?) -> Bool {
+        set.state != .missing && seen.screen && seen.control && (appsOnScreen?.contains(set.app) ?? true)
+    }
+
+    /// `seen` holds, by rule name, whether the rule's screen and control were on the device's screen; empty without a device. `appsOnScreen` is nil when an app could not be named, as the guard reads it.
+    public static func check(
+        _ sets: [GuardSet], file: String?, front: String?, seen: [String: (screen: Bool, control: Bool)], appsOnScreen: Set<String>? = nil, json: Bool
+    ) -> String {
         if json {
             return OrderedJSON.object([
                 ("version", .integer(1)), ("file", text(file)), ("valid", .bool(true)), ("front", text(front)),
@@ -118,6 +125,7 @@ public enum GuardReport {
                             ("name", .string(rule.name)), ("action", .string(rule.action.rawValue)),
                             ("onScreen", .optional(seen[rule.name]) { .bool($0.control) }),
                             ("screenUp", .optional(seen[rule.name]) { .bool($0.screen) }),
+                            ("live", .optional(seen[rule.name]) { .bool(live(rule, in: set, seen: $0, appsOnScreen: appsOnScreen)) }),
                         ])
                     }))])
                 })),

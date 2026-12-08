@@ -32,6 +32,8 @@ struct CLIError: LocalizedError, UserFacingError, OffsiderFailure {
     let coveredBy: CoverReport?
     let users: [FailureUser]
     let ask: String?
+    /// False for a refusal no person can act on yet, such as a dry run's: it keeps its `ask` but stays out of the run's person steps.
+    var queuesPersonStep = true
 
     init(
         errorDescription: String,
@@ -49,7 +51,7 @@ struct CLIError: LocalizedError, UserFacingError, OffsiderFailure {
         self.candidates = candidates
         self.coveredBy = coveredBy
         self.users = users
-        self.ask = asksPerson ? ask ?? reason.personAsk : nil
+        self.ask = asksPerson ? ask ?? reason.personAsk ?? (reason == .personRequired ? PersonPresence.terminalAsk() : nil) : nil
     }
 
     static func deviceNotFound(id: String) -> CLIError {
@@ -95,9 +97,9 @@ struct CLIError: LocalizedError, UserFacingError, OffsiderFailure {
         }
     }
 
-    /// A step only a person at the Mac may take: no terminal, or Touch ID or the password failed, was cancelled or is unavailable.
-    static func personRequired(_ message: String, hint: String? = nil) -> CLIError {
-        CLIError(errorDescription: message, reason: .personRequired, hint: hint)
+    /// A step only a person at the Mac may take: no terminal, or Touch ID or the password failed, was cancelled or is unavailable. `ask` is what the agent hands them.
+    static func personRequired(_ message: String, hint: String? = nil, ask: String) -> CLIError {
+        CLIError(errorDescription: message, reason: .personRequired, hint: hint, ask: ask)
     }
 
     /// A ceiling the organisation forced, as a `ManagedRefusalText` clause; `outcome` says what did not happen.

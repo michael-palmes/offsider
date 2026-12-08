@@ -37,6 +37,12 @@ public enum BootOwnership: Equatable, Sendable {
         return ancestors.contains { $0.isSameProcess(as: owner) } ? .thisSession : .otherSession(owner)
     }
 
+    /// True when `record` says a session among `ancestors` booted the device, whatever has happened to it since.
+    public static func bootedBy(_ record: BootRecord?, ancestors: [ProcessIdentity]) -> Bool {
+        guard let owner = record?.owner else { return false }
+        return ancestors.contains { $0.isSameProcess(as: owner) }
+    }
+
     /// Why `name` stays running, for the line `session stop --shutdown` prints.
     public func leftRunning(_ name: String) -> String? {
         switch self {

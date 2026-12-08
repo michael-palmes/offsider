@@ -113,6 +113,17 @@ Text output (`--summary` and `--format text`) saves bytes in four ways; JSON and
 
 `--max-bytes <n>` cuts text output at whole lines (UTF-8 bytes, newline included) so it fits `n` bytes, always keeping the header and the first node, and ends with `# truncated: 87 more nodes past the 16384-byte budget; pass --max-bytes 0 for all, or narrow with --actionable`. `--summary` defaults to 16384 bytes, `--max-bytes 0` lifts the limit, plain `--format text` has none unless asked, and with JSON or ndjson `--max-bytes` is a usage error (exit 64), as is a value from 1 to 511. When the Android device stops listing nodes at its own limit, text output ends with `# the device stopped listing nodes at its limit; this tree is incomplete`.
 
+## Find one element
+
+To check one element, `describe-ui --find` with `--id`, `--label`, `--label-contains` or `--value` (repeatable, narrowed by `--element-type`, `--enabled` or `--disabled`) prints only the matches, in tree order, as the summary writes them, then `off screen` or what covers the element:
+
+```text
+button "Save" id=save (16,700 370x44) disabled
+button "Save for later" id=save-later (16,1200 370x44) off screen
+```
+
+It lists every match, on screen or not, up to 20, then `# and 3 more; narrow with --element-type or --id`. `--json` prints one line, `{"ok":true,"selector":"--label-contains 'Save'","count":2,"elements":[...]}`, each element with `role`, `id`, `label`, `value`, `enabled`, `onScreen`, `coveredBy` and `frame`. Values are masked and redacted as in the summary, a selector never matches through a mask, and the read checks the front app as every other read does. No match exits 2 `selector_not_found` and names the nearest elements. `--find` does not mix with `--summary`, `--format`, `--compact`, `--diff`, `--point`, `--has-value` or `--allow-offscreen`.
+
 ## What counts as on screen
 
 One rule decides what is on screen for `describe-ui --on-screen` (and `--summary`), `wait`, `assert`, `--verify-id` and selector `tap`, `--topmost` included: an element is on screen when its frame meets the screen by at least 1 point on both axes, its scroll view shows at least 8 points of it (less for a smaller element), no full-screen page is drawn over its screen, and a touch at its activation point (its centre, or the middle of the part that shows) reaches it or something inside it. Offsider judges the touch as `tap` judges its target before sending anything:

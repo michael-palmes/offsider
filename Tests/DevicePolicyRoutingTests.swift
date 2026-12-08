@@ -160,7 +160,7 @@ struct DevicePolicyRoutingTests {
         struct Unreadable: Error {}
         let unreadable = await #expect(throws: CLIError.self) { try await DeviceRouter.requireEmulator("emulator-5554") { _ in throw Unreadable() } }
         #expect(unreadable?.reason == .deviceListFailed)
-        #expect(unreadable?.hint == "ADB_MDNS=0 adb start-server")
+        #expect(unreadable?.hint == "offsider doctor --fix")
         #expect(unreadable?.userFacingDescription.contains("cannot confirm emulator-5554 is an emulator") == true)
 
         let usb = await #expect(throws: CLIError.self) { try await DeviceRouter.requireEmulator("emulator-5554") { _ in true } }
@@ -237,7 +237,7 @@ struct DoctorDevicePolicyTests {
         let unreadable = await Doctor.emulatorSerialReport("emulator-5554", source: .option) { _ in throw Unreadable() }
         #expect(unreadable?.checks.map(\.id) == [.devicePolicy])
         #expect(unreadable?.checks.first?.status == .fail)
-        #expect(unreadable?.checks.first?.hint == "ADB_MDNS=0 adb start-server")
+        #expect(unreadable?.checks.first?.hint == "offsider doctor --fix")
         let usb = await Doctor.emulatorSerialReport("emulator-5554", source: .option) { _ in true }
         #expect(usb?.checks.first?.detail.contains("reporting an emulator's serial") == true)
         #expect(await Doctor.emulatorSerialReport("emulator-5554", source: .option) { _ in false } == nil)

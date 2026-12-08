@@ -95,6 +95,7 @@ struct DoctorReportTests {
             "simulator.hid-transport",
             "simulator.accessibility",
             "simulator.crash-loop",
+            "simulator.slowdown",
             "android.sdk",
             "android.adb",
             "android.adb-server",
@@ -105,6 +106,7 @@ struct DoctorReportTests {
             "android-device.state",
             "android-device.image",
             "android-device.memory",
+            "android-device.host-memory",
             "android-device.screen",
             "android-device.lock",
             "android-device.stay-awake",
@@ -153,15 +155,16 @@ struct DoctorReportTests {
             "unattended.keychain",
             "unattended.logins",
             "unattended.device",
+            "unattended.lease",
             "unattended.wait-lock",
             "unattended.variable",
             "unattended.guard",
             "unattended.prompts",
             "unattended.auto-mode",
         ])
-        #expect(DoctorCheckID.allCases.filter(\.isPerSimulator).count == 8)
+        #expect(DoctorCheckID.allCases.filter(\.isPerSimulator).count == 9)
         #expect(DoctorCheckID.allCases.filter(\.isAndroidHost).count == 7)
-        #expect(DoctorCheckID.allCases.filter(\.isPerAndroidDevice).count == 14)
+        #expect(DoctorCheckID.allCases.filter(\.isPerAndroidDevice).count == 15)
     }
 
     @Test("an iOS report encodes device and android as null")

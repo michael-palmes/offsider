@@ -318,7 +318,7 @@ public struct AuditTrail: Sendable {
             reason=\(record.reason ?? "-", privacy: .public) refusal=\(record.refusal ?? "-", privacy: .public) testDevice=\(record.testDevice, privacy: .public) \
             managed=\(record.managed, privacy: .public) ms=\(record.milliseconds.map { String($0) } ?? "-", privacy: .public) \
             expires=\(record.expires.map(ProcessStamp.timestamp) ?? "-", privacy: .public) pins=\(record.pins.map { String($0) } ?? "-", privacy: .public) \
-            version=\(record.version, privacy: .public) session=\(session, privacy: .public)
+            failureScreenshot=\(record.failureScreenshot, privacy: .public) version=\(record.version, privacy: .public) session=\(session, privacy: .public)
             """
         )
     }
@@ -387,6 +387,14 @@ public final class CommandAudit: @unchecked Sendable {
             guard !finished, let found = index(platform, key) else { return }
             entries[found].event.outcome = outcome
             entries[found].marked = true
+        }
+    }
+
+    /// `--screenshot-on-fail` captured the screen of the physical devices this command reached.
+    public func noteFailureScreenshot() {
+        lock.withLock {
+            guard !finished else { return }
+            for index in entries.indices { entries[index].event.failureScreenshot = true }
         }
     }
 

@@ -67,7 +67,7 @@ struct UnlockCodeCommand: AsyncParsableCommand {
             let code = try await Self.confirmedStandardInput(name: name, device: device)
             report = try Self.result(.set, device: device, name: name, json: json, store: store, ledger: UnlockAttemptLedger()) { code }
         } else if parsed == .set {
-            try PersonPresence.requireTerminal(instead: "Ask the user to run `offsider unlock-code set --device \(device)` in their own terminal.")
+            try PersonPresence.requireTerminal(instead: "Ask the user to run `\(Self.setCommand(device))` in their own terminal.", ask: PersonAsk.runInTerminal(Self.setCommand(device)))
             report = try TerminalPrompt.run(cancelled: PromptScreen.cancelledNothingSaved) { prompt in
                 try Self.result(.set, device: device, name: name, json: json, store: store, ledger: UnlockAttemptLedger()) {
                     try Self.ask(prompt, name: name)
@@ -83,9 +83,13 @@ struct UnlockCodeCommand: AsyncParsableCommand {
         DevicePersonView.emit(report.text, json: json, person: report.person.blocks, notices: notices, console: console)
     }
 
+    static func setCommand(_ device: String) -> String {
+        "offsider unlock-code set --device \(VerifyOutput.shellWord(device))"
+    }
+
     /// `op read ... | unlock-code set --stdin`: the code comes from the pipe, and a person confirms on `/dev/tty` and with Touch ID or the password.
     static func confirmedStandardInput(name: String, device: String) async throws -> UnlockCode {
-        try PersonPresence.requireControllingTerminal(instead: "Ask the user to run `offsider unlock-code set --device \(device)` in their own terminal.")
+        try PersonPresence.requireControllingTerminal(instead: "Ask the user to run `\(setCommand(device))` in their own terminal.", ask: PersonAsk.runInTerminal(setCommand(device)))
         let code = try readFromStandardInput()
         try TerminalPrompt.run(cancelled: PromptScreen.cancelledNothingSaved, instead: "Run unlock-code set in your own terminal.") { prompt in
             guard try prompt.choose(Self.pipedTitle(name: name), options: Self.pipedOptions) == 0 else { throw PromptCancelled() }

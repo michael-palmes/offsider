@@ -37,6 +37,7 @@ import { SearchableTestScreen } from './SearchableTestScreen';
 import { SheetTestScreen } from './SheetTestScreen';
 import { SignUpScreen } from './SignUpScreen';
 import { SliderValueTestScreen } from './SliderValueTestScreen';
+import { SlideInTestScreen } from './SlideInTestScreen';
 import { OwnCoverTestScreen } from './OwnCoverTestScreen';
 import { PageOverTestScreen } from './PageOverTestScreen';
 import { StackTestScreen } from './StackTestScreen';
@@ -99,6 +100,7 @@ export const screens: Record<RouteId, ComponentType> = {
   'live-ticker': LiveTickerTestScreen,
   'live-chart': LiveChartTestScreen,
   'late-draw': LateDrawTestScreen,
+  'slide-in': SlideInTestScreen,
   'drawer-test': DrawerTestScreen,
   'tab-bar-test': TabBarTestScreen,
   'cover-test': CoverTestScreen,

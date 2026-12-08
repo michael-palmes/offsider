@@ -11,6 +11,12 @@ public enum PersonAsk {
     public static let solveTurnstile = "Can you solve the Turnstile challenge on \(devicePlaceholder)?"
     public static let finishTurnstile = "Can you finish the Turnstile check on \(devicePlaceholder)?"
 
+    /// The ask for a step only a person at their own terminal takes: `command` in full, else the step in plain words.
+    public static func runInTerminal(_ command: String?) -> String {
+        guard let command, !command.trimmingCharacters(in: .whitespaces).isEmpty else { return "Can you run this Offsider step again in your own terminal?" }
+        return "Can you run `\(command)` in your own terminal?"
+    }
+
     /// `ask` naming the device by its name, else its id, else in plain words. A name can come from the device, so it is cleaned and capped.
     public static func filled(_ ask: String, name: String?, id: String?) -> String {
         let known = [name, id].lazy
