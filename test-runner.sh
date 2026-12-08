@@ -221,7 +221,7 @@ All modes:
 Simulator (--simulator, --rn-ios, --foldable):
   OFFSIDER_E2E_REBOOT_MINUTES  Minutes of suites before a simulator this run booted is booted afresh, between
                             suites and behind the same load wait (default off; 60 suits a run of hours). While
-                            set, a suite that fails on one is run once more on a fresh boot and listed as
+                            on, a suite that fails on one is run once more on a fresh boot and listed as
                             retried. A simulator that was already running is never rebooted or retried
   OFFSIDER_SIMULATOR_NAME   Exact name of the simulator to test on (default: a stock iPhone on the Xcode's iOS major, booted first)
   SIMULATOR_UDID            UDID of the simulator to test on (overrides OFFSIDER_SIMULATOR_NAME)

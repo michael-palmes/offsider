@@ -14,7 +14,8 @@ struct TestRunnerRebootDefaultTests {
         for value in defaults {
             #expect(value.isEmpty || Int(value) == 0, "the timed reboot must stay off by default; the default is \(value)")
         }
-        let assignments = source.matches(of: #/(?m)^\s*E2E_REBOOT_MINUTES=(.*)$/#).map { String($0.1) }
+        let assignments = source.matches(of: #/(?m)^\s*(?:(?:export|declare|local|readonly|typeset)(?:\s+-\w+)*\s+)?E2E_REBOOT_MINUTES=(.*)$/#).map { String($0.1) }
+        #expect(!assignments.isEmpty, "found no assignment of E2E_REBOOT_MINUTES in test-runner.sh")
         #expect(assignments.allSatisfy { $0.contains("OFFSIDER_E2E_REBOOT_MINUTES") || $0.contains("10#$E2E_REBOOT_MINUTES") }, "only the person's value may set the reboot minutes: \(assignments)")
     }
 
