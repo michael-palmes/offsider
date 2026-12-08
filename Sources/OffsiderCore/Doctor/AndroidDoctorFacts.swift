@@ -183,6 +183,8 @@ public struct AndroidDeviceFacts: Equatable, Sendable {
     public var model: String?
     /// Screen, lock screen and stay awake; nil when they could not be read.
     public var awake: AwakeReading?
+    /// The emulator process's `phys_footprint` on the Mac; nil for a phone or when it could not be read.
+    public var emulatorFootprintBytes: UInt64?
     /// `adb_allowed_connection_time` as read, where `null` is the 7-day default; phones only.
     public var adbAuthorisationTimeout: String?
     /// A phone's battery percentage and temperature in tenths of a degree Celsius, from `dumpsys battery`; doctor reads them on phones only.
