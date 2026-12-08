@@ -4,13 +4,13 @@ description: Provides Offsider CLI guidance for automating iOS and Android simul
 ---
 # Offsider
 
-Offsider drives iOS Simulators, Android Emulators, USB phones and iPads on this Mac: it reads the accessibility tree, then taps, types, swipes and captures. `offsider guide <topic>` prints each topic below; read one first.
+Offsider drives iOS Simulators, Android Emulators, USB phones and iPads: it reads the accessibility tree, then taps, types, swipes and captures. `offsider guide <topic>` prints each topic below; read one first.
 
 ## Every session
 
 1. `offsider devices` finds it: simulators, iPhones and iPads by UDID, emulators and Android phones by serial, shut-down AVDs by name; `--json` adds `kind` and `connection` (`guide android`). Add a `physical` one: `offsider devices add --plan --json` has the user's command. Drive an added test device freely (ask if several); any other only when they name it, in words (`guide ios-device`).
 2. Boot with `offsider boot <AVD, simulator name or UDID>` (`--headless` hides an emulator): it waits and prints the ID. Never run `emulator -port` or `-grpc`.
-3. Run `offsider doctor --device <DEVICE_ID> --json` first and when input is ignored: 3 means warnings and 4 means failures; follow each `hint` (`guide errors`). Before a run alone: `doctor --unattended`.
+3. Run `offsider doctor --device <DEVICE_ID> --json` first and when input is ignored: 3 means warnings and 4 means failures; follow each `hint` (`guide errors`).
 4. One plain `offsider` call per Bash call, with `--device <DEVICE_ID>`: no raw `adb` or `devicectl` (they prompt even in Auto), `cd`, exports, pipes or wrappers (`guide auto-mode`).
 5. If the repository has an `OFFSIDER.md`, read `offsider guide --project .` first.
 
@@ -54,7 +54,7 @@ Input commands take `--json` (`guide verify`); a failure prints `exitCode` and `
 
 ## Commands
 
-`doctor`, `init`, `guide`, `boot`, `shutdown`, `devices` (`add`, `remove`, `status`), `describe-ui`, `tap`, `turnstile`, `login`, `credential`, `guard`, `slider`, `swipe`, `drag`, `gesture`, `touch`, `type`, `button`, `key`, `key-sequence`, `key-combo`, `keyboard`, `wait`, `assert`, `batch`, `run`, `screenshot`, `logs`, `notifications`, `device-settings`, `appearance`, `content-size`, `permission`, `alert`, `app`, `status-bar`, `biometric`, `stay-awake`, `airplane`, `screen-reader`, `wake`, `sleep`, `unlock-code`, `lease`, `orientation`, `displays`, `posture`, `shake`, `rn` (`prepare`, `open`, `logbox`, `devmenu`, `tools off`), `record-video`, `stream-video`, `runner`, `session`, `xcode`. `<command> --help` lists every option.
+`doctor`, `init`, `guide`, `boot`, `shutdown`, `devices` (`add`, `remove`, `status`), `describe-ui`, `tap`, `turnstile`, `login`, `credential`, `guard`, `slider`, `swipe`, `drag`, `gesture`, `touch`, `type`, `button`, `key`, `key-sequence`, `key-combo`, `keyboard`, `wait`, `assert`, `batch`, `run`, `screenshot`, `logs`, `notifications`, `device-settings`, `appearance`, `content-size`, `permission`, `alert`, `app`, `status-bar`, `biometric`, `stay-awake`, `airplane`, `screen-reader`, `wake`, `sleep`, `unlock-code`, `lease`, `orientation`, `displays`, `posture`, `shake`, `rn` (`prepare`, `open`, `logbox`, `devmenu`, `tools off`), `record-video`, `stream-video`, `runner`, `session`, `xcode`.
 
 ## Topics
 
@@ -78,6 +78,7 @@ Input commands take `--json` (`guide verify`); a failure prints `exitCode` and `
 | `apps` | You read, launch, stop, link to, install or message an app |
 | `migrate` | You know idb, Maestro or agent-device and want the Offsider equivalent |
 | `auto-mode` | You run under Auto mode or unattended, or a call was blocked |
+| `long-runs` | You test for hours with nobody at the Mac |
 | `explore` | You hunt bugs unattended |
 
 ## Before finishing

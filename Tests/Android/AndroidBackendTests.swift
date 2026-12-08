@@ -222,6 +222,6 @@ struct AndroidDisplayProbeFailureTests {
         ))
         let backend = try AndroidBackendTests.backend(server)
         let error = await #expect(throws: AndroidError.self) { try await backend.screenInfo(for: AndroidBackendTests.device) }
-        #expect(error?.message == "Could not read the display size and rotation of emulator-5556 (cmd: Can't find service: window). Check it with `adb -s emulator-5556 shell dumpsys input`.")
+        #expect(error?.message == "Could not read the display size and rotation of emulator-5556 (cmd: Can't find service: window). Check the device with `offsider doctor --device emulator-5556`.")
     }
 }

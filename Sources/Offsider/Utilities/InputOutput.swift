@@ -10,6 +10,7 @@ final class InputDetails: @unchecked Sendable {
     var holdMs: Int?
     var screenshots: [HeldScreenshot] = []
     var dryRun = false
+    var guardHit: GuardVerdict?
     var tried: [String] = []
     var worked: String?
 }
@@ -34,7 +35,7 @@ enum InputOutput {
             InputReport(
                 command: command, target: target, dispatched: DispatchTracker.current.state,
                 point: details.point, percent: details.percent, value: details.value,
-                holdMs: details.holdMs, screenshots: details.screenshots, dryRun: details.dryRun,
+                holdMs: details.holdMs, screenshots: details.screenshots, dryRun: details.dryRun, guardHit: details.guardHit,
                 tried: details.tried, worked: details.worked,
                 elapsed: ProcessInfo.processInfo.systemUptime - startedAt, error: error
             )

@@ -254,11 +254,18 @@ struct Tap: AsyncParsableCommand, VerifiableCommand {
         if dryRun {
             details?.dryRun = true
             let guarded = try await AppGuard.preview(at: UIPoint(x: resolution.point.x, y: resolution.point.y), backend: backend, device: device)
+            details?.guardHit = guarded?.verdict
+            if var refusal = guarded?.refusal {
+                refusal.queuesPersonStep = false
+                throw refusal
+            }
+            let at = VerifyOutput.pointDescription(x: resolution.point.x, y: resolution.point.y)
             Console.current.show(InputPersonView.receipt(
                 "Would tap \(verifyTarget)",
-                aside: VerifyOutput.pointDescription(x: resolution.point.x, y: resolution.point.y),
-                details: ["Nothing was sent"] + (guarded.map { [$0] } ?? []),
-                agent: "✓ Dry run: a tap on \(verifyTarget) at \(VerifyOutput.pointDescription(x: resolution.point.x, y: resolution.point.y)) would reach it. \(guarded.map { $0 + " " } ?? "")Nothing was sent.\n"
+                aside: at,
+                details: ["Nothing was sent"] + (guarded.map { [$0.text] } ?? []),
+                agent: guarded.map { "! Dry run: a tap on \(verifyTarget) at \(at) would meet a guard. \($0.text) Nothing was sent.\n" }
+                    ?? "✓ Dry run: a tap on \(verifyTarget) at \(at) would reach it. Nothing was sent.\n"
             ))
             return
         }
