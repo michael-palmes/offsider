@@ -425,7 +425,11 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     }
 
     static func uiautomatorNoWindow(_ serial: String) -> AndroidError {
-        AndroidError(.uiautomatorNoWindow, "uiautomator found no window on \(serial). Unlock the emulator and bring an app to the front.")
+        AndroidError(.uiautomatorNoWindow, "uiautomator found no window on \(serial). \(bringAppForward(serial))")
+    }
+
+    static func bringAppForward(_ serial: String) -> String {
+        "Unlock the \(DeviceID(rawValue: serial, platform: .android).isPhysicalAndroidDevice ? "phone" : "emulator") and bring an app to the front."
     }
 
     static func uiautomatorFailed(_ serial: String, detail: String) -> AndroidError {
@@ -553,7 +557,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     }
 
     static func noWindow(_ serial: String) -> AndroidError {
-        AndroidError(.noWindow, "Offsider found no window on \(serial). Unlock the emulator and bring an app to the front.")
+        AndroidError(.noWindow, "Offsider found no window on \(serial). \(bringAppForward(serial))")
     }
 
     static func noFocusedField(_ serial: String) -> AndroidError {
