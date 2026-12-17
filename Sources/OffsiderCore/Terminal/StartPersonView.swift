@@ -114,7 +114,7 @@ public enum StartPersonView {
         ]
         var rows = timeline.shownEntries.map { entry -> Table.Row in
             let notes = timeline.notes(for: entry)
-            let result = entry.exit == 0 ? (entry.file ?? "ok") : (["exit \(entry.exit)"] + [entry.reason, entry.file].compactMap { $0 }).joined(separator: " ")
+            let result = entry.exit == 0 ? (entry.file ?? RunTimeline.okText(for: entry)) : (["exit \(entry.exit)"] + [entry.reason, entry.file].compactMap { $0 }).joined(separator: " ")
             return Table.Row([
                 Table.Cell(entry.n.map(RunFolder.numberText) ?? "----"),
                 Table.Cell(RunClock.clock(entry.time, separator: ":", timeZone: timeZone)),

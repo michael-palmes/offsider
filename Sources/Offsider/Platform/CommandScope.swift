@@ -1,4 +1,5 @@
 import Foundation
+import OffsiderAndroid
 import OffsiderCore
 
 /// The backends one command built; each is closed once when the command ends, after success or failure.
@@ -180,6 +181,7 @@ final class CommandScope {
             let recorded = EvidenceRecorder.current.finishAll(exit: status.exit, reason: status.reason, ask: ask)
             let queues = (((error as? ReportedFailure)?.underlying ?? error) as? CLIError)?.queuesPersonStep ?? true
             if let ask, !recorded, queues { PersonStepQueue.current.record(ask: ask, exit: status.exit, reason: status.reason, device: routes.last?.device) }
+            if let gone = goneDevice(after: error, reason: status.reason) { PersonStepQueue.current.recordDeviceLeft(gone, reason: status.reason) }
             finishAudit(exit: status.exit, reason: status.reason)
             let error = await screenHint(for: error)
             await commitTreeCache(failed: true)
@@ -188,10 +190,18 @@ final class CommandScope {
             throw error
         }
         EvidenceRecorder.current.finishAll(exit: 0, reason: nil)
+        PersonStepQueue.current.recordDevicesBack(routes.reduce(into: []) { if !$0.contains(RunDevice($1.device)) { $0.append(RunDevice($1.device)) } })
         finishAudit(exit: 0, reason: nil)
         await commitTreeCache()
         await closeAll()
         claims.releaseAll()
+    }
+
+    /// The device a failure says has gone (not listed, not wired, or offline in adb): the routed one, else the one the command named; nil for any other failure.
+    func goneDevice(after error: any Error, reason: String?, named: String? = ErrorReporter.context.device) -> RunDevice? {
+        let underlying = (error as? ReportedFailure)?.underlying ?? error
+        guard RunDeviceDrop.isDrop(reason: reason, offline: (underlying as? AndroidError)?.kind == .deviceOffline) else { return nil }
+        return routes.last.map { RunDevice($0.device) } ?? named.flatMap(RunDeviceArgument.parsed)
     }
 
     /// Also after a failure: a failed input command may still have dispatched, unless the tracker saw nothing sent.

@@ -25,8 +25,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `doctor --unattended --device <id>` (repeatable) checks only the devices a run will use, and `unattended.lease` checks each one's lease lasts the window: one that ends inside it fails with the `offsider lease set --ttl` command that covers it, unless `OFFSIDER_LEASE` names its label, since commands under that label now renew it.
 - `run stop --all`, with `--summary` or `--json`, lists every entry of the run.
 - `disk_full`: a screenshot or run file is refused when its disk has under 2 GB free, and a device lock on a full disk says so instead of a raw error.
+- `run status --morning` (and `--json`): one short screen per run for the person who comes back to it, with each step waiting for them in full, devices that left and came back, failures by reason and idle devices, then the command that lists every entry. No typed value, label or file name reaches it.
+- A run device that drops off (`device_not_found`, `device_not_wired`, or offline in adb) adds one `device_left` line to its run's manifest, and its next working command adds `device_back`. Nothing new runs in the background, and a command that works only looks for a marker.
 
 ### Changed
+
+- `notifications --wait --timeout` now takes up to 3600 s, for a slow push in a long run; `--deadline` still ends it sooner.
+- A step waiting for a person on a device with a run of its own now records into that run; before, it reached only a run with no `--device`.
 
 - An empty accessibility tree with the app running, or accessibility automation that could not be restored, now says to reboot the simulator once, naming both commands. When it fails again on a later boot within the hour, it says another reboot will not fix it and names `offsider doctor --device <udid>` (doctor itself points at its other simulator checks, then a person); under `OFFSIDER_UNATTENDED` that second failure is `person_required`, with the doctor step in `ask`.
 - A selector `wait` for an element to show now passes only once the element holds still: it reads again 100 ms after the read that found it and passes when both agree within 1 pt (a frame that only grows or shrinks counts as still). A page that slides in well after the tap that asked for it was met mid-slide, so the next tap went to where the element had been. It costs one read on a still screen; one that keeps moving times out with `on screen but still moving`, naming `--no-settle`. `--timeout 0` still answers on its one read, and `--gone` is unchanged.
