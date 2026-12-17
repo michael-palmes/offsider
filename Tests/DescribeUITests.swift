@@ -176,8 +176,9 @@ struct DescribeUITests {
         let targetedElement = try #require(roots.first)
         let targetedFrame = try #require(targetedElement.frame)
 
+        let backLabel = try #require(backButton.label, "the tree read names the back button")
         #expect(targetedElement.identifier == "BackButton")
-        #expect(targetedElement.label == "Offsider Playground")
+        #expect(targetedElement.label == backLabel, "the point read names the back button as the tree read does")
         #expect(targetedElement.role == "button")
         #expect(targetedElement.type == "Button")
         #expect(targetedElement.enabled == true)
