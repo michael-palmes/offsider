@@ -463,9 +463,8 @@ enum RunRegistry {
             try refuseDevices(device.map { [$0] } ?? [], under: path)
             let folder = RunFolder(path: path)
             guard dir.map({ $0 == path }) ?? true, try folderState(folder) != nil else { return [] }
-            let ended = try timeline(ending: folder, at: environment.now(), again: "offsider run stop --summary")
-            forgetDrops(in: path, environment: environment)
-            return [ended]
+            defer { forgetDrops(in: path, environment: environment) }
+            return [try timeline(ending: folder, at: environment.now(), again: "offsider run stop --summary")]
         case .none:
             let records = try sessionRecords(of: environment).filter { record in
                 (dir.map { record.dir == $0 } ?? true) && (device.map { record.deviceList.contains($0) } ?? true)
@@ -730,8 +729,8 @@ enum RunRegistry {
         switch refusal {
         case nil: return nil
         case .writableByOthers: return "Other users can write to this folder, so its manifest was not read: run `chmod go-w \(VerifyOutput.shellWord(dir))`\(then.map { ", then `\($0)`" } ?? "")."
-        case .link: return "This folder or its manifest is a link, so its manifest was not read: start the run in the real folder."
-        case .notYours: return "This folder or its manifest is not yours alone, so its manifest was not read."
+        case .link: return "This folder or its manifest is a link, so its manifest was not read: use the real folder."
+        case .notYours: return "This folder or its manifest is not yours alone, so its manifest was not read: use a folder of your own."
         }
     }
 
