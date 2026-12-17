@@ -265,7 +265,7 @@ public enum AppReport {
         guard let ready else { return OrderedJSON.object(members).rendered(compact: true) }
         members.append(("ready", .object([("id", .string(ready.id)), ("met", .bool(ready.met)), ("milliseconds", .integer(ready.milliseconds))])))
         members.append(("error", ready.error.map(\.jsonValue) ?? .null))
-        return UntrustedPaths.marked(.object(members), UntrustedPaths.under("error", UntrustedPaths.errorFields)).rendered(compact: true)
+        return UntrustedPaths.marked(.object(members), UntrustedPaths.under("error", UntrustedPaths.waitErrorFields)).rendered(compact: true)
     }
 
     public static func stop(_ stop: AppStop, on device: DeviceID) -> String {
