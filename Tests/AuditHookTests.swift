@@ -405,6 +405,20 @@ struct AuditCoverageTests {
         #expect(direct.count >= 5 && AuditCoverage.readOnlyFiles.isSubset(of: direct))
     }
 
+    @Test("every command that takes --screenshot-on-fail is routed, so its capture marks the record the gate opened")
+    func failureScreenshotCommandsAreRouted() {
+        func leaves(_ commands: [any ParsableCommand.Type]) -> [any ParsableCommand.Type] {
+            commands.flatMap { $0.configuration.subcommands.isEmpty ? [$0] : leaves($0.configuration.subcommands) }
+        }
+        let capturing = leaves(OffsiderCommand.configuration.subcommands)
+            .filter { OffsiderCommand.helpMessage(for: $0, includeHidden: true, columns: 400).contains("--screenshot-on-fail") }
+            .map { CommandPath.of($0) }
+        #expect(Set(["tap", "wait", "assert"]).isSubset(of: capturing))
+        for path in capturing {
+            #expect(AuditCoverage.table[path] == .routed, "\(path) takes --screenshot-on-fail but does not reach devices through the gate")
+        }
+    }
+
     @Test("the commands that note their own records are the ones whose files do")
     func ownCommandsRecord() throws {
         let files = ["doctor": "Doctor.swift", "unlock-code": "UnlockCode.swift", "runner stop": "Runner.swift", "session stop": "Session.swift",

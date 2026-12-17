@@ -41,6 +41,15 @@ public enum ProjectGuide {
         throw Failure.notFound(start: start, stop: directory)
     }
 
+    /// The file at `path` itself, read as a found file is: within its own folder.
+    public static func read(file path: String, fileManager: FileManager = .default) throws -> Found {
+        let expanded = (path as NSString).expandingTildeInPath
+        let absolute = expanded.hasPrefix("/") ? expanded : (fileManager.currentDirectoryPath as NSString).appendingPathComponent(expanded)
+        let standard = URL(fileURLWithPath: absolute).standardizedFileURL.path
+        guard fileManager.fileExists(atPath: standard) else { throw Failure.missingPath(standard) }
+        return try read(standard, within: (standard as NSString).deletingLastPathComponent, fileManager: fileManager)
+    }
+
     /// A regular file of at most 256 KiB of UTF-8; a symlink is followed only when it stays under `root`.
     static func read(_ path: String, within root: String, fileManager: FileManager) throws -> Found {
         let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path

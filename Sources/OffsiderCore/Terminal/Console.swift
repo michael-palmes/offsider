@@ -62,6 +62,9 @@ public final class Console: @unchecked Sendable {
         self.write = write
     }
 
+    /// The process's own stdout and stderr, not a test's fixed channels.
+    public var isLive: Bool { fixed == nil }
+
     /// stdout's reader; the live console reads the profile on every call, so a test's profile override applies.
     public var out: Channel { fixed?.out ?? Self.channel(.out) }
     /// stderr's reader: a person only when `ErrorAudience` says so, and never under `--json`.
@@ -79,6 +82,7 @@ public final class Console: @unchecked Sendable {
         } + page.notices
         if err.profile == .agent {
             let lines = lock.withLock { notices.map(AgentRenderer.notice).filter { !$0.isEmpty && said.insert($0).inserted } }
+            if fixed == nil { lines.forEach(JSONEnvelope.shared.note) }
             emit(.err, lines.joined())
             return
         }
@@ -158,7 +162,10 @@ public final class Console: @unchecked Sendable {
         let err = self.err
         guard err.profile == .person else {
             let line = AgentRenderer.notice(notice)
-            if !line.isEmpty, lock.withLock({ said.insert(line).inserted }) { emit(.err, line) }
+            if !line.isEmpty, lock.withLock({ said.insert(line).inserted }) {
+                if fixed == nil { JSONEnvelope.shared.note(line) }
+                emit(.err, line)
+            }
             return
         }
         guard !notice.personOnly || out.profile == .person, lock.withLock({ seen.insert(notice).inserted }) else { return }
@@ -192,6 +199,7 @@ public final class Console: @unchecked Sendable {
 
     private func emit(_ stream: Stream, _ text: String) {
         guard !text.isEmpty else { return }
+        let text = stream == .out && fixed == nil ? JSONEnvelope.shared.stamp(text) : text
         lock.withLock {
             clearSpinner()
             write(stream, text)

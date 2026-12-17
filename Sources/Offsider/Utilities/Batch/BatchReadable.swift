@@ -71,7 +71,7 @@ extension Wait: BatchReadable {
         // A cached read dates its toasts from before the wait, which would make an old one look young enough to count.
         let source: TreeSource = toast == nil ? context.pollingTreeSource() : { try await context.accessibilityTree(forceRefresh: true) }
         let outcome = try await context.watchdog.guarding(bound: watchdogBound, of: context.device) {
-            try await evaluate(on: context.route, logger: logger, tree: source)
+            try await evaluate(on: context.route, logger: logger, tree: source, settles: !context.noSettle)
         }
         if !readsTree {
             // Time passed without a tree read, so the cached tree may be stale.

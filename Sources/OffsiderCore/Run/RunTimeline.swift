@@ -6,31 +6,65 @@ public struct RunTimeline: Equatable, Sendable {
     public let state: RunState
     public let entries: [RunManifestLine]
     public let unrecorded: [String]
+    /// The manifest was over `RunFolder.manifestReadLimit`, so only its first part was read.
+    public let manifestTruncated: Bool
+    /// How many of the latest entries and unrecorded files to list; nil lists them all (`--all`).
+    public var recent: Int?
 
-    public init(dir: String, state: RunState, entries: [RunManifestLine], unrecorded: [String]) {
+    /// `run stop --summary` lists this many of the latest entries unless `--all`, so a night's run does not flood an agent's context.
+    public static let recentDefault = 20
+
+    public init(dir: String, state: RunState, entries: [RunManifestLine], unrecorded: [String], manifestTruncated: Bool = false, recent: Int? = nil) {
         self.dir = dir
         self.state = state
         self.entries = entries
         self.unrecorded = unrecorded
+        self.manifestTruncated = manifestTruncated
+        self.recent = recent
     }
 
     public var files: Int { entries.filter { $0.file != nil }.count }
     public var failures: Int { entries.filter { $0.exit != 0 }.count }
 
-    /// `Run "PR 123" in /tmp/run, 14:01:07 to 14:32:50 (31 min 43 s)`, the entries, then `3 files, 1 failure, 0 unrecorded`.
+    /// The entries listed: the latest `recent`, or every one.
+    public var shownEntries: [RunManifestLine] { recent.map { Array(entries.suffix($0)) } ?? entries }
+    public var shownUnrecorded: [String] { recent.map { Array(unrecorded.suffix($0)) } ?? unrecorded }
+
+    /// What the list leaves out, with where to read it whole; nil when nothing is left out.
+    public var omitted: String? {
+        let entriesLeft = entries.count - shownEntries.count
+        let filesLeft = unrecorded.count - shownUnrecorded.count
+        guard entriesLeft > 0 || filesLeft > 0 else { return nil }
+        let left = [entriesLeft > 0 ? Self.count(entriesLeft, "earlier entry", plural: "earlier entries") : nil, filesLeft > 0 ? "\(filesLeft) more unrecorded" : nil].compactMap { $0 }
+        return "\(left.joined(separator: " and ")) not shown: every entry is in \((dir as NSString).appendingPathComponent(RunFolder.manifestName))."
+    }
+
+    /// Said when the manifest was cut short, since its later entries and the unrecorded check are missing.
+    public var truncationNote: String? {
+        manifestTruncated ? "The manifest is over \(RunFolder.manifestReadLimit >> 20) MB, so only its first part was read and unrecorded files were not checked." : nil
+    }
+
+    /// `Run "PR 123" in /tmp/run, 14:01:07 to 14:32:50 (31 min 43 s)`, the counts, then the latest entries and what was left out.
     public func text(now: Date, timeZone: TimeZone = .current) -> String {
         let end = state.stoppedAt ?? now
         let name = state.label.map { "Run \"\($0)\"" } ?? "Run"
         var lines = ["\(name) in \(dir)\(RunDevice.phrase(state.devices)), \(RunClock.clock(state.startedAt, separator: ":", timeZone: timeZone)) to \(RunClock.clock(end, separator: ":", timeZone: timeZone)) (\(RunClock.duration(from: state.startedAt, to: end)))"]
-        lines += entries.map { line(for: $0, timeZone: timeZone) }
-        lines += unrecorded.map { "\($0.prefix(3)) unrecorded \($0)" }
-        lines.append("\(Self.count(files, "file")), \(Self.count(failures, "failure")), \(unrecorded.count) unrecorded")
+        lines.append(countsLine)
+        if let omitted { lines.append(omitted) }
+        lines += shownEntries.map { line(for: $0, timeZone: timeZone) }
+        lines += shownUnrecorded.map { "\(RunFolder.numberPart(of: $0)) unrecorded \($0)" }
+        if let truncationNote { lines.append(truncationNote) }
         return lines.joined(separator: "\n")
+    }
+
+    /// `1802 entries, 1650 files, 3 failures, 0 unrecorded`.
+    public var countsLine: String {
+        "\(Self.count(entries.count, "entry", plural: "entries")), \(Self.count(files, "file")), \(Self.count(failures, "failure")), \(unrecorded.count) unrecorded"
     }
 
     /// `001 14:03:22 screenshot emulator-5554 ok 001-screenshot-14.03.22.png (masked 2)`, or `--- … exit 1 mask_unproven` for a failure without a file.
     func line(for entry: RunManifestLine, timeZone: TimeZone) -> String {
-        var parts = [entry.n.map { unsafe String(format: "%03d", $0) } ?? "---", RunClock.clock(entry.time, separator: ":", timeZone: timeZone)]
+        var parts = [entry.n.map(RunFolder.numberText) ?? "----", RunClock.clock(entry.time, separator: ":", timeZone: timeZone)]
         parts.append(entry.step.map { "\(entry.command) step \($0)" } ?? entry.command)
         if let device = entry.device { parts.append(device) }
         if entry.exit == 0 {
@@ -63,10 +97,11 @@ public struct RunTimeline: Equatable, Sendable {
         if let fields = entry.fields, !fields.isEmpty { notes.append(fields.map { "\($0.field) \($0.state == "filled" ? "filled" : "not filled")" }.joined(separator: ", ")) }
         if entry.command == "biometric", let action = entry.args?.lazy.compactMap(BiometricAction.parse).first { notes.append(action.rawValue) }
         if let enrolled = entry.enrolled { notes.append(enrolled ? "enrolled" : "not enrolled") }
+        if entry.event == RunManifestLine.resumedEvent { notes.append("taken over by a new session") }
         return notes
     }
 
-    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"files","failures","unrecorded":[…]}`.
+    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated"}`; `entries` and `unrecorded` hold the latest `recent`.
     public func jsonLine(timeZone: TimeZone = .current) -> String {
         OrderedJSON.object([
             ("version", .integer(1)),
@@ -75,10 +110,13 @@ public struct RunTimeline: Equatable, Sendable {
             ("devices", RunDevice.json(state.devices)),
             ("startedAt", .string(RunClock.iso(state.startedAt, timeZone: timeZone))),
             ("stoppedAt", .optional(state.stoppedAt) { .string(RunClock.iso($0, timeZone: timeZone)) }),
-            ("entries", .array(entries.map { $0.json(timeZone: timeZone) })),
+            ("entries", .array(shownEntries.map { $0.json(timeZone: timeZone) })),
+            ("entriesTotal", .integer(entries.count)),
             ("files", .integer(files)),
             ("failures", .integer(failures)),
-            ("unrecorded", .array(unrecorded.map(OrderedJSON.string))),
+            ("unrecorded", .array(shownUnrecorded.map(OrderedJSON.string))),
+            ("unrecordedTotal", .integer(unrecorded.count)),
+            ("manifestTruncated", .bool(manifestTruncated)),
         ]).rendered(compact: true)
     }
 
@@ -101,10 +139,12 @@ public struct RunStatusEntry: Equatable, Sendable {
     public let personSteps: Int
     /// Empty for a run that records every device no other run names.
     public let devices: [RunDevice]
+    /// Each device of a live run (for a run of every device, each its manifest names), with when anything last read or drove it.
+    public let activity: [RunDeviceActivity]
 
     public init(
         dir: String, label: String?, startedAt: Date, owner: ProcessIdentity?, files: Int, endedBy: String? = nil, expires: Date? = nil, personSteps: Int = 0,
-        devices: [RunDevice] = []
+        devices: [RunDevice] = [], activity: [RunDeviceActivity] = []
     ) {
         self.dir = dir
         self.label = label
@@ -115,6 +155,7 @@ public struct RunStatusEntry: Equatable, Sendable {
         self.expires = expires
         self.personSteps = personSteps
         self.devices = devices
+        self.activity = activity
     }
 
     func json(timeZone: TimeZone) -> OrderedJSON {
@@ -128,6 +169,7 @@ public struct RunStatusEntry: Equatable, Sendable {
             ("endedBy", .optional(endedBy, OrderedJSON.string)),
             ("expires", .optional(expires) { .string(RunClock.iso($0, timeZone: timeZone)) }),
             ("personSteps", .integer(personSteps)),
+            ("activity", .array(activity.map { $0.json(timeZone: timeZone) })),
         ])
     }
 
@@ -149,7 +191,8 @@ public struct RunStatusEntry: Equatable, Sendable {
         }
         let owner = self.owner.map { " (\($0.name) \($0.pid))" } ?? ""
         let until = expires.map { ", expires \(RunClock.iso($0, timeZone: timeZone))" } ?? ""
-        return "\(name) in \(dir)\(RunDevice.phrase(devices)) since \(RunClock.clock(startedAt, separator: ":", timeZone: timeZone)): \(RunTimeline.count(files, "file"))\(queued)\(owner)\(until)"
+        let idle = activity.isEmpty ? "" : "; " + activity.map(\.text).joined(separator: ", ")
+        return "\(name) in \(dir)\(RunDevice.phrase(devices)) since \(RunClock.clock(startedAt, separator: ":", timeZone: timeZone)): \(RunTimeline.count(files, "file"))\(queued)\(owner)\(until)\(idle)"
     }
 
     static func reason(_ endedBy: String) -> String {
@@ -161,9 +204,38 @@ public struct RunStatusEntry: Equatable, Sendable {
     }
 }
 
+/// When a run's device last had a capture or a command that read or drove it, and how long it has been idle since.
+public struct RunDeviceActivity: Equatable, Sendable {
+    public let device: RunDevice
+    /// Nil when nothing has touched it since its run started, as far as Offsider can tell.
+    public let lastActiveAt: Date?
+    public let idleSeconds: Int?
+
+    public init(device: RunDevice, lastActiveAt: Date?, now: Date) {
+        self.device = device
+        self.lastActiveAt = lastActiveAt
+        idleSeconds = lastActiveAt.map { max(0, Int(now.timeIntervalSince($0).rounded(.down))) }
+    }
+
+    /// `emulator-5554 idle 3 min 2 s`, or `emulator-5554 not used yet`.
+    var text: String {
+        guard let lastActiveAt, let idleSeconds else { return "\(device.id) not used yet" }
+        return "\(device.id) idle \(RunClock.duration(from: lastActiveAt, to: lastActiveAt.addingTimeInterval(TimeInterval(idleSeconds))))"
+    }
+
+    func json(timeZone: TimeZone) -> OrderedJSON {
+        .object([
+            ("id", .string(device.id)),
+            ("platform", .string(device.platform.rawValue)),
+            ("lastActiveAt", .optional(lastActiveAt) { .string(RunClock.iso($0, timeZone: timeZone)) }),
+            ("idleSeconds", .optional(idleSeconds, OrderedJSON.integer)),
+        ])
+    }
+}
+
 extension RunState {
     /// What `run start --json` prints: `{"version":1,"dir","label","startedAt","next","continued","masks":{…}}`.
-    public func startJSONLine(dir: String, continued: Bool, timeZone: TimeZone = .current) -> String {
+    public func startJSONLine(dir: String, continued: Bool, tookOver: Bool = false, timeZone: TimeZone = .current) -> String {
         OrderedJSON.object([
             ("version", .integer(1)),
             ("dir", .string(dir)),
@@ -177,8 +249,8 @@ extension RunState {
                 ("secure", .bool(masks.secure)),
                 ("emails", .bool(masks.emails)),
                 ("ids", .array(masks.ids.map(OrderedJSON.string))),
-            ])),
-        ]).rendered(compact: true)
+            ] + (masks.fileList.isEmpty ? [] : [("files", .array(masks.fileList.map(OrderedJSON.string)))]))),
+        ] + (tookOver ? [("tookOver", .bool(true))] : [])).rendered(compact: true)
     }
 
     /// `{"version":1,"active":false}`, for `run stop --json` when no run is active.

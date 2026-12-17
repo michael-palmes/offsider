@@ -148,7 +148,8 @@ struct AndroidBackendHelperTests {
         let rig = try HelperRig(device)
 
         let error = await #expect(throws: AndroidError.self) { try await rig.read() }
-        #expect(error?.message == "An earlier Offsider helper (pid 4242) still holds UiAutomation on emulator-5556. It exits within 10 s of losing its command; to free it now, run `adb -s emulator-5556 shell kill 4242`.")
+        #expect(error?.message.hasPrefix("An earlier Offsider helper (pid 4242) still holds UiAutomation on emulator-5556. It exits within 10 s of losing its command: run this again then.") == true)
+        #expect(error?.hint == "offsider session stop --device emulator-5556")
         #expect(rig.sleeps.total == .seconds(2))
         #expect(rig.device.kills.isEmpty)
         #expect(rig.startShells == 1)

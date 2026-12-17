@@ -65,8 +65,10 @@ struct WaitLockOption: ParsableArguments {
 }
 
 struct OptionalDeviceOption: ParsableArguments {
-    @Option(name: .customLong("device"), help: ArgumentHelp("Also check this device (default OFFSIDER_DEVICE).", valueName: "id"))
-    var explicitID: String?
+    @Option(name: .customLong("device"), help: ArgumentHelp("Also check this device (default OFFSIDER_DEVICE). With --unattended, check only these devices; repeatable.", valueName: "id"))
+    var explicitIDs: [String] = []
+
+    var explicitID: String? { explicitIDs.last }
 
     var id: String? { DeviceDefault.resolve(explicit: explicitID)?.id }
     var source: DeviceSource? { DeviceDefault.resolve(explicit: explicitID)?.source }

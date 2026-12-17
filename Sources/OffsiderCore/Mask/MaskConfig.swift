@@ -24,6 +24,17 @@ public struct MaskConfig: Equatable, Sendable {
 
     public var isEmpty: Bool { ids.isEmpty && labels.isEmpty && labelContains.isEmpty && valuePatterns.isEmpty && !emails }
 
+    /// Both files' masks, each entry once, in this file's order first.
+    public func union(_ other: MaskConfig) -> MaskConfig {
+        func merged(_ mine: [String], _ theirs: [String]) -> [String] {
+            theirs.reduce(into: mine) { if !$0.contains($1) { $0.append($1) } }
+        }
+        return MaskConfig(
+            ids: merged(ids, other.ids), labels: merged(labels, other.labels), labelContains: merged(labelContains, other.labelContains),
+            valuePatterns: merged(valuePatterns, other.valuePatterns), emails: emails || other.emails
+        )
+    }
+
     /// The screenshot masks the file asks for: value patterns paint as `--mask-text` does.
     public var plan: MaskPlan {
         MaskPlan(ids: ids, labels: labels, labelsContaining: labelContains, texts: valuePatterns, emails: emails)

@@ -719,10 +719,10 @@ struct WaitLoopTests {
     @Test("the report is one compact object with the unique match or null")
     func reportShape() {
         let missed = WaitReport(WaitOutcome(met: false, elapsed: 10.0004, reason: "not found")).jsonLine()
-        #expect(missed == #"{"met":false,"elapsedMs":10000,"reason":"not found","match":null,"matched":null,"nearest":[],"leaveOut":null,"sparse":false,"maskUnprovable":false}"#)
+        #expect(missed == #"{"ok":false,"met":false,"elapsedMs":10000,"reason":"not found","error":{"reason":"condition_not_met","message":"not found","hint":null,"dispatched":null,"candidates":[]},"match":null,"matched":null,"nearest":[],"leaveOut":null,"sparse":false,"maskUnprovable":false,"untrusted":["error.message"]}"#)
 
         let found = WaitReport(WaitOutcome(met: true, elapsed: 1.2, reason: "on screen", match: Self.save)).jsonLine()
-        #expect(found.hasPrefix(#"{"met":true,"elapsedMs":1200,"reason":"on screen","match":{"role":"button","id":"save","label":"Save","#))
+        #expect(found.hasPrefix(#"{"ok":true,"met":true,"elapsedMs":1200,"reason":"on screen","error":null,"match":{"role":"button","id":"save","label":"Save","#))
         #expect(!found.contains("children"))
     }
 }

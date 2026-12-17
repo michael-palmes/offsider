@@ -35,7 +35,13 @@ struct VerificationOptions: ParsableArguments {
     @Flag(name: .customLong("json"), help: "Print one JSON result to stdout; human text goes to stderr. With --verify, the verify report.")
     var json = false
 
+    @Flag(name: .customLong("screenshot-on-fail"), help: ArgumentHelp(FailureScreenshot.help + " Needs --verify."))
+    var screenshotOnFail = false
+
     func validate() throws {
+        if screenshotOnFail, !verify {
+            throw ValidationError("--screenshot-on-fail needs --verify.")
+        }
         if !verify, verifyTimeout != nil || retries != nil {
             throw ValidationError("--verify-timeout and --retries require --verify.")
         }

@@ -30,6 +30,8 @@ public struct CoverVerdict: Equatable, Sendable {
     public var screen: String?
     /// The hit-test found the target, and only another scroll view's or a footer's place in the tree raises the doubt.
     public var hitFoundTarget = false
+    /// For a bar group, the bar it draws at the point, the only part of its frame that takes touches.
+    public var barStrip: UIFrame?
 
     public init(cover: UINode, evidence: CoverEvidence, isConfident: Bool, screen: String? = nil) {
         self.cover = cover
@@ -52,6 +54,7 @@ public struct CoverVerdict: Equatable, Sendable {
 
     /// Where the cover takes touches.
     public var touchFrame: UIFrame? {
+        if let barStrip { return barStrip }
         guard evidence == .devMenuTouchArea else { return cover.frame }
         return KnownOverlays.devMenuButtonTouchFrame(of: cover)
     }
@@ -338,7 +341,9 @@ public enum CoverJudge {
 
         func verdict(_ node: UINode, _ evidence: CoverEvidence, confident: Bool) -> CoverVerdict {
             let screen = ground.tree.firstIndex(of: node).flatMap(stack.screenName(of:))
-            return CoverVerdict(cover: node, evidence: evidence, isConfident: confident, screen: screen)
+            var verdict = CoverVerdict(cover: node, evidence: evidence, isConfident: confident, screen: screen)
+            verdict.barStrip = BarGroup.strips(of: node, viewport: viewport)?.first { $0.contains(point) }
+            return verdict
         }
 
         private func isOwn(_ node: UINode) -> Bool {
@@ -441,6 +446,11 @@ public enum CoverJudge {
             return rootRoles.contains(placed.role) || placed.frame.map { CoverJudge.spans($0, viewport) } == true
         }
 
+        /// A bar group answered for a point between its bars, where it draws nothing: like the screen's root, it says nothing about the point.
+        private func isBarGroupGap(_ node: UINode) -> Bool {
+            BarGroup.strips(of: node, viewport: viewport).map { strips in !strips.contains { $0.contains(point) } } ?? false
+        }
+
         /// A hit on a scroll indicator, placed in the tree or lying along one of its scroll views.
         private func isIndicator(_ hit: UINode, placed: UINode?) -> Bool {
             guard let placed else { return ScrollIndicator.isIndicator(hit, alongAnyScrollViewIn: roots) }
@@ -475,11 +485,12 @@ public enum CoverJudge {
             if isIndicator(hit, placed: placed) {
                 return .undecided
             }
-            if isScreenRoot(hit, placed: placed) {
+            let barGap = isBarGroupGap(placed ?? hit)
+            if barGap || isScreenRoot(hit, placed: placed) {
                 if let page = pageOverTarget {
                     return .cover(cover(on: page), confident: true)
                 }
-                return controlOverPoint().map { .guess($0) } ?? (isUnexplainedScreenSizedAnswer(hit) ? .guess(hit) : .clear)
+                return controlOverPoint().map { .guess($0) } ?? (!barGap && isUnexplainedScreenSizedAnswer(hit) ? .guess(hit) : .clear)
             }
             if let label = hit.normalizedLabel, let frame = hit.frame {
                 // An ancestor of the target holds it, so it never covers it, whatever label it merges.

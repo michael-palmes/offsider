@@ -50,8 +50,8 @@ struct TapCover {
         let keyboardTouchAreas: [UIFrame]?
         /// Empty hosts of other processes' prompts.
         let promptHosts: [(index: Int, window: UINode)]
-        /// On a simulator, the app's own screen-sized views with an id or something telling in them, such as a splash, which only a hit-test can place over or under an element; each with its window.
-        let veils: [(node: UINode, window: Int?, isWindow: Bool)]
+        /// On a simulator, the app's own screen-sized views with an id or something telling in them, such as a splash, which only a hit-test can place over or under an element; each with its window, and the bars a bar group draws, the only part of it that may cover.
+        let veils: [(node: UINode, window: Int?, isWindow: Bool, barStrips: [UIFrame]?)]
         /// A keyboard is up, whose own windows are screen-sized too.
         let hasKeyboard: Bool
 
@@ -82,7 +82,7 @@ struct TapCover {
                 guard ![.application, .window, .scrollView, .list, .keyboard].contains(node.role), !node.role.isActionable, let shown = node.frame?.intersection(viewport),
                       shown.width * shown.height >= 0.8 * viewport.width * viewport.height, !SystemPrompt.isForeign(node, in: tree.roots),
                       node.normalizedID != nil || node.children.contains(where: { $0.contains(where: \.isTelling) }) else { return nil }
-                return (node, Self.window(of: position, in: index), index.indexPath(to: position).count == 2)
+                return (node, Self.window(of: position, in: index), index.indexPath(to: position).count == 2, BarGroup.strips(of: node, viewport: viewport))
             }
             hasKeyboard = index.nodes.contains { $0.role == .keyboard }
         }
@@ -175,7 +175,8 @@ struct TapCover {
             let window = held.map { Shared.window(of: $0, in: shared.index) } ?? nil
             let ownPage = held.flatMap(ground.stack.page(holding:))?.content ?? []
             veiled = shared.veils.contains { veil in
-                (veil.window == window || (veil.isWindow && !shared.hasKeyboard)) && veil.node.frame?.contains(point) == true && !(shared.index.firstIndex(of: veil.node).map(ownPage.contains) ?? false)
+                (veil.window == window || (veil.isWindow && !shared.hasKeyboard)) && veil.node.frame?.contains(point) == true
+                    && (veil.barStrips.map { $0.contains { $0.contains(point) } } ?? true) && !(shared.index.firstIndex(of: veil.node).map(ownPage.contains) ?? false)
                     && !veil.node.contains { $0.isSameElement(as: target) || $0.isSameElement(as: matched) }
             }
             isContestedByTree = android || systemBar != nil || !candidates.isEmpty || beneath || promptHost || takenByDevMenu

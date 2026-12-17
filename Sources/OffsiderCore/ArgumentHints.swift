@@ -57,7 +57,7 @@ public enum ArgumentHints {
         ]) { $1 },
         "slider": partialLabel("slider"),
         "describe-ui": [
-            "--json": "describe-ui prints JSON by default and has no --json; --format chooses json, ndjson or text.",
+            "--json": "describe-ui prints JSON by default and takes --json only with --find; --format chooses json, ndjson or text.",
         ],
         "turnstile": Dictionary(uniqueKeysWithValues: ["--timeout", "--poll-interval", "--jitter", "--seed"].map { ($0, turnstileReadOnly) }),
         "shutdown": [
@@ -96,6 +96,7 @@ public enum ArgumentHints {
             return Hint(message: flagFirst(command: first, flag: flag), isLegacy: false)
         }
         guard let table = misnamed[first] else { return nil }
+        if first == "describe-ui", options.contains("--find") { return nil }
         for option in options.dropFirst() {
             if let message = table.first(where: { matches(option, $0.key) })?.value {
                 return Hint(message: message, isLegacy: false)

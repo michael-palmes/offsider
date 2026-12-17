@@ -16,6 +16,8 @@ public struct AuditEvent: Equatable, Sendable {
     public var managed: Bool
     public var expires: Date?
     public var pins: Int?
+    /// `--screenshot-on-fail` saved a picture of the device's screen when the command failed.
+    public var failureScreenshot = false
 
     public init(
         _ outcome: AuditRecord.Outcome, platform: DevicePlatform, key: String, app: String? = nil, exit: Int32? = nil, reason: String? = nil, refusal: String? = nil,
@@ -83,19 +85,22 @@ public struct AuditRecord: Equatable, Sendable {
     public let milliseconds: Int?
     public let expires: Date?
     public let pins: Int?
+    public let failureScreenshot: Bool
 
     public init(_ event: AuditEvent, time: Date, version: String, pid: Int32, session: Session?, command: String?, milliseconds: Int?) {
         self.init(
             time: time, version: version, pid: pid, session: session, command: command ?? "", platform: event.platform,
             device: Self.deviceKey(platform: event.platform, key: event.key), app: event.app, outcome: event.outcome, exit: event.exit, reason: event.reason,
-            refusal: event.refusal, testDevice: event.testDevice, managed: event.managed, milliseconds: milliseconds, expires: event.expires, pins: event.pins
+            refusal: event.refusal, testDevice: event.testDevice, managed: event.managed, milliseconds: milliseconds, expires: event.expires, pins: event.pins,
+            failureScreenshot: event.failureScreenshot
         )
     }
 
     init(
         time: Date, version: String, pid: Int32, session: Session?, command: String, platform: DevicePlatform, device: String, app: String?, outcome: Outcome,
-        exit: Int32?, reason: String?, refusal: String?, testDevice: Bool, managed: Bool, milliseconds: Int?, expires: Date?, pins: Int?
+        exit: Int32?, reason: String?, refusal: String?, testDevice: Bool, managed: Bool, milliseconds: Int?, expires: Date?, pins: Int?, failureScreenshot: Bool = false
     ) {
+        self.failureScreenshot = failureScreenshot
         self.time = Date(timeIntervalSince1970: time.timeIntervalSince1970.rounded(.down))
         self.version = Shape.version(version)
         self.pid = pid
@@ -148,7 +153,7 @@ public struct AuditRecord: Equatable, Sendable {
     /// The keys a line may hold, in the order they are written.
     public static let keys = [
         "prev", "time", "version", "pid", "session", "command", "platform", "device", "app", "outcome", "exit", "reason", "refusal", "testDevice", "managed", "ms", "expires",
-        "pins",
+        "pins", "failureScreenshot",
     ]
 
     /// One JSON object with no newline, `prev` first so the chain reads without parsing the rest.
@@ -166,6 +171,7 @@ public struct AuditRecord: Equatable, Sendable {
         if let milliseconds { text += ",\"ms\":\(milliseconds)" }
         if let expires { text += ",\"expires\":\"\(Self.stamp(expires))\"" }
         if let pins { text += ",\"pins\":\(pins)" }
+        if failureScreenshot { text += ",\"failureScreenshot\":true" }
         return text + "}"
     }
 
@@ -190,6 +196,7 @@ public struct AuditRecord: Equatable, Sendable {
         if let milliseconds { fields.append(("ms", .integer(milliseconds))) }
         if let expires { fields.append(("expires", .string(Self.stamp(expires)))) }
         if let pins { fields.append(("pins", .integer(pins))) }
+        if failureScreenshot { fields.append(("failureScreenshot", .bool(true))) }
         return .object(fields)
     }
 
@@ -212,7 +219,8 @@ public struct AuditRecord: Equatable, Sendable {
             time: time, version: version, pid: Int32(truncatingIfNeeded: pid), session: session, command: command, platform: platform, device: device,
             app: object["app"] as? String, outcome: outcome, exit: (object["exit"] as? Int).map { Int32(truncatingIfNeeded: $0) }, reason: object["reason"] as? String,
             refusal: object["refusal"] as? String, testDevice: object["testDevice"] as? Bool ?? false, managed: object["managed"] as? Bool ?? false,
-            milliseconds: object["ms"] as? Int, expires: (object["expires"] as? String).flatMap { try? Date($0, strategy: .iso8601) }, pins: object["pins"] as? Int
+            milliseconds: object["ms"] as? Int, expires: (object["expires"] as? String).flatMap { try? Date($0, strategy: .iso8601) }, pins: object["pins"] as? Int,
+            failureScreenshot: object["failureScreenshot"] as? Bool ?? false
         )
         return (record, prev)
     }

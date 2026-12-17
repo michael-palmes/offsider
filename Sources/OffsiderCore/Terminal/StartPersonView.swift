@@ -73,7 +73,7 @@ public enum StartPersonView {
             headline = "Run started"
         case .continued(let next):
             headline = "Run continued"
-            details.append(unsafe String(format: "next file %03d", next))
+            details.append("next file " + RunFolder.numberText(next))
         case .active(let added):
             headline = added ? "Masks added to the run" : "Run already active"
             details.append("masks " + state.masks.summary)
@@ -94,7 +94,9 @@ public enum StartPersonView {
             let span = "\(RunClock.clock(timeline.state.startedAt, separator: ":", timeZone: timeZone)) to \(RunClock.clock(end, separator: ":", timeZone: timeZone))"
             let title = timeline.state.label.map { "Run \(TerminalText.field($0, profile: .person))" } ?? "Run"
             person.append(.header(Header(.run, title, [span, RunClock.duration(from: timeline.state.startedAt, to: end)])))
+            if let omitted = timeline.omitted { person.append(.prose(omitted)) }
             if !timeline.entries.isEmpty || !timeline.unrecorded.isEmpty { person.append(.table(runTable(timeline, timeZone: timeZone))) }
+            if let note = timeline.truncationNote { person.append(.prose(note)) }
         }
         let devices = timeline.state.devices.map { $0.isEmpty ? [] : [TerminalText.field("for " + RunDevice.names($0), profile: .person)] } ?? []
         person.append(.outcome(.done("Run stopped", details: [TerminalText.homePath(timeline.dir, home: home)] + devices + [counts.joined(separator: ", ")])))
@@ -110,19 +112,19 @@ public enum StartPersonView {
             Table.Column(agent: nil, person: 3, fit: .optional(priority: 1), tone: .dim),
             Table.Column(agent: nil, person: 4, fit: .cut(min: 12, at: .middle)),
         ]
-        var rows = timeline.entries.map { entry -> Table.Row in
+        var rows = timeline.shownEntries.map { entry -> Table.Row in
             let notes = timeline.notes(for: entry)
             let result = entry.exit == 0 ? (entry.file ?? "ok") : (["exit \(entry.exit)"] + [entry.reason, entry.file].compactMap { $0 }).joined(separator: " ")
             return Table.Row([
-                Table.Cell(entry.n.map { unsafe String(format: "%03d", $0) } ?? "---"),
+                Table.Cell(entry.n.map(RunFolder.numberText) ?? "----"),
                 Table.Cell(RunClock.clock(entry.time, separator: ":", timeZone: timeZone)),
                 Table.Cell(entry.step.map { "\(entry.command) step \($0)" } ?? entry.command),
                 entry.device.map { Table.Cell($0, untrusted: true) },
                 Table.Cell(result, tag: notes.isEmpty ? nil : notes.joined(separator: ", ")),
             ], status: entry.exit == 0 ? .ok : .fail)
         }
-        rows += timeline.unrecorded.map { file in
-            Table.Row([Table.Cell(String(file.prefix(3))), nil, Table.Cell("unrecorded"), nil, Table.Cell(file, untrusted: true)], status: .warn)
+        rows += timeline.shownUnrecorded.map { file in
+            Table.Row([Table.Cell(RunFolder.numberPart(of: file)), nil, Table.Cell("unrecorded"), nil, Table.Cell(file, untrusted: true)], status: .warn)
         }
         return Table(columns: columns, rows: rows)
     }
@@ -131,10 +133,17 @@ public enum StartPersonView {
     public static let noRun = Page([.person([.prose("No run is active.")]), .agent("No run is active.\n")])
 
     /// `run status`: a person's table of runs; an agent's lines as they were.
-    public static func runStatus(runs: [RunStatusEntry], ended: [RunStatusEntry], now: Date = Date(), timeZone: TimeZone = .current, home: String = NSHomeDirectory()) -> Page {
+    public static func runStatus(
+        runs: [RunStatusEntry], ended: [RunStatusEntry], lastEnded: (dir: String, expired: Bool, start: String, takesOver: Bool)? = nil, now: Date = Date(), timeZone: TimeZone = .current,
+        home: String = NSHomeDirectory()
+    ) -> Page {
         let lines = (ended + runs).map { $0.text(timeZone: timeZone) }
-        let agent = (lines.isEmpty ? "No run is active." : lines.joined(separator: "\n")) + "\n"
-        guard !lines.isEmpty else { return Page([.person([.prose("No run is active.")]), .agent(agent)]) }
+        let none = lastEnded.map { last in
+            "No run is active: the run in \(last.dir) ended because \(RunStatusEntry.reason(last.expired ? "expired" : "owner-exited")). `\(last.start)` "
+                + (last.takesOver ? "takes it over, keeping its masks and numbering." : "carries on its numbering.")
+        } ?? "No run is active."
+        let agent = (lines.isEmpty ? none : lines.joined(separator: "\n")) + "\n"
+        guard !lines.isEmpty else { return Page([.person([.prose(none)]), .agent(agent)]) }
         let columns = [
             Table.Column(agent: nil, person: 0, fit: .cut(min: 8), tone: .bold),
             Table.Column(agent: nil, person: 1, fit: .cut(min: 16, at: .middle)),

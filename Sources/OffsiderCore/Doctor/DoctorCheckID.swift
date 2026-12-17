@@ -22,6 +22,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
     case hidTransport = "simulator.hid-transport"
     case accessibility = "simulator.accessibility"
     case crashLoop = "simulator.crash-loop"
+    case simulatorSlowdown = "simulator.slowdown"
     case androidSDK = "android.sdk"
     case androidAdb = "android.adb"
     case androidAdbServer = "android.adb-server"
@@ -32,6 +33,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
     case androidDeviceState = "android-device.state"
     case androidDeviceImage = "android-device.image"
     case androidDeviceMemory = "android-device.memory"
+    case androidDeviceHostMemory = "android-device.host-memory"
     case androidDeviceScreen = "android-device.screen"
     case androidDeviceLock = "android-device.lock"
     case androidDeviceStayAwake = "android-device.stay-awake"
@@ -80,6 +82,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
     case unattendedKeychain = "unattended.keychain"
     case unattendedLogins = "unattended.logins"
     case unattendedDevice = "unattended.device"
+    case unattendedLease = "unattended.lease"
     case unattendedWaitLock = "unattended.wait-lock"
     case unattendedVariable = "unattended.variable"
     case unattendedGuard = "unattended.guard"
@@ -88,7 +91,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
 
     /// The checks `doctor --unattended` adds after the host's own; a check joins the preflight by being listed here.
     public static let unattendedPreflight: [DoctorCheckID] = [
-        .unattendedSession, .unattendedSleep, .unattendedKeychain, .unattendedLogins, .unattendedDevice, .unattendedWaitLock, .unattendedVariable,
+        .unattendedSession, .unattendedSleep, .unattendedKeychain, .unattendedLogins, .unattendedDevice, .unattendedLease, .unattendedWaitLock, .unattendedVariable,
         .unattendedGuard, .unattendedPrompts, .unattendedAutoMode,
     ]
 
@@ -134,6 +137,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
         case .hidTransport: return "HID transport"
         case .accessibility: return "Accessibility"
         case .crashLoop: return "Crash loop"
+        case .simulatorSlowdown: return "Slowdown"
         case .androidSDK: return "Android SDK"
         case .androidAdb: return "adb"
         case .androidAdbServer: return "adb server"
@@ -144,6 +148,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
         case .androidDeviceState: return "Device state"
         case .androidDeviceImage: return "System image"
         case .androidDeviceMemory: return "Memory"
+        case .androidDeviceHostMemory: return "Memory on the Mac"
         case .androidDeviceScreen: return "Screen"
         case .androidDeviceLock: return "Unlock"
         case .androidDeviceStayAwake: return "Stay awake"
@@ -193,6 +198,7 @@ public enum DoctorCheckID: String, Codable, Sendable, CaseIterable {
         case .unattendedLogins: return "Saved logins"
         case .unattendedDevice: return "Allowed device"
         case .unattendedWaitLock: return "Device lock wait"
+        case .unattendedLease: return "Device lease"
         case .unattendedVariable: return "OFFSIDER_UNATTENDED"
         case .unattendedGuard: return "Guard rules"
         case .unattendedPrompts: return "Approval prompts"

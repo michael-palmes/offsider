@@ -209,6 +209,7 @@ struct SessionStop: AsyncParsableCommand, DeclaresEffect {
             let extra = cleanup?.jsonFields(booted: booted)
             console.data(DeviceSessionRow.stoppedJSON(stopped, clean: cleaned.map(RunnerSessions.cleanFields), left: left, recordingRunning: recordingRunning, extra: extra?.fields ?? [:], untrusted: extra?.untrusted ?? []) + "\n")
             if !failed.isEmpty { throw ExitCode(FailureReason.deviceControlFailed.exitCode.rawValue) }
+            if let failure = Self.failure(cleanup) { throw ExitCode(failure.reason.exitCode.rawValue) }
             return
         }
         var text = stopped.isEmpty && !left.isEmpty ? "" : DeviceSessionRow.stoppedText(stopped, device: device)
@@ -220,7 +221,7 @@ struct SessionStop: AsyncParsableCommand, DeclaresEffect {
             person += view.blocks
             notices = view.notices.map(\.forPersonOnly)
         }
-        if let lines = cleanup?.lines(booted: booted), !lines.isEmpty {
+        if let lines = cleanup?.lines(booted: booted).filter({ $0 != cleanup?.leftOwnBoot?.why }), !lines.isEmpty {
             text += lines.joined(separator: "\n") + "\n"
             person += lines.map { .prose($0) }
         }
@@ -228,6 +229,7 @@ struct SessionStop: AsyncParsableCommand, DeclaresEffect {
         if let first = failed.first {
             throw CLIError(errorDescription: failed.map(\.sentence).joined(separator: " "), reason: .deviceControlFailed, hint: first.retry)
         }
+        if let failure = Self.failure(cleanup) { throw failure }
     }
 }
 
@@ -305,15 +307,20 @@ extension SessionStop {
         environment: [String: String], stopper: EmulatorStopper, booter: SimulatorBooter
     ) async throws -> SessionCleanup.Shutdown {
         let instance: ProcessIdentity?
+        let id: String
         switch target {
         case .off(let platform, let name, _):
             boots.remove(platform: platform, key: step.leaseKey)
             return .alreadyOff(name: name)
-        case .emulator(let emulator): instance = BootRecords.instance(platform: .android, id: emulator.serial)
-        case .simulator(let simulator): instance = BootRecords.instance(platform: .ios, id: simulator.udid)
+        case .emulator(let emulator):
+            id = emulator.serial
+            instance = BootRecords.instance(platform: .android, id: id)
+        case .simulator(let simulator):
+            id = simulator.udid
+            instance = BootRecords.instance(platform: .ios, id: id)
         }
-        let ownership = BootOwnership.of(boots.record(platform: step.platform, key: step.leaseKey), running: instance, ancestors: ancestors)
-        if let why = ownership.leftRunning(SessionCleanup.shown(step.name)) { return .left(name: step.name, why: why) }
+        let record = boots.record(platform: step.platform, key: step.leaseKey)
+        if let kept = kept(BootOwnership.of(record, running: instance, ancestors: ancestors), record: record, ancestors: ancestors, name: step.name, id: id) { return kept }
         let limit = Duration.seconds(Shutdown.defaultTimeout)
         do {
             _ = try await Shutdown.stop(
@@ -328,10 +335,30 @@ extension SessionStop {
                 }
             )
         } catch let error as CLIError where error.reason == .deviceLeased || error.reason == .deviceBusy {
-            return .left(name: step.name, why: "Left \(SessionCleanup.shown(step.name)) running: \(error.userFacingDescription)")
+            return leftOwnBoot(step.name, id: id, why: error.userFacingDescription)
         }
         boots.remove(platform: step.platform, key: step.leaseKey)
         return .done(name: step.name)
+    }
+
+    /// What `--shutdown` leaves running, by who booted it; nil when this session's own boot may be shut down.
+    static func kept(_ ownership: BootOwnership, record: BootRecord?, ancestors: [ProcessIdentity], name: String, id: String) -> SessionCleanup.Shutdown? {
+        guard let why = ownership.leftRunning(SessionCleanup.shown(name)) else { return nil }
+        guard ownership == .bootedAgain, BootOwnership.bootedBy(record, ancestors: ancestors) else { return .left(name: name, why: why) }
+        return leftOwnBoot(name, id: id, why: "it was started again after that boot, perhaps by another tool, so whose boot it is now cannot be told")
+    }
+
+    /// The `shutdown_failed` exit for a device this session booted and left running; nil when nothing it booted stays up.
+    static func failure(_ cleanup: SessionCleanup?) -> CLIError? {
+        cleanup?.leftOwnBoot.map { CLIError(errorDescription: $0.why, reason: .shutdownFailed, hint: $0.command) }
+    }
+
+    /// A device this session booted and is leaving running, which `session stop --shutdown` reports as a failure with the shutdown a person or agent can run once nothing else needs it.
+    static func leftOwnBoot(_ name: String, id: String, why: String) -> SessionCleanup.Shutdown {
+        let command = "offsider shutdown \(VerifyOutput.shellWord(id))"
+        let shown = SessionCleanup.shown(name)
+        let reason = why.hasSuffix(".") ? String(why.dropLast()) : why
+        return .leftOwnBoot(name: name, why: "Left \(shown) running, though this session booted it: \(reason). If nothing else needs it, run `\(command)`.", command: command)
     }
 
     /// What is still booted, as `devices --booted --json` lists it.

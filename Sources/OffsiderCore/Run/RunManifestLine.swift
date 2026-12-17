@@ -40,13 +40,18 @@ public struct RunManifestLine: Codable, Equatable, Sendable {
     public var ask: String?
     /// What `biometric` read or set; nil when it could not tell, or for any other command.
     public var enrolled: Bool?
+    /// `resumed` on the line a new session's `run start` writes when it takes over a run whose session exited; nil on every capture.
+    public var event: String?
+
+    public static let resumedEvent = "resumed"
 
     public init(
         n: Int? = nil, file: String? = nil, command: String, step: Int? = nil, line: String? = nil, device: String? = nil, platform: String? = nil,
         time: Date, ms: Int, exit: Int, reason: String? = nil, args: [String]? = nil, output: String? = nil, diff: String? = nil,
         masked: Int? = nil, skippedBeneath: Int? = nil, maskUnproven: String? = nil, changed: Bool? = nil, expect: String? = nil, entries: Int? = nil, redacted: Int? = nil,
-        prompt: String? = nil, button: String? = nil, fields: [RunFieldOutcome]? = nil, ask: String? = nil, enrolled: Bool? = nil
+        prompt: String? = nil, button: String? = nil, fields: [RunFieldOutcome]? = nil, ask: String? = nil, enrolled: Bool? = nil, event: String? = nil
     ) {
+        self.event = event
         self.n = n
         self.file = file
         self.command = command
@@ -105,7 +110,8 @@ public struct RunManifestLine: Codable, Equatable, Sendable {
         ] + (prompt == nil && button == nil ? [] : [("prompt", .optional(prompt, OrderedJSON.string)), ("button", .optional(button, OrderedJSON.string))])
             + (fields.map { [("fields", .array($0.map { .object([("field", .string($0.field)), ("state", .string($0.state))]) }))] } ?? [])
             + (ask.map { [("ask", .string($0))] } ?? [])
-            + (enrolled.map { [("enrolled", .bool($0))] } ?? []))
+            + (enrolled.map { [("enrolled", .bool($0))] } ?? [])
+            + (event.map { [("event", .string($0))] } ?? []))
     }
 
     public init(jsonLine: String) throws {

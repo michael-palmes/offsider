@@ -101,9 +101,9 @@ enum AppTarget {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    /// One line for an agent: `Launched com.example.app (cold start, 412 ms, pid 4021).`
-    static func launchLine(_ verb: String, _ launch: AppLaunch) -> String {
+    /// One line for an agent: `Launched com.example.app (cold start, 412 ms, pid 4021).`, then `--wait-for`'s `Ready: …` sentence.
+    static func launchLine(_ verb: String, _ launch: AppLaunch, ready: String? = nil) -> String {
         let details = [launchAside(launch), launch.pid.map { "pid \($0)" }].compactMap { $0 }
-        return "\(verb) \(launch.app)" + (details.isEmpty ? "" : " (\(details.joined(separator: ", ")))") + "."
+        return "\(verb) \(launch.app)" + (details.isEmpty ? "" : " (\(details.joined(separator: ", ")))") + "." + (ready.map { " \($0)." } ?? "")
     }
 }

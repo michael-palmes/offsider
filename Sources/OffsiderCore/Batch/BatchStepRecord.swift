@@ -98,7 +98,7 @@ public struct BatchStepRecord: Sendable {
         case .screenshot:
             return error + ScreenshotReport.untrustedPaths
         case .wait:
-            return error + WaitReport.untrustedPaths
+            return error + WaitReport.outcomePaths
         case .describe(_, let options):
             return error + (options.format == .json ? UntrustedPaths.under("tree", UITreeRenderer.untrustedPaths(flat: options.flat)) : ["output"])
         }

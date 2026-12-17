@@ -149,6 +149,18 @@ enum DoctorProbes {
         return (identity, max(0, now.timeIntervalSince1970 - start))
     }
 
+    /// SimRenderServer's resident memory for this boot; nil when no render server can be told apart as this simulator's.
+    static func renderServerBytes(bootIdentity: HIDBrokerBootIdentity) -> UInt64? {
+        let start = TimeInterval(bootIdentity.startSeconds) + TimeInterval(bootIdentity.startMicroseconds) / 1_000_000
+        let simulator = ProcessStamp(pid: bootIdentity.processIdentifier, startedAt: Date(timeIntervalSince1970: start))
+        guard let pid = DeviceSlowdownRules.renderServer(
+            for: simulator,
+            launchdSims: ProcessMemory.processes(named: "launchd_sim"),
+            renderServers: ProcessMemory.processes(named: "SimRenderServer")
+        ) else { return nil }
+        return ProcessMemory.of(pid)?.residentBytes
+    }
+
     static func deviceWindowState(deviceHubProcessIdentifier: pid_t?, simulatorName: String) -> DeviceWindowState {
         guard let deviceHubProcessIdentifier else { return .deviceHubNotRunning }
         guard CGPreflightScreenCaptureAccess() else { return .titlesUnavailable }
@@ -228,13 +240,13 @@ enum DoctorProbes {
         return DoctorRules.hidTransportHint(unresponsive: unresponsive, timedOut: error is DoctorTimeoutError, udid: udid)
     }
 
-    static func accessibility(udid: String, logger: OffsiderLogger) async -> AccessibilityProbeState {
+    static func accessibility(udid: String, advice: RebootAdvice, logger: OffsiderLogger) async -> AccessibilityProbeState {
         do {
             let data = try await withTimeout(20, operation: "Reading the accessibility tree") {
                 try await AccessibilityFetcher.fetchAccessibilityInfoJSONData(
                     for: udid,
                     logger: logger,
-                    recoveryDependencies: reportOnlyAccessibilityRecovery
+                    recoveryDependencies: reportOnlyAccessibilityRecovery(udid: udid, advice: advice)
                 )
             }
             guard !hasAccessibilityDescendant(data) else { return .known }
@@ -257,13 +269,15 @@ enum DoctorProbes {
         return result.stdout
     }
 
-    /// Doctor reports a broken testmanagerd instead of restarting it.
-    static let reportOnlyAccessibilityRecovery = AccessibilityRecoveryDependencies(
-        runProcess: { _, _, _ in
-            throw CLIError(errorDescription: "The accessibility channel to testmanagerd is disconnected; describe-ui restarts it, or reboot the simulator")
-        },
-        wait: { _ in }
-    )
+    /// Doctor reports a broken testmanagerd instead of restarting it, and reads the reboot advice without recording a hint.
+    static func reportOnlyAccessibilityRecovery(udid: String, advice: RebootAdvice = .rebootOnce) -> AccessibilityRecoveryDependencies {
+        AccessibilityRecoveryDependencies(
+            runProcess: { _, _, _ in
+                throw CLIError(errorDescription: DoctorRules.testManagerDisconnected(udid: udid, advice: advice))
+            },
+            wait: { _ in }
+        )
+    }
 
     static func hasAccessibilityDescendant(_ data: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: data) else { return false }

@@ -7,7 +7,7 @@ extension AndroidBackend: AppLifecycleControlling {
         try await prepare()
         let result = try await requireClient().shell(AndroidAppPackage.infoScript(package: package, process: process), on: id.rawValue, timeout: .seconds(20), label: "dumpsys package")
         guard let info = AndroidAppPackage.info(result.stdoutText, package: package) else {
-            throw AndroidError.appNotInstalled(package, serial: id.rawValue, adb: adbPath)
+            throw AndroidError.appNotInstalled(package, serial: id.rawValue)
         }
         return info
     }
@@ -81,7 +81,7 @@ extension AndroidBackend: AppLifecycleControlling {
     /// Whether the app was running before the script stopped or started it.
     func requireInstalled(_ output: String, package: String, on id: DeviceID) throws -> Bool {
         switch AndroidAppPackage.state(in: output) {
-        case .notInstalled: throw AndroidError.appNotInstalled(package, serial: id.rawValue, adb: adbPath)
+        case .notInstalled: throw AndroidError.appNotInstalled(package, serial: id.rawValue)
         case .installed(let running): return running
         case nil: throw AndroidError.adbCommandFailed(serial: id.rawValue, command: "pm path \(package)", detail: Self.firstLine(output))
         }

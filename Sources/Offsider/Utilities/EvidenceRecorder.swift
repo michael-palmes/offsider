@@ -126,6 +126,7 @@ final class EvidenceRecorder {
     func begin(device: DeviceID?, kind: String) throws -> Token? {
         guard let environment else { return nil }
         guard try run(for: device) != nil else {
+            if let device { try refuseEndedRun(device, in: environment) }
             noteEndedRun(in: environment, device: device)
             return nil
         }
@@ -147,7 +148,7 @@ final class EvidenceRecorder {
             return
         }
         guard let ended = RunRegistry.endedRun(in: environment) else { return }
-        Console.current.notice(Self.endedRunNotice(dir: ended.dir, expired: ended.expired, devices: ended.devices))
+        Console.current.notice(Self.endedRunNotice(dir: ended.dir, expired: ended.expired, devices: ended.devices, resumable: ended.resumable))
     }
 
     /// Under `OFFSIDER_RUN`, a folder whose run was stopped records nothing until `run start` there again.
@@ -170,17 +171,42 @@ final class EvidenceRecorder {
         )
     }
 
-    nonisolated static func endedRunNotice(dir: String, expired: Bool = false, devices: [RunDevice] = []) -> Notice {
+    /// A video never joins a run, yet refuses where a capture would: on a device whose run ended with its session and no live run covers.
+    func refuseEndedRun(_ device: DeviceID) throws {
+        guard let environment, try run(for: device) == nil else { return }
+        try refuseEndedRun(device, in: environment)
+    }
+
+    private func refuseEndedRun(_ device: DeviceID, in environment: EvidenceRunEnvironment) throws {
+        guard let ended = RunRegistry.endedRun(naming: RunDevice(device), in: environment) else { return }
+        throw Self.runEnded(dir: ended.dir, devices: ended.deviceList, device: RunDevice(device), resumable: ended.resumable)
+    }
+
+    /// A device's run ended with its session; until a session takes it over, its captures would miss the run's masks, so none is written.
+    nonisolated static func runEnded(dir: String, devices: [RunDevice], device: RunDevice, resumable: Bool = true) -> CLIError {
+        let start = RunRegistry.startCommand(dir, devices: devices)
+        let how = resumable
+            ? "Run `\(start)` to take the run over, keeping its masks and numbering, then capture again"
+            : "It cannot be taken over, as its masks or folder were not recorded: run `\(start)` to start a new run there, naming its masks again, then capture again"
+        return CLIError(
+            errorDescription: "The run in \(dir) for \(device.id) ended with the session that started it, so this capture would miss its masks. Nothing was captured. "
+                + "\(how); or set OFFSIDER_RUN=off to capture outside any run.",
+            reason: .runEnded, hint: start
+        )
+    }
+
+    nonisolated static func endedRunNotice(dir: String, expired: Bool = false, devices: [RunDevice] = [], resumable: Bool = false) -> Notice {
         let start = RunRegistry.startCommand(dir, devices: devices)
         let how = expired ? "expired" : "ended with its session"
+        let next = resumable ? "takes it over, keeping its masks and numbering" : "carries on its numbering"
         return .note(
             "Not recorded: the run in \(TerminalText.homePath(dir)) \(how)",
-            agent: "The run in \(dir) \(how), so this capture is not in it; `\(start)` carries on its numbering.",
+            agent: "The run in \(dir) \(how), so this capture is not in it; `\(start)` \(next).",
             see: start, label: "Try"
         )
     }
 
-    /// Takes the entry's number and returns the path of its file in the run folder, such as `/run/004-screenshot-14.03.22.png`.
+    /// Takes the entry's number and returns the path of its file in the run folder, such as `/run/0004-screenshot-14.03.22.png`.
     func reserveFile(_ token: Token, extension pathExtension: String) throws -> String {
         guard let environment, var entry = pending[token.id], let run = try run(for: entry.deviceID) else {
             throw RunRegistry.unavailable("No run is active for this capture.")
@@ -195,7 +221,7 @@ final class EvidenceRecorder {
         return run.folder.file(name)
     }
 
-    /// The diff beside the entry's file: `004-screenshot-14.03.22-diff.png`.
+    /// The diff beside the entry's file: `0004-screenshot-14.03.22-diff.png`.
     func diffPath(_ token: Token) throws -> String? {
         guard var entry = pending[token.id], let file = entry.file, let run = try run(for: entry.deviceID) else { return nil }
         let name = (file as NSString).deletingPathExtension + "-diff.png"

@@ -183,7 +183,7 @@ struct DoctorRunner {
         deviceHubProcessIdentifier: pid_t?,
         context: inout DoctorContext
     ) async -> [DoctorCheckResult] {
-        let dependents: [DoctorCheckID] = [.deviceWindow, .resizeMode, .dtuhidd, .dtuhidActiveFlag, .hidTransport, .accessibility]
+        let dependents: [DoctorCheckID] = [.deviceWindow, .resizeMode, .dtuhidd, .dtuhidActiveFlag, .hidTransport, .accessibility, .simulatorSlowdown]
         guard let simulators else {
             return ([.simulatorState] + dependents).map { .skipped($0, unavailableReason) }
         }
@@ -200,7 +200,7 @@ struct DoctorRunner {
                 id: .simulatorState,
                 status: .fail,
                 detail: "\(simulator.name) is not booted (\(FBiOSTargetStateStringFromState(simulator.state)))",
-                hint: "Boot it: xcrun simctl boot \(udid)"
+                hint: "Boot it: offsider boot \(udid)"
             )] + dependents.map { .skipped($0, "requires simulator.state") }
         }
         context.simulatorBooted = true
@@ -263,8 +263,17 @@ struct DoctorRunner {
 
         checks.append(transportCheck)
 
-        let accessibility = await DoctorProbes.accessibility(udid: udid, logger: logger)
-        checks.append(DoctorCheckResult(id: .accessibility, verdict: DoctorRules.accessibility(accessibility, udid: udid)))
+        let hints = SimulatorRebootHint()
+        let boot = uptime.map { SimulatorRebootHint.stamp($0.identity) }
+        let accessibility = await DoctorProbes.accessibility(udid: udid, advice: hints.peek(udid: udid, kind: .testManager, boot: boot), logger: logger)
+        checks.append(DoctorCheckResult(id: .accessibility, verdict: DoctorRules.accessibility(accessibility, udid: udid, advice: hints.peek(udid: udid, kind: .emptyTree, boot: boot))))
+
+        if let uptime {
+            let bytes = DoctorProbes.renderServerBytes(bootIdentity: uptime.identity)
+            checks.append(DoctorCheckResult(id: .simulatorSlowdown, verdict: DeviceSlowdownRules.simulator(renderServerBytes: bytes, uptime: uptime.seconds, udid: udid)))
+        } else {
+            checks.append(.skipped(.simulatorSlowdown, "launchd_sim not found"))
+        }
         return checks
     }
 }

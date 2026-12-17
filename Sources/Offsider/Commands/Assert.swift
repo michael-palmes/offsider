@@ -24,6 +24,9 @@ struct Assert: AsyncParsableCommand {
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout; human text goes to stderr.")
     var json = false
 
+    @Flag(name: .customLong("screenshot-on-fail"), help: ArgumentHelp(FailureScreenshot.help))
+    var screenshotOnFail = false
+
     @OptionGroup
     var deviceOption: DeviceOption
 
@@ -46,10 +49,12 @@ struct Assert: AsyncParsableCommand {
         // An Android tree read locks the device, so the claim (and any --wait-lock) comes before the watchdog's bound.
         let locking = DeviceIDClassifier.classify(deviceOption.id).platform == .android
         let route = try await DeviceRouter.routeForInput(deviceOption.id, logger: logger, watchdog: watchdog, locking: locking)
-        let outcome = try await Console.current.progress("Checking \(subject)") {
-            try await watchdog.guardingTreeStart(on: route)
-            return try await watchdog.guarding(setupThen: 0, of: route.device) { ready in
-                try await evaluate(on: route, logger: logger, probesOnMiss: true, onPrepared: ready)
+        let outcome = try await FailureScreenshot.onThrow(screenshotOnFail, on: route) {
+            try await Console.current.progress("Checking \(subject)") {
+                try await watchdog.guardingTreeStart(on: route)
+                return try await watchdog.guarding(setupThen: 0, of: route.device) { ready in
+                    try await evaluate(on: route, logger: logger, probesOnMiss: true, onPrepared: ready)
+                }
             }
         }
         try await show(outcome, on: route)
@@ -59,8 +64,9 @@ struct Assert: AsyncParsableCommand {
     @MainActor
     func show(_ outcome: WaitOutcome, on route: DeviceRouter.Route, console: Console = .current) async throws {
         let mask = try await AmbientMasks.shownMask(on: route)
+        let shot = screenshotOnFail && !WaitReport(outcome).ok ? await FailureScreenshot.take(on: route) : nil
         try Wait.report(
-            outcome, success: successLine(outcome), failure: failureLine(Wait.shown(outcome, mask: mask)), json: json, checked: selector, mask: mask, person: personOutcome,
+            outcome, success: successLine(outcome), failure: failureLine(Wait.shown(outcome, mask: mask)), json: json, checked: selector, mask: mask, screenshot: shot, person: personOutcome,
             console: console
         )
     }
