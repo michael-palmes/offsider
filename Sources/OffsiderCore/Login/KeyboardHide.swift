@@ -135,8 +135,7 @@ public enum KeyboardHide {
         guard let group = placed, let strips = BarGroup.strips(of: group, viewport: viewport) else { return landsOnNothing(hit, viewport: viewport) }
         guard !strips.contains(where: { $0.contains(point) }) else { return false }
         let chain = KeyboardDismiss.chain(in: tree.roots.compactMap { without(group, in: $0) }, at: point, viewport: viewport)
-        guard let beneath = chain.last, beneath.role != .keyboard, !chain.contains(where: { $0.isActionable || $0.role.isTextInput }) else { return false }
-        return landsOnNothing(beneath, viewport: viewport)
+        return !chain.isEmpty && chain.allSatisfy { landsOnNothing($0, viewport: viewport) }
     }
 
     private static func without(_ removed: UINode, in node: UINode) -> UINode? {

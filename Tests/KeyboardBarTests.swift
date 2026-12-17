@@ -561,6 +561,7 @@ struct KeyboardBarTests {
             element("Group", id: "toolbar-form-screen", (0, 0, 420, 912), [
                 field((16, 180, 388, 34)),
                 element("StaticText", label: "Delivery notes", (16, 400, 388, 30)),
+                element("Group", id: "toolbar-form-row", (0, 450, 420, 60), [element("Group", (0, 450, 420, 60))]),
             ]),
             element("Group", id: "Toolbar", label: "Toolbar", (0, 0, 420, 912), [
                 element("Button", id: "toolbar-form-close", label: "Close", (16, 62, 44, 44)),
@@ -586,6 +587,7 @@ struct KeyboardBarTests {
         #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 80), in: tree), "the top bar draws there")
         #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 880), in: tree), "the tab bar draws there")
         #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 38, y: 195), in: tree), "the field beneath takes the touch")
+        #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 480), in: tree), "an empty layer inside a row is still the row")
 
         var unknown = toolbar
         unknown.frame = Self.frame(0, 0, 420, 600)
