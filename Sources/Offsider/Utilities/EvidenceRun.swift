@@ -694,7 +694,7 @@ enum RunRegistry {
         let runs = found.runs.map { run in
             RunMorning(
                 dir: run.entry.dir, label: run.entry.label, devices: run.entry.devices, startedAt: run.entry.startedAt, endedAt: nil, endedBy: nil, lines: run.read.lines,
-                activity: run.entry.activity, more: stopCommand(run.entry.dir) + " --summary", manifestTruncated: run.read.truncated
+                activity: run.entry.activity, more: stopCommand(run.entry.dir) + " --summary", manifestTruncated: run.read.truncated, sharedFolderFix: sharedFolderFix(run.entry.dir)
             )
         }
         let ended = found.ended.compactMap { morning(ended: $0.dir, endedBy: $0.endedBy, in: environment) }
@@ -709,8 +709,13 @@ enum RunRegistry {
         let read = folder.manifestRead()
         return RunMorning(
             dir: dir, label: state.label, devices: state.devices ?? [], startedAt: state.startedAt, endedAt: state.stoppedAt ?? environment.now(), endedBy: state.endedBy ?? endedBy,
-            lines: read.lines, activity: [], more: nil, manifestTruncated: read.truncated
+            lines: read.lines, activity: [], more: nil, manifestTruncated: read.truncated, sharedFolderFix: sharedFolderFix(dir)
         )
+    }
+
+    /// `chmod go-w <dir>` when others can write to the folder, so `--morning` shows none of its manifest's asks as this user's steps; nil for a private folder.
+    private static func sharedFolderFix(_ dir: String) -> String? {
+        RunFolder.isPrivate(dir) ? nil : "chmod go-w " + VerifyOutput.shellWord(dir)
     }
 
     /// After a command failed because `device` has gone: one `device_left` line per drop, through a marker in `runs/`, in a run that names the device or whose manifest does.

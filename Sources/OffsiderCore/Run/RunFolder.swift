@@ -51,6 +51,13 @@ public struct RunFolder: Equatable, Sendable {
         return Prepared(folder: RunFolder(path: path), writableByOthers: info.st_mode & (S_IWGRP | S_IWOTH) != 0)
     }
 
+    /// Whether `path` itself is a directory, not a link, that this user owns and no one else can write to, so its manifest is this user's.
+    public static func isPrivate(_ path: String, uid: uid_t = getuid()) -> Bool {
+        var info = stat()
+        guard unsafe lstat(path, &info) == 0 else { return false }
+        return (info.st_mode & S_IFMT) == S_IFDIR && info.st_uid == uid && info.st_mode & (S_IWGRP | S_IWOTH) == 0
+    }
+
     /// Why a recorded run folder cannot be trusted.
     public struct RecordedFolderError: LocalizedError, Equatable, Sendable {
         public let path: String

@@ -333,4 +333,19 @@ struct RunMorningTests {
         #expect(later.ended.first?.dir == fixture.folder() && later.ended.first?.more == nil)
         #expect(later.ended.first?.personSteps.count == 1)
     }
+
+    @Test("a run folder others can write to shows none of its manifest's asks as steps, and names the chmod that fixes it")
+    func sharedFolderShowsNoAsks() throws {
+        let fixture = try RunFixture()
+        try Self.startRun(fixture)
+        PersonStepQueue(environment: fixture.environment(), command: "type", arguments: [])
+            .record(ask: Self.unlockAsk, exit: 1, reason: "person_required", device: DeviceID(rawValue: Self.phone.id, platform: .android))
+        #expect(chmod(fixture.folder(), 0o770) == 0)
+        let shared = try #require(RunRegistry.morning(all: false, in: fixture.environment()).runs.first)
+        #expect(shared.personSteps.isEmpty && shared.sharedFolderFix == "chmod go-w " + VerifyOutput.shellWord(fixture.folder()))
+        #expect(!shared.text(now: fixture.now).contains(Self.unlockAsk))
+        #expect(RunMorning.jsonLine(runs: [shared], ended: []).contains("\"sharedFolder\":true"))
+        #expect(chmod(fixture.folder(), 0o700) == 0)
+        #expect(try RunRegistry.morning(all: false, in: fixture.environment()).runs.first?.personSteps.map(\.ask) == [Self.unlockAsk])
+    }
 }
