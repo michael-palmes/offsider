@@ -292,7 +292,37 @@ public struct RunFolder: Equatable, Sendable {
         var info = stat()
         let statted = data.count >= Self.manifestReadLimit ? unsafe lstat(path, &info) : -1
         let truncated = statted == 0 && info.st_size > off_t(Self.manifestReadLimit)
-        return (String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { try? RunManifestLine(jsonLine: String($0)) }, truncated)
+        return (Self.lines(data), truncated)
+    }
+
+    static func lines(_ data: Data) -> [RunManifestLine] {
+        String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { try? RunManifestLine(jsonLine: String($0)) }
+    }
+
+    /// Why `privateManifestRead` read nothing from a folder that is there.
+    public enum ManifestRefusal: Equatable, Sendable {
+        case writableByOthers, link, notYours
+    }
+
+    /// `manifestRead` through `UntrustedRead` in the folder's own descriptor, the folder checked on that descriptor, so a swap between check and read changes nothing.
+    public func privateManifestRead(uid: uid_t = getuid()) -> (lines: [RunManifestLine], truncated: Bool, refusal: ManifestRefusal?) {
+        let folder = unsafe open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard folder >= 0 else { return ([], false, errno == ENOENT ? nil : errno == ELOOP || errno == ENOTDIR ? .link : .notYours) }
+        defer { close(folder) }
+        var info = stat()
+        guard unsafe fstat(folder, &info) == 0, info.st_uid == uid else { return ([], false, .notYours) }
+        guard info.st_mode & (S_IWGRP | S_IWOTH) == 0 else { return ([], false, .writableByOthers) }
+        let data: Data
+        do {
+            data = try UntrustedRead.data(named: Self.manifestName, inFolder: folder, owner: uid, maxBytes: Self.manifestReadLimit + 1, truncate: true)
+        } catch .missing {
+            return ([], false, nil)
+        } catch .symlink {
+            return ([], false, .link)
+        } catch {
+            return ([], false, .notYours)
+        }
+        return (Self.lines(data.prefix(Self.manifestReadLimit)), data.count > Self.manifestReadLimit, nil)
     }
 
     /// Numbered files no manifest line names, such as a capture whose command was killed before it could record it.

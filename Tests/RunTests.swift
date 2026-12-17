@@ -58,7 +58,7 @@ final class RunFixture {
         let runs = runsDirectory
         return EvidenceRunEnvironment(
             variables: variables, runsDirectory: { runs }, processes: processes.processTable, selfPID: selfPID, parentPID: parentPID,
-            now: { [clock] in clock.now }, timeZone: Self.timeZone
+            now: { [clock] in clock.now }, timeZone: Self.timeZone, existingRunsDirectory: { runs }
         )
     }
 
