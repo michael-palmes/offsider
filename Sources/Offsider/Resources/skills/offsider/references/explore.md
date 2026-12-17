@@ -4,7 +4,7 @@ A hands-off bug hunt: plan short charters, run each with plain Offsider calls, w
 
 ## Set up
 
-A person sets `OFFSIDER_UNATTENDED=1` in the agent's environment before the run (an agent cannot add it to a call), so a step that needs a person is queued for the morning instead of waiting (`guide auto-mode`). Test builds and test accounts only: never production data, real money or real people.
+Set `OFFSIDER_UNATTENDED=1` in the agent's environment before the run (a person or the agent may, as it only tightens; never as a prefix on a call), so a step that needs a person is queued for the morning instead of waiting (`guide auto-mode`). Test builds and test accounts only: never production data, real money or real people.
 
 ```bash
 offsider lease set --device <DEVICE_ID> --label explore --ttl <MINUTES>

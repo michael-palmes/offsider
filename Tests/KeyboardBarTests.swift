@@ -458,7 +458,7 @@ struct KeyboardBarTests {
     }
 
     /// Runs `Keyboard.hide` with `screen` giving the tree each read finds, from what was sent so far (`own`, `tap`, `drag`).
-    static func hide(tapOutside: Bool = false, readCost: TimeInterval = 0, lands: ((UIPoint, UIFrame?) async -> Bool)? = nil, screen: ([String]) -> UITree) async throws -> HideRun {
+    static func hide(tapOutside: Bool = false, readCost: TimeInterval = 0, lands: ((UIPoint, UITree) async -> Bool)? = nil, screen: ([String]) -> UITree) async throws -> HideRun {
         var sent: [String] = []
         var taps: [UIPoint] = []
         var drags: [KeyboardHide.Drag] = []
@@ -553,6 +553,64 @@ struct KeyboardBarTests {
         #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "row-3", frame: Self.frame(16, 300, 388, 44)), viewport: screen))
         #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "card", frame: Self.frame(0, 300, 420, 160)), viewport: screen), "a full-width card is not a screen")
         #expect(!KeyboardHide.landsOnNothing(FakeUI.node(.group, id: "panel", label: "Filters", frame: Self.frame(0, 116, 420, 479)), viewport: screen), "a labelled panel can act")
+    }
+
+    /// A form under SwiftUI's screen-sized `Toolbar` group, as a simulator lists it: the hit-test answers the group anywhere between its bars.
+    static func toolbarForm() throws -> UITree {
+        try tree(width: 420, height: 912, [
+            element("Group", id: "toolbar-form-screen", (0, 0, 420, 912), [
+                field((16, 180, 388, 34)),
+                element("StaticText", label: "Delivery notes", (16, 400, 388, 30)),
+                element("Group", id: "toolbar-form-row", (0, 450, 420, 60), [element("Group", (0, 450, 420, 60))]),
+            ]),
+            element("Group", id: "Toolbar", label: "Toolbar", (0, 0, 420, 912), [
+                element("Button", id: "toolbar-form-close", label: "Close", (16, 62, 44, 44)),
+                element("Heading", label: "Form", (170, 72, 80, 24)),
+                element("Button", label: "Form Tab", (24, 862, 170, 50)),
+            ]),
+            area((0, 565, 420, 347)),
+            keys((0, 609, 420, 245)),
+        ])
+    }
+
+    static func toolbarGroup(in tree: UITree) throws -> UINode {
+        try #require(tree.roots.flatMap { $0.flattened() }.first { $0.id == "Toolbar" })
+    }
+
+    @Test("a hit on a Toolbar group between its bars is judged by what lies beneath it; on a bar, or over text, it is not empty space")
+    func toolbarGapLandsOnWhatIsBeneath() throws {
+        let tree = try Self.toolbarForm()
+        let toolbar = try Self.toolbarGroup(in: tree)
+
+        #expect(KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 300), in: tree), "the screen's own root lies beneath")
+        #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 410), in: tree), "the text beneath can open something")
+        #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 80), in: tree), "the top bar draws there")
+        #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 880), in: tree), "the tab bar draws there")
+        #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 38, y: 195), in: tree), "the field beneath takes the touch")
+        #expect(!KeyboardHide.landsOnNothing(toolbar, at: UIPoint(x: 210, y: 480), in: tree), "an empty layer inside a row is still the row")
+
+        var unknown = toolbar
+        unknown.frame = Self.frame(0, 0, 420, 600)
+        #expect(!KeyboardHide.landsOnNothing(unknown, at: UIPoint(x: 210, y: 300), in: tree), "a labelled group the tree does not hold still refuses")
+        #expect(!KeyboardHide.landsOnNothing(nil, at: UIPoint(x: 210, y: 300), in: tree))
+    }
+
+    @Test("keys with no way out under a Toolbar group get a tap between its bars, clear of the text beneath")
+    func toolbarFormGetsATap() async throws {
+        let up = try Self.toolbarForm()
+        let toolbar = try Self.toolbarGroup(in: up)
+        let down = try Self.tree(width: 420, height: 912, [Self.field((16, 180, 388, 34), focused: false)])
+        var checked: [UIPoint] = []
+        let run = try await Self.hide(lands: { point, tree in
+            checked.append(point)
+            return KeyboardHide.landsOnNothing(toolbar, at: point, in: tree)
+        }) { $0.isEmpty ? up : down }
+
+        #expect((try? run.outcome.get()) == .hidden(.tap, after: []))
+        let tap = try #require(run.taps.first)
+        #expect(tap.y > 106 && tap.y < 565, "between the bars and above the keys")
+        #expect(!Self.frame(16, 400, 388, 30).contains(tap))
+        #expect(checked.last == tap)
     }
 
     @Test("keyboard hide sends nothing with no keyboard, and reports hidden once its own way out worked")
