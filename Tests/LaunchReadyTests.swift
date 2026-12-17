@@ -51,6 +51,7 @@ struct LaunchReadyTests {
         #expect((error["message"] as? String)?.contains("still moving") == true)
         #expect(error["hint"] as? String == "--id 'home' at (0, 900)")
         #expect((failed["untrusted"] as? [String])?.contains("error.message") == true)
+        #expect((failed["untrusted"] as? [String])?.contains("error.hint") == true, "the hint names the nearest element on screen")
 
         let passed = try Self.stamped(AppReport.launch(launch, action: "launch", ready: .init(id: "home", met: true, milliseconds: 1200), on: Self.device))
         #expect(passed["ok"] as? Bool == true)
