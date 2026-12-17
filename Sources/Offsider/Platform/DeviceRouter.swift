@@ -130,9 +130,17 @@ enum DeviceRouter {
                 hint: "--device \(key)"
             )
         }
-        scope.noteAllowed(allowance, policy: gate.policy())
+        let policy = gate.policy()
+        if !policy.drivesWhole(allowance), let refusal = SessionIdleOption.personalPhoneRefusal(sessionIdle(), platform: platform, device: key) {
+            scope.audit.noteRefusal(platform: platform, key: key, code: "personal_phone", managed: policy.managed.present)
+            throw CLIError(errorDescription: refusal, reason: .usage, hint: SessionIdleOption.personalPhoneLimits[platform].map { "\(SessionIdleOption.option) \($0)" })
+        }
+        scope.noteAllowed(allowance, policy: policy)
         return allowance
     }
+
+    /// The `--session-idle` this command was given; a test binds its own.
+    @TaskLocal static var sessionIdle: @Sendable () -> Int? = { SessionIdleOption.chosen }
 
     /// The phone's offsider.login.json package, read only when a phone allowed for any app needs one.
     @TaskLocal static var profilePackage: @Sendable () -> String? = { (try? LoginProfiles.load(project: nil, warn: { _ in }))??.package }

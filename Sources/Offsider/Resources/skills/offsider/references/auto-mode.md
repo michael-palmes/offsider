@@ -46,7 +46,7 @@ It stops the device's sessions, shuts it down only if this session booted it wit
 | `OFFSIDER_WAIT_LOCK` | `--wait-lock <seconds>` on input commands, setters and `batch` |
 | `timeout` or a `perl` alarm | `--deadline <seconds>`, which every command takes: exit 124 (`deadline_exceeded`) after the same clean-up as Ctrl+C |
 | `OFFSIDER_TIMINGS=1` | `--timings`, which every command takes |
-| `OFFSIDER_SIMULATOR_SESSION_IDLE`, `OFFSIDER_ANDROID_SESSION_IDLE` or `OFFSIDER_IOS_SESSION_IDLE` | `--session-idle <seconds>` (1 to 3600), which every command takes and which beats them |
+| `OFFSIDER_SIMULATOR_SESSION_IDLE`, `OFFSIDER_ANDROID_SESSION_IDLE` or `OFFSIDER_IOS_SESSION_IDLE` | `--session-idle <seconds>` (1 to 3600), which every command takes and which beats them; a phone in personal use takes at most its default (60 Android, 300 iOS) |
 | `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>` once (Apple-signed, 26 or later); every later command uses it; `offsider xcode` shows which Xcode is in use and why |
 | a variable that holds the booted ID | `offsider boot <name>` prints the ID: pass it as `--device` |
 | a pipe that picks fields | `--json`, read in the tool result |

@@ -23,7 +23,7 @@ struct GlobalOptions: ParsableArguments {
     @Option(
         name: .customLong("session-idle"),
         help: ArgumentHelp(
-            "Keep the warm session this command starts or uses for this many idle seconds (1 to 3600), in place of the OFFSIDER_*_SESSION_IDLE variables (which it beats).",
+            "Keep the warm session this command starts or uses for this many idle seconds (1 to 3600; a phone in personal use, at most its default), in place of the OFFSIDER_*_SESSION_IDLE variables (which it beats).",
             valueName: "seconds"
         )
     )
@@ -55,9 +55,11 @@ struct GlobalOptions: ParsableArguments {
     }
 
     /// Hands each value to whatever reads its variable, so the flag and the variable behave the same.
-    func apply() {
+    func apply(choosing: (Int?) -> Void = { SessionIdleOption.chosen = $0 }) {
         DeviceLeaseRules.optionLabel = lease.flatMap(DeviceLease.validLabel)
         PhaseTimings.optionSet = timings
-        if let seconds = sessionIdle.flatMap(SessionIdleOption.seconds) { SessionIdleOption.apply(seconds) }
+        let seconds = sessionIdle.flatMap(SessionIdleOption.seconds)
+        choosing(seconds)
+        if let seconds { SessionIdleOption.apply(seconds) }
     }
 }
