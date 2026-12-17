@@ -290,7 +290,17 @@ struct Screenshot: AsyncParsableCommand {
             capture = try await ScreenCapture.capture(backend, device: booted.id)
         }
         let captureMs = Self.milliseconds(since: captureStarted)
-        if let tree, selected == nil { FrozenDisplay.check(capture, tree: tree, device: booted.id) }
+        var recovered: String?
+        if let read = tree, selected == nil, shownWidget == nil {
+            let fresh = await FrozenDisplay.screen(capture, tree: read, device: booted.id, restart: FrozenDisplay.restart(on: backend, device: booted.id)) {
+                let tree = try await treeSource()
+                return FrozenDisplay.Recovered(capture: try await ScreenCapture.capture(backend, device: booted.id), tree: tree)
+            }
+            if let fresh {
+                (capture, tree, recovered) = (fresh.capture, fresh.tree, "display")
+                recorder.update(token) { $0.recovered = "display" }
+            }
+        }
         let systemWindow = shownWidget == nil ? Self.namedSystemWindow(on: backend, device: booted.id, quiet: prompt != nil) : nil
         var masked: ScreenCapture.MaskResult?
         if !masks.isEmpty {
@@ -386,6 +396,7 @@ struct Screenshot: AsyncParsableCommand {
             report.captureMs = captureMs
             report.systemWindow = systemWindow
             report.widget = shownWidget?.report
+            report.recovered = recovered
             return report
         }
 
@@ -405,6 +416,7 @@ struct Screenshot: AsyncParsableCommand {
         report.captureMs = captureMs
         report.systemWindow = systemWindow
         report.widget = shownWidget?.report
+        report.recovered = recovered
         recorder.update(token) { entry in
             entry.changed = result.outcome == .changed
             entry.expect = result.expected.rawValue

@@ -42,6 +42,8 @@ public struct RunManifestLine: Codable, Equatable, Sendable {
     public var enrolled: Bool?
     /// `resumed` on the line a new session's `run start` writes when it takes over a run whose session exited, `device_left` and `device_back` when a run's device went and came back; nil on every capture.
     public var event: String?
+    /// `display` on a screenshot taken after Offsider recovered a frozen simulator display; nil on every other line.
+    public var recovered: String?
 
     public static let resumedEvent = "resumed"
     public static let deviceLeftEvent = "device_left"
@@ -51,9 +53,11 @@ public struct RunManifestLine: Codable, Equatable, Sendable {
         n: Int? = nil, file: String? = nil, command: String, step: Int? = nil, line: String? = nil, device: String? = nil, platform: String? = nil,
         time: Date, ms: Int, exit: Int, reason: String? = nil, args: [String]? = nil, output: String? = nil, diff: String? = nil,
         masked: Int? = nil, skippedBeneath: Int? = nil, maskUnproven: String? = nil, changed: Bool? = nil, expect: String? = nil, entries: Int? = nil, redacted: Int? = nil,
-        prompt: String? = nil, button: String? = nil, fields: [RunFieldOutcome]? = nil, ask: String? = nil, enrolled: Bool? = nil, event: String? = nil
+        prompt: String? = nil, button: String? = nil, fields: [RunFieldOutcome]? = nil, ask: String? = nil, enrolled: Bool? = nil, event: String? = nil,
+        recovered: String? = nil
     ) {
         self.event = event
+        self.recovered = recovered
         self.n = n
         self.file = file
         self.command = command
@@ -113,7 +117,8 @@ public struct RunManifestLine: Codable, Equatable, Sendable {
             + (fields.map { [("fields", .array($0.map { .object([("field", .string($0.field)), ("state", .string($0.state))]) }))] } ?? [])
             + (ask.map { [("ask", .string($0))] } ?? [])
             + (enrolled.map { [("enrolled", .bool($0))] } ?? [])
-            + (event.map { [("event", .string($0))] } ?? []))
+            + (event.map { [("event", .string($0))] } ?? [])
+            + (recovered.map { [("recovered", .string($0))] } ?? []))
     }
 
     public init(jsonLine: String) throws {
