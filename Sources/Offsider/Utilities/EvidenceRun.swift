@@ -54,15 +54,6 @@ struct ActiveRun: Equatable {
     let record: RunRecord?
 }
 
-extension RunDeviceDropMarker {
-    /// Whether the drop is `run`'s: its folder, and no earlier than the run started there, so a run that ended in the same folder never counts.
-    func belongs(to run: ActiveRun) -> Bool {
-        guard dir == run.folder.path else { return false }
-        guard let start = run.record?.startedAt ?? (try? run.folder.readState())?.startedAt else { return true }
-        return leftAt >= start
-    }
-}
-
 /// `runs/<record stem>.ended`: a run whose session went away, kept a day so a later capture can still say it is not recorded.
 struct EndedRunMarker: Codable, Equatable {
     static let keptFor: TimeInterval = 86_400
@@ -397,6 +388,7 @@ enum RunRegistry {
             return (state, false, false)
         }
         forgetEnded(dir, in: environment)
+        if takeover == nil, !unchanged { forgetDrops(in: folder.path, environment: environment) }
         if let owner {
             let record = RunRecord(dir: dir, label: state.label, startedAt: now, masks: takeover == nil ? masks : state.masks, owner: owner, expires: expires, devices: devices)
             try OffsiderPrivateDirectory.writeAtomically(try record.encoded(), named: record.fileName, in: try environment.runsDirectory())
@@ -478,6 +470,7 @@ enum RunRegistry {
             }
             return try records.map { record in
                 OffsiderPrivateDirectory.removeFile(named: record.fileName, in: try environment.runsDirectory())
+                forgetDrops(in: record.dir, environment: environment)
                 // An untrusted folder is left untouched: stopping only forgets the run, so a new `run start` can begin.
                 guard let trusted = try? trusted(record) else {
                     let state = RunState(label: record.label, startedAt: record.startedAt, stoppedAt: environment.now(), endedBy: "run-stop", masks: record.masks, devices: record.deviceList)
@@ -726,7 +719,7 @@ enum RunRegistry {
         guard run.record?.deviceList.contains(device) == true || counts(in: run.folder).seen.contains(where: { $0.device == device }) else { return }
         guard let directory = try? environment.runsDirectory() else { return }
         if let marker = RunDeviceDropMarker.read(device, in: directory) {
-            guard !marker.belongs(to: run) else { return }
+            guard marker.dir != run.folder.path else { return }
             _ = RunDeviceDropMarker.release(device, in: directory)
         }
         let now = environment.now()
@@ -742,8 +735,19 @@ enum RunRegistry {
         guard let directory = environment.existingRunsDirectory() else { return }
         for device in devices {
             guard let marker = RunDeviceDropMarker.read(device, in: directory), RunDeviceDropMarker.release(device, in: directory) else { continue }
-            guard let run = try? active(in: environment, device: device), marker.belongs(to: run) else { continue }
+            guard let run = try? active(in: environment, device: device), run.folder.path == marker.dir else { continue }
             _ = appendEvent(RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: environment.now(), ms: 0, exit: 0, event: RunManifestLine.deviceBackEvent), to: run.folder)
+        }
+    }
+
+    /// Removes the drop markers a run in `dir` left, so a run started there afresh neither skips a drop nor notes a return it never saw.
+    static func forgetDrops(in dir: String, environment: EvidenceRunEnvironment) {
+        guard let directory = environment.existingRunsDirectory() else { return }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+        let folder = RunFolder.resolvingParents(dir)
+        for name in names where name.hasSuffix(RunDeviceDrop.suffix) {
+            guard let marker = RunDeviceDropMarker.read(named: name, in: directory), RunFolder.resolvingParents(marker.dir) == folder else { continue }
+            OffsiderPrivateDirectory.removeFile(named: name, in: directory)
         }
     }
 

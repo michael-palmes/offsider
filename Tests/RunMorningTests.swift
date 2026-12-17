@@ -202,6 +202,21 @@ struct RunMorningTests {
         #expect(Self.events(fixture) == before)
     }
 
+    @Test("a run a new session takes over keeps its open drop, so the device's return is still noted there")
+    func takeoverKeepsDrop() throws {
+        let fixture = try RunFixture()
+        fixture.now = Self.start
+        try Self.startRun(fixture)
+        RunRegistry.noteDeviceLeft(Self.phone, command: "tap", reason: "device_not_found", in: fixture.environment())
+        RunTests.newSession(after: fixture)
+        fixture.now += 600
+        let session = fixture.environment(selfPID: 700, parentPID: 600)
+        let resumed = try RunRegistry.start(fixture.folder(), label: nil, masks: RunMasks(), devices: [Self.phone], in: session)
+        #expect(resumed.tookOver)
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: session)
+        #expect(Self.events(fixture).first == RunManifestLine.deviceLeftEvent && Self.events(fixture).last == RunManifestLine.deviceBackEvent)
+    }
+
     @Test("a device the run does not name, nor its manifest, records nothing, so a mistyped id leaves no trace")
     func strangerRecordsNothing() throws {
         let fixture = try RunFixture()

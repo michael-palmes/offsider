@@ -41,7 +41,11 @@ public struct RunDeviceDropMarker: Codable, Equatable, Sendable {
 
     /// The device's marker, or nil when it has none; one `open` when it has none, and an unreadable one counts as none.
     public static func read(_ device: RunDevice, in directory: String) -> RunDeviceDropMarker? {
-        guard let data = try? OffsiderPrivateDirectory.readOwnedFile(named: RunDeviceDrop.fileName(device), in: directory, maxBytes: maximumBytes),
+        read(named: RunDeviceDrop.fileName(device), in: directory)
+    }
+
+    public static func read(named name: String, in directory: String) -> RunDeviceDropMarker? {
+        guard let data = try? OffsiderPrivateDirectory.readOwnedFile(named: name, in: directory, maxBytes: maximumBytes),
               let marker = try? RunCoding.decoder.decode(RunDeviceDropMarker.self, from: data), marker.version == 1 else { return nil }
         return marker
     }
