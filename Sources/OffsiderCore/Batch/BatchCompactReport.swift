@@ -75,7 +75,7 @@ public struct BatchCompactReport: Sendable {
                 ("dispatched", .string(dispatched.rawValue)),
                 ("error", .object(error)),
             ])
-            return UntrustedPaths.marked(document, UntrustedPaths.under("error", ["message", "ask"])).rendered(compact: true)
+            return UntrustedPaths.marked(document, UntrustedPaths.under("error", UntrustedPaths.errorFields)).rendered(compact: true)
         }
     }
 }
