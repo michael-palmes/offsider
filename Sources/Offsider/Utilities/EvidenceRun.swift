@@ -463,7 +463,9 @@ enum RunRegistry {
             try refuseDevices(device.map { [$0] } ?? [], under: path)
             let folder = RunFolder(path: path)
             guard dir.map({ $0 == path }) ?? true, try folderState(folder) != nil else { return [] }
-            return [try timeline(ending: folder, at: environment.now(), again: "offsider run stop --summary")]
+            let ended = try timeline(ending: folder, at: environment.now(), again: "offsider run stop --summary")
+            forgetDrops(in: path, environment: environment)
+            return [ended]
         case .none:
             let records = try sessionRecords(of: environment).filter { record in
                 (dir.map { record.dir == $0 } ?? true) && (device.map { record.deviceList.contains($0) } ?? true)

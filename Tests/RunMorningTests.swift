@@ -216,6 +216,26 @@ struct RunMorningTests {
         #expect(Self.events(fixture) == before)
     }
 
+    @Test("run stop under OFFSIDER_RUN forgets the folder's open drops, so captures there afterwards never note a return they did not see")
+    func overrideStopForgetsDrops() throws {
+        let fixture = try RunFixture()
+        fixture.now = Self.start
+        let variables = ["OFFSIDER_RUN": fixture.folder()]
+        let environment = fixture.environment(variables: variables)
+        _ = try fixture.start(variables: variables)
+        try RunFolder(path: fixture.folder()).append(Self.line("screenshot", at: 0))
+        RunRegistry.noteDeviceLeft(Self.phone, command: "tap", reason: "device_not_found", in: environment)
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent])
+        let markers = { try FileManager.default.contentsOfDirectory(atPath: fixture.runsDirectory).filter { $0.hasSuffix(RunDeviceDrop.suffix) } }
+        #expect(try markers().count == 1)
+
+        _ = try RunRegistry.stop(in: environment)
+        #expect(try markers().isEmpty)
+        try FileManager.default.removeItem(atPath: fixture.folder())
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: environment)
+        #expect(Self.events(fixture).isEmpty)
+    }
+
     @Test("a run a new session takes over keeps its open drop, so the device's return is still noted there")
     func takeoverKeepsDrop() throws {
         let fixture = try RunFixture()
