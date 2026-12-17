@@ -10,7 +10,9 @@ struct AppClearCommand: AsyncParsableCommand {
         Deletes the app's data and caches and stops it (`pm clear`), keeping the app installed, so a run reaches a \
         true first launch. Android emulators and test devices only: a phone in personal use is refused before anything \
         is sent, and so is a copy an app store installed (Google Play, Galaxy Store, the Amazon Appstore or AppGallery), \
-        on any device. Not on iOS: on a simulator, `app uninstall` then `app install` starts it fresh.
+        on any device. An app with app guard rules (`offsider guard status`) asks a person at the Mac first, and under \
+        OFFSIDER_UNATTENDED exits with person_required. Not on iOS: on a simulator, `app uninstall` then `app install` \
+        starts it fresh.
 
         Example:
           offsider app clear --app com.example.app --device emulator-5554
@@ -76,6 +78,7 @@ enum AppDataClear {
                 "\(app) on \(id.rawValue) came from \(store), so its data may be someone's own, and Offsider will not clear it. Nothing was cleared. Install a debug or test build of \(app), then clear that."
             )
         }
+        try await AppGuard.checkClear(app, device: id)
         return try await clearer.clearAppData(app, on: id)
     }
 }

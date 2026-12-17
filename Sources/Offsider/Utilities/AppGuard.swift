@@ -212,6 +212,29 @@ enum AppGuard {
         try await settle(hit, set: set, device: device)
     }
 
+    /// `app clear` on an app with guard rules: whatever the rules guard, a person approves wiping its data at the Mac first.
+    static func checkClear(_ app: String, device: DeviceID) async throws {
+        let loaded = GuardSources.current()
+        guard !loaded.isEmpty else { return }
+        if let problem = loaded.problem {
+            throw CLIError(errorDescription: "\(problem) Offsider cleared nothing. Fix the file, or move it aside.", reason: .usage)
+        }
+        let set = loaded.set(for: app)
+        guard set.state != .missing else { return }
+        if set.state == .changed { throw rulesUntrusted(app, loaded: loaded) }
+        let what = "\(app) has app guard rules, so clearing its data asks a person first"
+        let ask = Unattended.runAsk(then: "approve it with Touch ID")
+        if Unattended.isOn {
+            throw CLIError(errorDescription: "\(what), and \(UnattendedMode.because), so nobody was asked. Nothing was cleared.", reason: .personRequired, ask: ask)
+        }
+        do {
+            try await environment.confirm("clear the data of \(app) on \(PromptScreen.label(device.rawValue))")
+        } catch {
+            throw CLIError(errorDescription: "\(what), and nobody approved it at this Mac. Nothing was cleared.", reason: .personRequired, ask: ask)
+        }
+        Console.current.notice(Notice(kind: .note, text: "A person approved clearing \(app)'s data", label: "Try"))
+    }
+
     /// Changed rules need a person to approve them again; a seal the Keychain would not read needs only the Keychain back.
     private static func rulesUntrusted(_ app: String, loaded: GuardSources.Loaded) -> CLIError {
         guard let detail = loaded.sealUnreadable else { return rulesChanged(app) }

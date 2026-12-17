@@ -29,7 +29,19 @@ final class FakeAppClearer: FakeDeviceBackend, AppDataClearing, AppLifecycleCont
     func openLink(_ url: String, in app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch { AppLaunch(app: app, start: nil, restarted: restart) }
 }
 
-@Suite("app clear")
+/// The reasons a person at the Mac was asked to confirm.
+final class AskLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [String] = []
+
+    var reasons: [String] { lock.withLock { asked } }
+
+    func add(_ reason: String) {
+        lock.withLock { asked.append(reason) }
+    }
+}
+
+@Suite("app clear", .serialized)
 @MainActor
 struct AppClearTests {
     static let app = AppReinstallTests.app
@@ -75,6 +87,104 @@ struct AppClearTests {
         #expect(refused?.errorDescription?.contains("app clear deletes an app's data") == true)
         #expect(refused?.errorDescription?.hasSuffix("Nothing was sent.") == true)
         #expect(backend.calls.isEmpty)
+    }
+
+    static func guarded(_ apps: [String] = [app], sealIntact: Bool = true, problem: String? = nil) -> GuardSources.Loaded {
+        var loaded = GuardSources.Loaded()
+        let rule = GuardRule(name: "Place an order", action: .ask, control: GuardMatcher(id: "order-confirm"))
+        loaded.approvals = GuardApprovals().approving(GuardConfig(apps: apps, rules: [rule]), source: nil, now: Date(timeIntervalSince1970: 0))
+        loaded.sealIntact = sealIntact
+        loaded.sealedApps = sealIntact ? [] : apps
+        loaded.problem = problem
+        return loaded
+    }
+
+    /// Clears under `loaded` with a person who answers `approves`; returns what the device was sent, who was asked and the failure.
+    func clear(
+        _ loaded: GuardSources.Loaded, installer: String = "com.android.shell", approves: Bool = true, unattended: Bool = false, testDevice: Bool = false
+    ) async -> (calls: [String], asked: [String], failure: CLIError?) {
+        let backend = FakeAppClearer(installer: installer)
+        let route = Self.route(backend, allowance: testDevice ? AppReinstallTests.allowance(testDevice: true) : nil)
+        let asked = AskLog()
+        let environment = AppGuard.Environment(
+            confirm: { reason in
+                asked.add(reason)
+                if !approves { throw CLIError.personRequired("declined", ask: "Can you approve it?") }
+            },
+            signedIn: { _, _ in nil }, isTestDevice: { _ in testDevice ? true : nil }
+        )
+        var failure: CLIError?
+        await GuardSources.$source.withValue({ loaded }) {
+            await AppGuard.$environment.withValue(environment) {
+                await Unattended.$isOn.withValue(unattended) {
+                    await Unattended.$arguments.withValue({ ["app", "clear", "--app", Self.app, "--device", Self.emulator.rawValue] }) {
+                        do {
+                            _ = try await AppDataClear.clear(Self.app, route: route)
+                        } catch {
+                            failure = error as? CLIError ?? CLIError(errorDescription: error.localizedDescription)
+                        }
+                    }
+                }
+            }
+        }
+        return (backend.calls, asked.reasons, failure)
+    }
+
+    @Test("with no guard rules, or rules only for other apps, it clears without asking anyone", arguments: [false, true])
+    func noRulesClears(otherAppOnly: Bool) async {
+        let loaded = otherAppOnly ? Self.guarded(["com.example.other"]) : GuardSources.Loaded()
+        let result = await clear(loaded, unattended: true)
+        #expect(result.failure == nil)
+        #expect(result.calls == ["info", "clear"])
+        #expect(result.asked.isEmpty)
+    }
+
+    @Test("an app with guard rules asks a person first, on an emulator and on a test device", arguments: [false, true])
+    func rulesAsk(testDevice: Bool) async {
+        let result = await clear(Self.guarded(), testDevice: testDevice)
+        #expect(result.failure == nil)
+        #expect(result.asked.count == 1)
+        #expect(result.asked.first?.hasPrefix("clear the data of \(Self.app) on ") == true)
+        #expect(result.calls == ["info", "clear"])
+    }
+
+    @Test("an app with guard rules is left as it was when the person declines")
+    func declined() async {
+        let result = await clear(Self.guarded(), approves: false)
+        #expect(result.failure?.reason == .personRequired)
+        #expect(result.failure?.errorDescription == "\(Self.app) has app guard rules, so clearing its data asks a person first, and nobody approved it at this Mac. Nothing was cleared.")
+        #expect(result.calls == ["info"])
+    }
+
+    @Test("unattended, an app with guard rules is refused with the step for a person, and nobody is asked")
+    func unattendedRefuses() async {
+        let result = await clear(Self.guarded(), unattended: true)
+        #expect(result.failure?.reason == .personRequired)
+        #expect(result.failure?.errorDescription?.contains("OFFSIDER_UNATTENDED is on, so nobody was asked. Nothing was cleared.") == true)
+        #expect(result.failure?.ask == "Can you run `offsider app clear --app \(Self.app) --device emulator-5554` at the Mac and approve it with Touch ID?")
+        #expect(result.asked.isEmpty)
+        #expect(result.calls == ["info"])
+    }
+
+    @Test("rules that cannot be trusted, or a guard file that cannot be read, clear nothing and ask nobody")
+    func untrustedRules() async {
+        let changed = await clear(Self.guarded(sealIntact: false))
+        #expect(changed.failure?.reason == .guardedControl)
+        #expect(changed.calls == ["info"])
+        #expect(changed.asked.isEmpty)
+        let broken = await clear(Self.guarded(problem: "Could not read offsider.guard.json: bad."))
+        #expect(broken.failure?.reason == .usage)
+        #expect(broken.failure?.errorDescription?.contains("Offsider cleared nothing") == true)
+        #expect(broken.calls == ["info"])
+        #expect(broken.asked.isEmpty)
+    }
+
+    @Test("a store copy of a guarded app is refused before anyone is asked")
+    func storeCopyBeforeAsking() async {
+        let result = await clear(Self.guarded(), installer: "com.android.vending")
+        #expect(result.failure?.errorDescription?.contains("Nothing was cleared") == true)
+        #expect(result.calls == ["info"])
+        #expect(result.asked.isEmpty)
     }
 
     @Test("iOS is refused before routing: a simulator is pointed at uninstall then install, an iPhone at nothing")
