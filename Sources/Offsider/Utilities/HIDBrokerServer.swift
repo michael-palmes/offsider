@@ -196,6 +196,7 @@ final class HIDBrokerServer {
     private let endpointIdentity: HIDBrokerSocketIdentity?
     private let sink: HIDBrokerSink
     private let accessibility: BrokerAccessibilityHold?
+    private let orientation: (@MainActor (UInt32) async -> UInt32?)?
     private let isCurrentBoot: () -> Bool
     private let admits: (Int32) -> Bool
     private let writeLog: (String) -> Void
@@ -219,6 +220,7 @@ final class HIDBrokerServer {
         endpoint: String?,
         sink: HIDBrokerSink,
         accessibility: BrokerAccessibilityHold? = nil,
+        orientation: (@MainActor (UInt32) async -> UInt32?)? = nil,
         isCurrentBoot: @escaping () -> Bool,
         admits: @escaping (Int32) -> Bool,
         idleSeconds: Int,
@@ -231,6 +233,7 @@ final class HIDBrokerServer {
         self.endpointIdentity = endpoint.flatMap { try? HIDBroker.socketIdentity(at: $0) }
         self.sink = sink
         self.accessibility = accessibility
+        self.orientation = orientation
         self.isCurrentBoot = isCurrentBoot
         self.admits = admits
         self.idleSeconds = idleSeconds
@@ -353,6 +356,9 @@ final class HIDBrokerServer {
             case .accessibility:
                 let session = stopReason == nil ? accessibility?.heldToken() : nil
                 reply(HIDBrokerReply(accessibilityHeld: session != nil, accessibilitySession: session), to: client)
+            case .orientation:
+                let raw: UInt32? = if stopReason == nil, let orientation { await orientation(request.screenID ?? 1) } else { nil }
+                reply(HIDBrokerReply(orientation: raw), to: client)
             case .input:
                 guard let event = request.event?.hid else {
                     reply(HIDBrokerReply(error: "The simulator input broker got a request with no input. Nothing was sent."), to: client)
