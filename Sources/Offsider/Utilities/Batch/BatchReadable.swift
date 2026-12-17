@@ -146,10 +146,15 @@ extension DescribeUI: BatchReadable {
 extension Screenshot: BatchReadable {
     func runInBatch(context: BatchContext, logger: OffsiderLogger) async throws -> BatchReadResult {
         let masks = try masksWithRunDefaults(try maskPlan(batchDefault: context.maskSecure), device: context.device)
+        var reads = 0
         let report = try await PhoneRead.$overSystemWindow.withValue(true) {
             try await take(try request(), on: context.route, masks: masks, recover: true) {
+                reads += 1
                 guard let reader = context.backend as? any MaskTreeReading else {
-                    return try await context.backend.readingWithGaps(on: context.device) { try await context.maskTree() }
+                    let again = reads > 1
+                    return try await context.backend.readingWithGaps(on: context.device) {
+                        again ? try await context.accessibilityTree(forceRefresh: true) : try await context.maskTree()
+                    }
                 }
                 return try await reader.maskTree(for: context.device)
             }
