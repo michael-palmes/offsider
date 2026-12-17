@@ -103,7 +103,7 @@ extension BatchContext {
         var result = result
         do {
             let step = try Screenshot.parse(["--device", device.rawValue, "--mask-secure"])
-            let shot = try await step.runInBatch(context: self, logger: OffsiderLogger())
+            let shot = try await step.runInBatch(context: self, recover: false)
             guard case .screenshot(let report) = shot.detail, let path = report.path else { return result }
             CommandScope.current.audit.noteFailureScreenshot()
             result.screenshot = path
@@ -145,10 +145,15 @@ extension DescribeUI: BatchReadable {
 
 extension Screenshot: BatchReadable {
     func runInBatch(context: BatchContext, logger: OffsiderLogger) async throws -> BatchReadResult {
+        try await runInBatch(context: context, recover: true)
+    }
+
+    @MainActor
+    func runInBatch(context: BatchContext, recover: Bool) async throws -> BatchReadResult {
         let masks = try masksWithRunDefaults(try maskPlan(batchDefault: context.maskSecure), device: context.device)
         var reads = 0
         let report = try await PhoneRead.$overSystemWindow.withValue(true) {
-            try await take(try request(), on: context.route, masks: masks, recover: true) {
+            try await take(try request(), on: context.route, masks: masks, recover: recover) {
                 reads += 1
                 guard let reader = context.backend as? any MaskTreeReading else {
                     let again = reads > 1
