@@ -1176,7 +1176,7 @@ struct RunTests {
         """)
         let json = timeline.jsonLine(timeZone: RunFixture.timeZone)
         #expect(json.hasPrefix(#"{"version":1,"dir":"/tmp/run","label":"PR 123","devices":[],"startedAt":"2026-10-05T15:11:07.000+09:30","stoppedAt":"2026-10-05T15:42:50.000+09:30","entries":[{"n":1,"#))
-        #expect(json.hasSuffix(#""entriesTotal":4,"files":3,"failures":1,"unrecorded":["0004-screenshot-15.20.00.png"],"unrecordedTotal":1,"manifestTruncated":false,"untrusted":["entries[].line"]}"#))
+        #expect(json.hasSuffix(#""entriesTotal":4,"files":3,"failures":1,"unrecorded":["0004-screenshot-15.20.00.png"],"unrecordedTotal":1,"manifestTruncated":false,"sharedFolder":false,"untrusted":["entries[].line"]}"#))
         _ = fixture
     }
 

@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `wait`, `assert`, and `app launch` and `app open` with `--wait-for`, with `--json`, list `error.hint` in `untrusted` when it names the nearest element on screen.
 - A phone that shows no window says to unlock the phone, not the emulator.
 - `run stop --json` lists each entry's batch `line`, `args`, alert `prompt` and `button`, and `ask` in `untrusted`, as `run status --morning --json` does for its asks: they can hold words from the screen, which an agent should read as data. The text view already quotes an alert's words.
+- `run stop --summary` under `OFFSIDER_RUN=<dir>` no longer prints a manifest or file names from a folder others can write to, a linked folder or manifest, or one that is not yours: it still ends the run, lists nothing and says why, naming `chmod go-w <dir>` and `offsider run stop --summary` to read it after. `--json` adds `sharedFolder` and puts the note on stderr. Every `run stop` now reads the manifest and lists the folder through one open descriptor, so a folder swapped in after the check is never read.
 
 ## [0.19.0] - 2026-12-03
 
