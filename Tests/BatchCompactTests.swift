@@ -301,10 +301,24 @@ struct BatchCompactTests {
         #expect(OffsiderCommand.message(for: try #require(error)) == Batch.compactContinueMessage)
     }
 
-    @Test("--compact with a describe-ui step is refused before anything is sent")
-    func refusesDescribeStep() async throws {
+    @Test("--compact with a describe-ui step is refused while parsing, under batch's own usage line")
+    func refusesDescribeStep() throws {
+        let error = #expect(throws: (any Error).self) {
+            _ = try OffsiderCommand.parseAsRoot(["batch", "--step", "tap -x 195 -y 122", "--step", "describe-ui --summary", "--compact", "--device", Self.device.rawValue])
+        }
+        #expect(OffsiderCommand.exitCode(for: try #require(error)) == .validationFailure)
+        #expect(OffsiderCommand.message(for: try #require(error)) == Batch.compactDescribeMessage)
+        #expect(OffsiderCommand.fullMessage(for: try #require(error)).contains("Usage: offsider batch"))
+    }
+
+    @Test("--compact with a describe-ui step from --file is refused before anything is sent")
+    func refusesDescribeStepFromFile() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("steps.txt")
+        try "tap -x 195 -y 122\ndescribe-ui --summary\n".write(to: file, atomically: true, encoding: .utf8)
         let backend = FakeDeviceBackend(trees: [Self.closed], screen: Self.screen)
-        let batch = try Batch.parse(["--step", "tap -x 195 -y 122", "--step", "describe-ui --summary", "--compact", "--device", Self.device.rawValue])
+        let batch = try Batch.parse(["--file", file.path, "--compact", "--device", Self.device.rawValue])
 
         let error = await #expect(throws: (any Error).self) {
             try await batch.run(on: DeviceRouter.Route(backend: backend, device: Self.device), logger: OffsiderLogger())

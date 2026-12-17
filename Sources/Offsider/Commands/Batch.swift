@@ -129,6 +129,7 @@ struct Batch: AsyncParsableCommand {
         if compact, continueOnError {
             throw ValidationError(Self.compactContinueMessage)
         }
+        if compact { try Self.refuseCompactReads(steps) }
 
         guard typeChunkSize > 0 else {
             throw ValidationError("--type-chunk-size must be greater than 0.")
