@@ -362,7 +362,7 @@ struct Screenshot: AsyncParsableCommand {
             let url = try ScreenCapture.write(try rendered.encoded(as: request.format), to: target)
             path = url.path
             Self.saved(url.path, width: rendered.image.width, height: rendered.image.height)
-            if moved != nil { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
+            if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
         var runFile: String?
         if let token {
@@ -465,7 +465,7 @@ struct Screenshot: AsyncParsableCommand {
             let url = try ScreenCapture.write(png, to: target)
             path = url.path
             Self.saved(url.path, width: size.width, height: size.height)
-            if moved != nil { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
+            if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
         var runFile: String?
         if let token {
@@ -526,8 +526,12 @@ struct Screenshot: AsyncParsableCommand {
         return window
     }
 
+    /// Off in `batch --compact`, whose one line names the capture: no `Screenshot saved to` and no note on where it went.
+    @TaskLocal static var announcesSaved = true
+
     /// `Screenshot saved to <path> (W x H px)` on stderr for an agent; a person reads the receipt.
     private static func saved(_ path: String, width: Int, height: Int) {
+        guard announcesSaved else { return }
         let size = "\(width) x \(height) px"
         ReadPersonView.saved("Screenshot saved to \(path) (\(size))", person: "Screenshot saved to \(TerminalText.homePath(path)) · \(size)")
     }

@@ -623,10 +623,10 @@ public enum AgentHookPolicy {
         case "am" where words.first == "start": return "offsider app launch --app <app id> \(device)"
         case "monkey": return "offsider app launch \(app(words.firstIndex(of: "-p").flatMap { words.indices.contains($0 + 1) ? words[$0 + 1] : nil })) --restart \(device)"
         case "input" where words.first == "tap": return "offsider tap -x <x> -y <y> \(device)"
-        case "input" where words.first == "text": return "offsider type --text <text> \(device)"
+        case "input" where words.first == "text": return "offsider type <text> \(device)"
         case "input" where words.first == "swipe": return "offsider swipe --start-x <x> --start-y <y> --end-x <x> --end-y <y> \(device)"
         case "input" where words.first == "keyevent": return "offsider button back \(device)"
-        case "uiautomator" where words.first == "dump": return "offsider describe-ui --json \(device)"
+        case "uiautomator" where words.first == "dump": return "offsider describe-ui --compact \(device)"
         default: return nil
         }
     }
