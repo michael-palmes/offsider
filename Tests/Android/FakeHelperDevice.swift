@@ -126,7 +126,7 @@ final class FakeHelperDevice: @unchecked Sendable {
     }
 
     private func handle(_ service: String) -> FakeAdbServer.Reply {
-        if service.hasPrefix("shell,v2,raw:"), service.contains("app_process") {
+        if service.hasPrefix("shell,v2,raw:"), service.contains("app_process"), !service.contains(HelperProcess.marker) {
             return .session(startShell(String(service.dropFirst("shell,v2,raw:".count))))
         }
         if service == "shell,v2,raw:pidof offsider-helper" {

@@ -62,6 +62,7 @@ struct HelperProcessTests {
         "com.example.app\0",
         "offsider-helper-two\0",
         "sh\0-c\0echo offsider-helper\0",
+        "sh\0-c\0f=x; exec app_process /data/local/tmp --nice-name=offsider-helper com.mpalmes.offsider.helper.OffsiderHelper serve --idle-timeout-ms 10000\0",
         "app_process\0/system/bin\0com.example.Other\0serve\0",
         "",
     ])

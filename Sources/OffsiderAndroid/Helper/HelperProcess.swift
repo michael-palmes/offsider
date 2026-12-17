@@ -24,7 +24,7 @@ enum HelperProcess {
         "p=\(pid); d=\(AdbShellQuoting.quote(proc))/$p; u() { while read -r k v r; do [ \"$k\" = Uid: ] && echo \"$v\" && return; done <\"$d/status\"; }; "
             + "h() { [ -d \"$d\" ] || return 2; [ \"$(u 2>/dev/null)\" = \"$(id -u)\" ] || return 1; "
             + "case \"$(tr '\\0' ' ' <\"$d/cmdline\" 2>/dev/null)\" in "
-            + "'\(HelperLauncher.processName)'|'\(HelperLauncher.processName) '*|*' \(HelperLauncher.mainClass) serve '*) return 0;; esac; return 1; }; "
+            + "'\(HelperLauncher.processName)'|'\(HelperLauncher.processName) '*|'app_process '*' \(HelperLauncher.mainClass) serve '*) return 0;; esac; return 1; }; "
             + "h; case $? in 2) echo \(marker)gone; exit 0;; 1) echo \(marker)foreign; exit 0;; esac; "
             + "kill -9 $p 2>/dev/null; i=0; while [ $i -lt 10 ]; do h || { echo \(marker)ended; exit 0; }; sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done; "
             + "echo \(marker)alive"
