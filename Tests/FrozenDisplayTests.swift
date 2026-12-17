@@ -164,6 +164,21 @@ struct FrozenDisplayTests {
         #expect(try await Self.warnings(trees: [Self.signIn(relaunched: false), Self.signIn(relaunched: true, heading: "Create an account")]).contains("the elements on screen changed"))
     }
 
+    @Test("a recovered capture says so in --json and on its manifest line, and every other capture leaves the key out")
+    func recoveredReported() throws {
+        var report = ScreenshotReport(path: nil, width: 1, height: 1, pixelsPerPoint: nil, region: nil, orientation: nil, upright: true, format: .png)
+        #expect(!report.jsonLine().contains("recovered"))
+        report.recovered = "display"
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(report.jsonLine().utf8)) as? [String: Any])
+        #expect(payload["recovered"] as? String == "display")
+
+        let plain = RunManifestLine(n: 1, file: "001.png", command: "screenshot", time: Date(timeIntervalSince1970: 0), ms: 40, exit: 0)
+        #expect(!plain.jsonLine().contains("recovered"))
+        let line = RunManifestLine(n: 2, file: "002.png", command: "screenshot", time: Date(timeIntervalSince1970: 0), ms: 900, exit: 0, recovered: "display")
+        #expect(line.jsonLine().contains(#""recovered":"display""#))
+        #expect(try RunManifestLine(jsonLine: line.jsonLine()) == line)
+    }
+
     @Test("a record from an older build is not read, so an upgrade never takes its first capture for a frozen one")
     func olderRecordIgnored() {
         #expect(FrozenDisplayRecord(data: Data(#"{"v":2,"image":"a","tree":"b"}"#.utf8)) == nil)

@@ -64,7 +64,10 @@ enum FrozenDisplay {
             Console.current.notice(notRecoveredNotice(device, detail: OffsiderCommand.message(for: error)))
             return nil
         }
-        guard var after = record(again.capture, tree: again.tree) else { return nil }
+        guard var after = record(again.capture, tree: again.tree) else {
+            Console.current.notice(notRecoveredNotice(device, detail: "the new capture could not be read"))
+            return nil
+        }
         after.recoveredAt = now
         try? OffsiderPrivateDirectory.writeAtomically(after.encoded(), named: frozen.name, in: frozen.directory)
         guard after.image != frozen.record.image else {

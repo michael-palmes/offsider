@@ -147,7 +147,7 @@ extension Screenshot: BatchReadable {
     func runInBatch(context: BatchContext, logger: OffsiderLogger) async throws -> BatchReadResult {
         let masks = try masksWithRunDefaults(try maskPlan(batchDefault: context.maskSecure), device: context.device)
         let report = try await PhoneRead.$overSystemWindow.withValue(true) {
-            try await take(try request(), on: context.route, masks: masks) {
+            try await take(try request(), on: context.route, masks: masks, recover: true) {
                 guard let reader = context.backend as? any MaskTreeReading else {
                     return try await context.backend.readingWithGaps(on: context.device) { try await context.maskTree() }
                 }
