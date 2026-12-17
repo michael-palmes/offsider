@@ -1,6 +1,6 @@
 import Foundation
 
-/// `run status --morning` for one run, from its manifest alone: person steps, drops, failures by reason and idle devices, never a typed value or a label.
+/// `run status --morning` for one run, from its manifest alone: person steps, drops, failures by reason and idle devices, never a typed value or a file name.
 public struct RunMorning: Equatable, Sendable {
     public struct PersonStep: Equatable, Sendable {
         public let ask: String
@@ -147,10 +147,10 @@ public struct RunMorning: Equatable, Sendable {
         more.map { "Every entry: `\($0)` (it ends the run)." } ?? "Every entry is in \((dir as NSString).appendingPathComponent(RunFolder.manifestName))."
     }
 
-    func stepText(_ step: PersonStep, number: Int, timeZone: TimeZone) -> String {
+    func stepText(_ step: PersonStep, number: Int, timeZone: TimeZone, quoted: Bool = false) -> String {
         let first = RunClock.clock(step.firstAt, separator: ":", timeZone: timeZone)
         let when = step.count == 1 ? first : "\(step.count) times since \(first)"
-        return "\(number). \(step.ask) (\(when))"
+        return "\(number). \(quoted ? TerminalText.quoted(step.ask, cap: nil) : step.ask) (\(when))"
     }
 
     func dropText(_ drop: Drop, timeZone: TimeZone) -> String {
@@ -170,7 +170,7 @@ public struct RunMorning: Equatable, Sendable {
         }
         if !personSteps.isEmpty {
             lines.append("Steps for a person: \(personSteps.count)")
-            lines += personSteps.prefix(Self.shownSteps).enumerated().map { "  " + stepText($1, number: $0 + 1, timeZone: timeZone) }
+            lines += personSteps.prefix(Self.shownSteps).enumerated().map { "  " + stepText($1, number: $0 + 1, timeZone: timeZone, quoted: true) }
             if personSteps.count > Self.shownSteps { lines.append("  \(personSteps.count - Self.shownSteps) more") }
         }
         if !drops.isEmpty {
@@ -223,14 +223,17 @@ public struct RunMorning: Equatable, Sendable {
         ])
     }
 
-    /// `{"version":1,"ok":true,"runs":[…],"ended":[…]}`: live runs, then runs that ended because their session went or they expired.
+    /// An ask may hold a control's label from the screen, masked but not dropped.
+    static let untrustedPaths = ["runs[].personSteps[].ask", "ended[].personSteps[].ask"]
+
+    /// `{"version":1,"ok":true,"runs":[…],"ended":[…],"untrusted":[…]}`: live runs, then runs that ended because their session went or they expired.
     public static func jsonLine(runs: [RunMorning], ended: [RunMorning], timeZone: TimeZone = .current) -> String {
-        OrderedJSON.object([
+        UntrustedPaths.marked(.object([
             ("version", .integer(1)),
             ("ok", .bool(true)),
             ("runs", .array(runs.map { $0.json(timeZone: timeZone) })),
             ("ended", .array(ended.map { $0.json(timeZone: timeZone) })),
-        ]).rendered(compact: true)
+        ]), untrustedPaths).rendered(compact: true)
     }
 
     /// A person's view of one run: a header, the steps in full as prose, then drops, failures and idle devices in one grouped table.

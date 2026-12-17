@@ -55,8 +55,22 @@ struct RunMorningTests {
         #expect(steps.map(\.count) == [2, 1])
         #expect(steps[0].firstAt == Self.start.addingTimeInterval(20) && steps[0].lastAt == Self.start.addingTimeInterval(30))
         let text = Self.digest().text(now: Self.start.addingTimeInterval(3600), timeZone: RunFixture.timeZone)
-        #expect(text.contains("  1. \(Self.unlockAsk) (2 times since 17:30:20)"))
-        #expect(text.contains("  2. \(Self.approveAsk) (17:31:40)"))
+        #expect(text.contains("  1. \"\(Self.unlockAsk)\" (2 times since 17:30:20)"))
+        #expect(text.contains("  2. \"\(Self.approveAsk)\" (17:31:40)"))
+    }
+
+    @Test("an ask holding a control's label is quoted for an agent and named untrusted in the JSON, live or ended")
+    func asksMarkedUntrusted() {
+        let ask = "Can you approve the tap on \"Pay now\" with Touch ID at the Mac, or tap it on the device yourself?"
+        let digest = Self.digest([Self.line("tap", at: 20, exit: 1, reason: "person_required", ask: ask)])
+        let text = digest.text(now: Self.start.addingTimeInterval(3600), timeZone: RunFixture.timeZone)
+        #expect(text.contains(#"  1. "Can you approve the tap on \"Pay now\" with Touch ID at the Mac, or tap it on the device yourself?" (17:30:20)"#))
+        let live = RunMorning.jsonLine(runs: [digest], ended: [], timeZone: RunFixture.timeZone)
+        #expect(live.hasSuffix(#","untrusted":["runs[].personSteps[].ask"]}"#))
+        let ended = RunMorning.jsonLine(runs: [], ended: [digest], timeZone: RunFixture.timeZone)
+        #expect(ended.hasSuffix(#","untrusted":["ended[].personSteps[].ask"]}"#))
+        let quiet = RunMorning.jsonLine(runs: [Self.digest([Self.line("screenshot", at: 10)])], ended: [], timeZone: RunFixture.timeZone)
+        #expect(!quiet.contains("untrusted"))
     }
 
     @Test("a drop pairs with the next return of the same device, a repeat while it is gone is no new drop, and one not back says so")
@@ -79,7 +93,7 @@ struct RunMorningTests {
         #expect(Self.digest().failureCount == 6)
     }
 
-    @Test("no typed value, label, prompt, batch line or file name reaches the digest or its JSON")
+    @Test("no typed value, alert prompt or button, batch line or file name reaches the digest or its JSON")
     func noValues() {
         let digest = Self.digest()
         let text = digest.text(now: Self.start.addingTimeInterval(3600), timeZone: RunFixture.timeZone)
