@@ -725,7 +725,7 @@ enum RunRegistry {
         case nil: return nil
         case .writableByOthers: return "Other users can write to this folder, so its manifest was not read: run `chmod go-w \(VerifyOutput.shellWord(dir))`."
         case .link: return "This folder or its manifest is a link, so its manifest was not read: start the run in the real folder."
-        case .notYours: return "This folder or its manifest belongs to another user, so its manifest was not read."
+        case .notYours: return "This folder or its manifest is not yours alone, so its manifest was not read."
         }
     }
 

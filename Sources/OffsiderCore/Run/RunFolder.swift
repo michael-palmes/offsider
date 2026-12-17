@@ -304,36 +304,25 @@ public struct RunFolder: Equatable, Sendable {
         case writableByOthers, link, notYours
     }
 
-    /// `manifestRead` through one descriptor of the folder, checked and read on the same files, so a swap between check and read changes nothing.
+    /// `manifestRead` through `UntrustedRead` in the folder's own descriptor, the folder checked on that descriptor, so a swap between check and read changes nothing.
     public func privateManifestRead(uid: uid_t = getuid()) -> (lines: [RunManifestLine], truncated: Bool, refusal: ManifestRefusal?) {
         let folder = unsafe open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard folder >= 0 else { return ([], false, Self.refusal(openErrno: errno)) }
+        guard folder >= 0 else { return ([], false, errno == ENOENT ? nil : errno == ELOOP || errno == ENOTDIR ? .link : .notYours) }
         defer { close(folder) }
         var info = stat()
         guard unsafe fstat(folder, &info) == 0, info.st_uid == uid else { return ([], false, .notYours) }
         guard info.st_mode & (S_IWGRP | S_IWOTH) == 0 else { return ([], false, .writableByOthers) }
-        let manifest = unsafe openat(folder, Self.manifestName, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        guard manifest >= 0 else { return ([], false, Self.refusal(openErrno: errno)) }
-        defer { close(manifest) }
-        guard unsafe fstat(manifest, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == uid else { return ([], false, .notYours) }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        while data.count < Self.manifestReadLimit {
-            let wanted = min(buffer.count, Self.manifestReadLimit - data.count)
-            let count = buffer.withUnsafeMutableBytes { unsafe Darwin.read(manifest, $0.baseAddress, wanted) }
-            if count < 0, errno == EINTR { continue }
-            guard count > 0 else { break }
-            data.append(contentsOf: buffer[0..<count])
+        let data: Data
+        do {
+            data = try UntrustedRead.data(named: Self.manifestName, inFolder: folder, owner: uid, maxBytes: Self.manifestReadLimit + 1, truncate: true)
+        } catch .missing {
+            return ([], false, nil)
+        } catch .symlink {
+            return ([], false, .link)
+        } catch {
+            return ([], false, .notYours)
         }
-        return (Self.lines(data), info.st_size > off_t(Self.manifestReadLimit), nil)
-    }
-
-    static func refusal(openErrno code: Int32) -> ManifestRefusal? {
-        switch code {
-        case ENOENT: return nil
-        case ELOOP, ENOTDIR: return .link
-        default: return .notYours
-        }
+        return (Self.lines(data.prefix(Self.manifestReadLimit)), data.count > Self.manifestReadLimit, nil)
     }
 
     /// Numbered files no manifest line names, such as a capture whose command was killed before it could record it.

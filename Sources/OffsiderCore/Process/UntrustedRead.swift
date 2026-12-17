@@ -15,13 +15,25 @@ public enum UntrustedRead {
         case notRegularFile
         /// Larger than the caller's cap.
         case tooLarge(maxBytes: Int)
+        /// Owned by someone other than the owner the caller named.
+        case notOwned
         /// `open`, `fstat` or `read` failed with this `errno`.
         case system(code: Int32)
     }
 
     /// The file's bytes, at most `maxBytes`; a larger file is refused unless `truncate`, which keeps its first `maxBytes`.
     public static func data(atPath path: String, maxBytes: Int = defaultMaxBytes, truncate: Bool = false) throws(Failure) -> Data {
-        let descriptor = unsafe open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        try read(unsafe open(path, openFlags), owner: nil, maxBytes: maxBytes, truncate: truncate)
+    }
+
+    /// `data(atPath:)` for `name` in the open folder `folder`, so the folder its caller checked is the one read; with `owner`, a file that user does not own is refused.
+    public static func data(named name: String, inFolder folder: Int32, owner: uid_t? = nil, maxBytes: Int = defaultMaxBytes, truncate: Bool = false) throws(Failure) -> Data {
+        try read(unsafe openat(folder, name, openFlags), owner: owner, maxBytes: maxBytes, truncate: truncate)
+    }
+
+    static let openFlags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+
+    private static func read(_ descriptor: Int32, owner: uid_t?, maxBytes: Int, truncate: Bool) throws(Failure) -> Data {
         guard descriptor >= 0 else {
             switch errno {
             case ENOENT, ENOTDIR: throw .missing
@@ -33,6 +45,7 @@ public enum UntrustedRead {
         var status = stat()
         guard unsafe fstat(descriptor, &status) == 0 else { throw .system(code: errno) }
         guard (status.st_mode & S_IFMT) == S_IFREG else { throw .notRegularFile }
+        if let owner, status.st_uid != owner { throw .notOwned }
         let cap = max(0, maxBytes)
         if !truncate, status.st_size > off_t(cap) { throw .tooLarge(maxBytes: cap) }
 
