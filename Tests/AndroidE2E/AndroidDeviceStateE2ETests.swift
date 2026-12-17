@@ -227,6 +227,23 @@ struct AndroidDeviceStateE2ETests {
         }
     }
 
+    @Test("wake closes an open notification shade or quick settings panel and says so, and the app is in front again", arguments: ["expand-notifications", "expand-settings"])
+    func wakeClosesShade(expand: String) async throws {
+        try await AndroidE2E.open("tap-test", waitingFor: "tap-test-area")
+        try await Self.restoring({ _ = try? await AndroidE2E.shell("cmd statusbar collapse") }) {
+            try await AndroidE2E.shell("cmd statusbar \(expand)")
+            let focus = "dumpsys window | grep mCurrentFocus"
+            let open = try await AndroidE2E.eventually(timeout: 5) { try await AndroidE2E.shell(focus).contains("NotificationShade") }
+            try #require(open, "the shade never took focus")
+
+            let woken = try await AndroidE2E.run("wake --json")
+            #expect(woken.stdout.contains(#""sent":["statusbar collapse"]"#), "wake: \(woken.stdout)")
+            #expect(try await !AndroidE2E.shell(focus).contains("NotificationShade"))
+            try await AndroidE2E.run("assert --id tap-test-area")
+            #expect(try await AndroidE2E.run("wake --json").stdout.contains(#""sent":[]"#))
+        }
+    }
+
     @Test("biometric match and no-match reach the emulator console, and enrol refuses")
     func biometric() async throws {
         let match = try await AndroidE2E.run("biometric match")

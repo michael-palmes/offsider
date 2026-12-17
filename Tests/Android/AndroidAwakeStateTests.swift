@@ -225,7 +225,7 @@ struct AndroidAwakeStateTests {
         let outcome = try await Self.backend(server).wake(on: Self.device)
 
         #expect(outcome.sent.isEmpty)
-        #expect(Self.shellCommands(server) == [AndroidAwakeState.readScript])
+        #expect(Self.shellCommands(server) == [AndroidAwakeState.readScript, AndroidWindowFocus.readScript])
     }
 
     @Test("wake turns a sleeping screen on behind a swipe lock and waits until it is usable")
@@ -236,7 +236,7 @@ struct AndroidAwakeStateTests {
 
         #expect(outcome.sent == ["KEYCODE_WAKEUP", "dismiss-keyguard"])
         #expect(outcome.current.isUsable)
-        #expect(Self.shellCommands(server).filter { $0 != AndroidAwakeState.readScript } == ["input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"])
+        #expect(Self.shellCommands(server).filter { $0 != AndroidAwakeState.readScript && $0 != AndroidWindowFocus.readScript } == ["input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"])
     }
 
     @Test("a screen that takes over 3 s to turn on is waited for, and gets the wake key once more")

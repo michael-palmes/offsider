@@ -23,7 +23,12 @@ final class HelperSession {
     nonisolated static let requestTimeout: Duration = .seconds(5)
     static let quitTimeout: Duration = .milliseconds(500)
     static let exitTimeout: Duration = .seconds(1)
-    static let killTimeout: Duration = .seconds(2)
+    /// A read sent once more to a fresh helper waits this long at most, so both tries end inside the 30 s an emulator's read gets.
+    static let resendTimeout: Duration = .seconds(10)
+    /// How long after its first send a read may still be sent once more.
+    static let resendWindow: Duration = .seconds(18)
+    /// How long a fresh start waits for Android to free the UiAutomation slot of the helper just ended.
+    static let slotFreeWait: Duration = .seconds(2)
 
     let serial: String
     private(set) var ready: HelperReady
@@ -45,8 +50,11 @@ final class HelperSession {
     private var connection: HelperConnection?
     private var nextID: Int
     private var restartedAfterLoss = false
+    /// The request a helper of this command never answered, until a fresh helper is announced in its place.
+    private var wedge: (op: String, seconds: Int)?
+    private var replacedAfterWedge = false
     private var isClosed = false
-    /// A helper a relayed request timed out on: `close()` kills it, as it may never see its start shell close.
+    /// A helper a relayed request timed out on: `close()` ends it, as it may never see its start shell close.
     private var wedgedPid: Int32?
     /// One request on the socket at a time, in the order they came, so a capture and a tree read running together never interleave frames.
     private let queue = HelperRequestQueue()
@@ -229,7 +237,7 @@ final class HelperSession {
         }
     }
 
-    /// An error reply throws `HelperErrorBody`; an idle `bye` restarts and resends each time; a lost helper restarts once, except under `inject`.
+    /// An error reply throws `HelperErrorBody`; an idle `bye` restarts and resends each time; a lost or silent helper is replaced once, except under `inject`.
     func request<Reply: Decodable>(_ request: HelperRequest, as type: Reply.Type, timeout: Duration) async throws -> Reply {
         try Self.decodeReply(try await send(request, timeout: timeout, expectingPayload: false).reply, as: type)
     }
@@ -247,6 +255,8 @@ final class HelperSession {
     private func send(_ request: HelperRequest, timeout: Duration, expectingPayload: Bool) async throws -> (reply: Data, payload: Data?) {
         await queue.acquire()
         defer { queue.release() }
+        let began = ContinuousClock.now
+        var timeout = timeout
         while true {
             guard !isClosed else {
                 throw AndroidError.helperCrashed(serial, detail: "Offsider had already stopped it")
@@ -268,18 +278,41 @@ final class HelperSession {
                 await drop(connection)
                 try await restart()
             case .bye(let reason, _) where reason == HelperBrokerWire.timedOutReason:
-                // The broker's clock passed the command's own first: the same timeout, so the request is not sent to a fresh helper to wait again.
-                await shutdown()
-                throw AndroidError.helperTimedOut(serial, op: request.op, seconds: Int(timeout.components.seconds))
+                // The broker's clock passed the command's own first: the same timeout.
+                timeout = try await replaceWedged(connection, on: request, began: began, timeout: timeout)
             case .bye(let reason, let detail):
                 try await recover(connection, from: "it ended with \(reason)\(detail.map { ": \($0)" } ?? "")", resending: request)
             case .lost(let detail):
                 try await recover(connection, from: detail, resending: request)
             case .timedOut:
-                await shutdown()
-                throw AndroidError.helperTimedOut(serial, op: request.op, seconds: Int(timeout.components.seconds))
+                timeout = try await replaceWedged(connection, on: request, began: began, timeout: timeout)
             }
         }
+    }
+
+    /// The helper never answered: it is ended, and once per command a fresh one takes a read again, for the time this returns; an `inject` may have landed, so it never goes twice.
+    private func replaceWedged(_ wedged: HelperConnection, on request: HelperRequest, began: ContinuousClock.Instant, timeout: Duration) async throws -> Duration {
+        let seconds = Int(timeout.components.seconds)
+        await end(wedged)
+        guard wedge == nil, !replacedAfterWedge else {
+            throw AndroidError.helperTimedOutAgain(serial, op: request.op, seconds: seconds)
+        }
+        wedge = (request.op, seconds)
+        guard request.op != "inject" else {
+            throw AndroidError.helperTimedOut(serial, op: request.op, seconds: seconds)
+        }
+        try await restart()
+        guard ContinuousClock.now - began <= Self.resendWindow else {
+            throw AndroidError.helperTimedOut(serial, op: request.op, seconds: seconds, replaced: true)
+        }
+        return min(timeout, Self.resendTimeout)
+    }
+
+    /// Closes a helper that stopped answering and ends its process; a warm one is its broker's to end, before the broker's socket goes.
+    private func end(_ wedged: HelperConnection) async {
+        await drop(wedged)
+        guard case .launched(let launcher) = origin else { return }
+        await end(wedged.ready.pid, with: launcher, because: "never answered")
     }
 
     /// A broker's relay of a command's request, waiting until `deadline` but `atLeast` once sent; nil, unsent, when `skip` says so on its turn.
@@ -326,8 +359,9 @@ final class HelperSession {
     private func restart(after loss: String? = nil) async throws {
         let id = nextID
         nextID += 1
+        let loss = loss ?? wedge.map { "it did not answer `\($0.op)` within \($0.seconds) s" }
         do {
-            let fresh = try await Self.open(origin, helloID: id)
+            let fresh = try await openFresh(helloID: id)
             connection = fresh
             ready = fresh.ready
             launchMilliseconds = fresh.launchMilliseconds
@@ -339,6 +373,28 @@ final class HelperSession {
             throw Self.notRestarted(serial, loss: loss, why: "\(reason)")
         } catch let error as HelperBrokerUnavailable {
             throw Self.notRestarted(serial, loss: loss, why: error.detail)
+        }
+        guard let wedge else { return }
+        self.wedge = nil
+        replacedAfterWedge = true
+        log(.note, Self.restartedNote(serial, op: wedge.op, seconds: wedge.seconds))
+    }
+
+    /// `helper_restarted` is the word an agent looks for on stderr and in `--json` `notes`.
+    nonisolated static func restartedNote(_ serial: String, op: String, seconds: Int) -> String {
+        "helper_restarted: the UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s, so Offsider ended it and started a fresh one."
+    }
+
+    /// After a helper was ended, Android may take a moment to free its UiAutomation slot, so a busy start is tried again for a short while.
+    private func openFresh(helloID: Int) async throws -> HelperConnection {
+        guard wedge != nil else { return try await Self.open(origin, helloID: helloID) }
+        let deadline = ContinuousClock.now + Self.slotFreeWait
+        while true {
+            do {
+                return try await Self.open(origin, helloID: helloID)
+            } catch HelperStartFailure.busy where ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(250))
+            }
         }
     }
 
@@ -371,12 +427,12 @@ final class HelperSession {
         }
     }
 
-    /// `quit`; without an `ok` reply, the shell's exit, then `kill <pid>` when none came. A warm helper is left to its broker. A second call does nothing.
+    /// `quit`; without an `ok` reply, the shell's exit, then the helper is ended by pid when none came. A warm helper is left to its broker. A second call does nothing.
     func close() async {
         guard !isClosed else { return }
         isClosed = true
         if let wedgedPid, case .launched(let launcher) = origin {
-            await kill(wedgedPid, with: launcher, because: "never answered")
+            await end(wedgedPid, with: launcher, because: "never answered")
         }
         guard connection != nil else { return }
         await timing.measure(.helperClose) {
@@ -402,13 +458,13 @@ final class HelperSession {
         let status = await connection.shell?.exitStatus(deadline: ContinuousClock.now + Self.exitTimeout)
         await connection.close()
         guard status == nil else { return }
-        await kill(connection.ready.pid, with: launcher, because: "did not confirm its exit")
+        await end(connection.ready.pid, with: launcher, because: "did not confirm its exit")
     }
 
-    /// A helper that has gone answers "No such process", which is ignored.
-    private func kill(_ pid: Int32, with launcher: HelperLauncher, because why: String) async {
-        log(.debug, "The UiAutomation helper on \(serial) (pid \(pid)) \(why); killing it so its UiAutomation slot is free")
-        _ = try? await launcher.client.shell("kill \(pid)", on: serial, timeout: Self.killTimeout)
+    /// Ends only a pid that still runs Offsider's helper as the shell user; one that has gone, or runs something else, is left alone.
+    private func end(_ pid: Int32, with launcher: HelperLauncher, because why: String) async {
+        let outcome = await HelperProcess.end(pid: pid, on: serial, client: launcher.client)
+        log(.debug, "The UiAutomation helper on \(serial) (pid \(pid)) \(why), so Offsider ended it to free its UiAutomation slot: \(outcome.rawValue)")
     }
 }
 

@@ -48,7 +48,25 @@ extension AndroidBackend {
     private func requireInputFocus(_ serial: String) async throws {
         let focus = try await host.timing.measure(.foregroundRecheck) { try await windowFocus(serial) }
         guard let focus, let owner = focus.owner, try await !isKeyboard(focus, on: serial) else { return }
-        try requireDrivableWindow(owner, title: focus.title, on: serial)
+        do {
+            try requireDrivableWindow(owner, title: focus.title, on: serial)
+        } catch let error as AndroidError {
+            throw await namingShade(error, focus: focus, on: serial)
+        }
+    }
+
+    /// Whether `wake` may close System UI's shade here: an emulator or a test device, never a phone in personal use.
+    func closesShade(_ serial: String) -> Bool {
+        !DeviceID(rawValue: serial, platform: .android).isPhysicalAndroidDevice || appScopes[serial]?.wholeDevice == true
+    }
+
+    /// The shade's own refusal in place of `refusal` when System UI's panel has focus on an unlocked screen; the lock screen shares that window, so the keyguard is read too.
+    private func namingShade(_ refusal: AndroidError, focus known: AndroidWindowFocus? = nil, on serial: String) async -> AndroidError {
+        guard refusal.kind == .otherAppInFront else { return refusal }
+        var focus = known
+        if focus == nil { focus = try? await windowFocus(serial) }
+        guard let focus, focus.isShade, let reading = try? await awakeState(on: DeviceID(rawValue: serial, platform: .android)), reading.isUsable else { return refusal }
+        return .shadeOpen(serial, wakeCloses: closesShade(serial))
     }
 
     /// The permission dialog's refusal, naming what the app requests and lacks from its own state, never the dialog's words; one `dumpsys package`, only on this path.
@@ -73,7 +91,11 @@ extension AndroidBackend {
         systemWindowChecks[serial] = nil
         let focus = try await host.timing.measure(.foregroundRecheck) { try await windowFocus(serial) }
         guard let focus, let owner = focus.owner, !focus.focusedApps.contains(owner), try await !isKeyboard(focus, on: serial) else { return }
-        try requireDrivableWindow(owner, title: focus.title, on: serial)
+        do {
+            try requireDrivableWindow(owner, title: focus.title, on: serial)
+        } catch let error as AndroidError {
+            throw await namingShade(error, focus: focus, on: serial)
+        }
     }
 
     /// `dumpsys window`'s focus; nil when no window has it.
@@ -138,7 +160,11 @@ extension AndroidBackend {
             try requireSystemWindowPermitted(on: serial)
             window = try readableSystemWindow(try await windowFocus(serial), alongside: packages.filter { $0 != AndroidWindowFocus.systemOwner }, title: title, on: serial)
         } else {
-            try requireDrivableWindows(tree, on: serial)
+            do {
+                try requireDrivableWindows(tree, on: serial)
+            } catch let error as AndroidError where packages.contains(AndroidWindowFocus.systemUI) {
+                throw await namingShade(error, on: serial)
+            }
             window = packages.lazy.compactMap { self.provenPrompt(serial, package: $0) }.first
         }
         systemWindowChecks[serial] = (ContinuousClock.now, window)
@@ -155,7 +181,11 @@ extension AndroidBackend {
                 try requireSystemWindowPermitted(on: serial)
                 window = try readableSystemWindow(focus, alongside: [], title: focus.title, on: serial)
             } else {
-                try requireDrivable(owner, on: serial)
+                do {
+                    try requireDrivable(owner, on: serial)
+                } catch let error as AndroidError {
+                    throw await namingShade(error, focus: focus, on: serial)
+                }
                 window = provenPrompt(serial, package: owner)
             }
         }

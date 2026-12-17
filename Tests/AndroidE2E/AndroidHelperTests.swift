@@ -348,6 +348,60 @@ struct AndroidHelperTests {
         #expect(try await AndroidE2E.helperPids() == helper)
     }
 
+    @Test("a warm helper found not answering when a command attaches is ended, though it is stopped, and the command reads from a fresh one")
+    func stoppedWarmHelperIsReplaced() async throws {
+        try await AndroidE2E.open("tap-test", waitingFor: "tap-test-area")
+        try await AndroidE2E.run("describe-ui")
+        let stuck = try await AndroidE2E.helperPids()
+        try #require(!stuck.isEmpty && !stuck.contains(" "), "helper pids '\(stuck)'")
+
+        try await AndroidE2E.shell("kill -STOP \(stuck)")
+        let read: SeparatedCommandOutput
+        do {
+            read = try await AndroidE2E.offsider("describe-ui", timeout: 60)
+        } catch {
+            _ = try? await AndroidE2E.shell("kill -CONT \(stuck)")
+            throw error
+        }
+
+        #expect(read.exitCode == 0, "stderr: \(read.stderr)")
+        #expect(try AndroidE2E.ids(inDescribeUI: read.stdout).contains("tap-test-area"))
+        let fresh = try await AndroidE2E.helperPids()
+        #expect(!fresh.isEmpty && fresh != stuck, "helper pids '\(fresh)' (was '\(stuck)')")
+        try await AndroidE2E.waitForNoHelper()
+    }
+
+    @Test("a helper that stops answering during a command is ended and replaced inside it, which says helper_restarted once and carries on")
+    func helperStoppedMidCommandIsReplaced() async throws {
+        try await AndroidE2E.open("tap-test", waitingFor: "tap-test-area")
+        try await AndroidE2E.waitForNoHelper()
+
+        async let waiting = AndroidE2E.offsider("wait --id no-such-element --timeout 30", environment: [Self.sessionVariable: "off"], timeout: 120)
+        var stuck = ""
+        let started = try await AndroidE2E.eventually(timeout: 20) {
+            stuck = try await AndroidE2E.helperPids()
+            return !stuck.isEmpty
+        }
+        if started, !stuck.contains(" ") {
+            try await Task.sleep(for: .seconds(1))
+            try await AndroidE2E.shell("kill -STOP \(stuck)")
+        }
+        let waited = try await waiting
+        try #require(started && !stuck.contains(" "), "helper pids '\(stuck)'")
+
+        #expect(waited.exitCode == 5, "exit \(waited.exitCode), stderr: \(waited.stderr)")
+        #expect(waited.stderr.components(separatedBy: "helper_restarted").count == 2, "stderr: \(waited.stderr)")
+        var left = ""
+        let gone = try await AndroidE2E.eventually(timeout: 5) {
+            left = try await AndroidE2E.helperPids()
+            return left.isEmpty
+        }
+        #expect(gone, "a helper stayed after the command: \(left)")
+        let read = try await AndroidE2E.run("describe-ui")
+        #expect(try AndroidE2E.ids(inDescribeUI: read.stdout).contains("tap-test-area"))
+        try await AndroidE2E.waitForNoHelper()
+    }
+
     @Test("after Android's framework restarts, the next reads replace the warm helper by themselves, with no session stop", .enabled(if: isAndroidBootE2EEnabled))
     func frameworkRestartIsRecovered() async throws {
         guard await AndroidE2E.shellCanBecomeRoot() else {

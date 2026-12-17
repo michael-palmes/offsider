@@ -5,13 +5,32 @@ import Testing
 @Suite("Android helper session")
 @MainActor
 struct HelperSessionTests {
-    static func start(_ device: FakeHelperDevice) async throws -> HelperSession {
+    static func start(_ device: FakeHelperDevice, log: @escaping AndroidLog = { _, _ in }) async throws -> HelperSession {
         try await HelperSession.start(
             client: AdbClient(endpoint: .defaultAdbServer, connector: device.server()),
             serial: FakeHelperDevice.serial,
             dex: FakeHelperDevice.dex,
-            log: { _, _ in }
+            log: log
         )
+    }
+
+    /// The notes a session said, as stderr and `--json` `notes` would carry them.
+    final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+
+        var said: [String] { lock.withLock { lines } }
+
+        var log: AndroidLog {
+            { [self] level, message in
+                guard level == .note else { return }
+                lock.withLock { lines.append(message) }
+            }
+        }
+    }
+
+    static func read(_ session: HelperSession, within seconds: Int = 1) async throws -> HelperDump {
+        try await session.request(.dump(HelperDumpOptions()), as: HelperDump.self, timeout: .seconds(seconds))
     }
 
     static func ids(_ device: FakeHelperDevice) -> [Int] {
@@ -198,17 +217,114 @@ struct HelperSessionTests {
         await session.close()
     }
 
-    @Test("a missed deadline is a timeout naming the request, and the helper is told to quit")
-    func deadline() async throws {
+    @Test("a helper that never answers a read is ended by its pid, and a fresh one takes the read once more, with one helper_restarted note")
+    func wedgedReadIsReplaced() async throws {
         let device = FakeHelperDevice()
+        device.answer = { process, op, _ in op == "dump" && process == 1 ? .silence : nil }
+        let notes = Notes()
+        let session = try await Self.start(device, log: notes.log)
+
+        let dump = try await Self.read(session)
+        _ = try await Self.read(session)
+
+        #expect(dump.generation == 1)
+        #expect(device.ops == ["hello", "dump", "hello", "dump", "dump"])
+        #expect(device.endChecks == [4001])
+        #expect(device.kills == [4001])
+        let timeline = device.timeline
+        let killed = try #require(timeline.firstIndex(of: "kill 4001"))
+        let started = try #require(timeline.firstIndex(of: "start 2"))
+        #expect(killed < started)
+        #expect(!timeline.contains { $0.hasPrefix("unchecked") })
+        #expect(session.ready.pid == 4002)
+        #expect(notes.said == ["helper_restarted: the UiAutomation helper on emulator-5556 did not answer `dump` within 1 s, so Offsider ended it and started a fresh one."])
+        await session.close()
+    }
+
+    @Test("a second helper that never answers in the same command is ended too, and the error names session stop; no third is started")
+    func secondWedgeFails() async throws {
+        let device = FakeHelperDevice()
+        device.answer = { _, op, _ in op == "dump" ? .silence : nil }
+        let notes = Notes()
+        let session = try await Self.start(device, log: notes.log)
+
+        let error = await #expect(throws: AndroidError.self) { try await Self.read(session) }
+
+        #expect(error?.kind == .helperTimedOut)
+        #expect(error?.message == "The UiAutomation helper on emulator-5556 did not answer `dump` within 1 s, after Offsider had already replaced one that stopped answering in this command. Run `offsider session stop --device emulator-5556`, then retry.")
+        #expect(error?.hint == "offsider session stop --device emulator-5556")
+        #expect(device.startedProcesses == 2)
+        #expect(device.kills == [4001, 4002])
+        #expect(notes.said.count == 1)
+        await session.close()
+    }
+
+    @Test("an inject a helper never answers is never sent again: the helper is ended, and the next request starts a fresh one")
+    func wedgedInjectIsNotResent() async throws {
+        let device = FakeHelperDevice()
+        device.answer = { process, op, _ in op == "inject" && process == 1 ? .silence : nil }
+        let notes = Notes()
+        let session = try await Self.start(device, log: notes.log)
+        let tap: HelperValue = .object(["kind": .string("tap"), "x": .int(10), "y": .int(20)])
+
+        let error = await #expect(throws: AndroidError.self) {
+            _ = try await session.request(.inject([tap], sync: true), as: HelperInjectReply.self, timeout: .seconds(1))
+        }
+
+        #expect(error?.message == "The UiAutomation helper on emulator-5556 did not answer `inject` within 1 s. The emulator may be overloaded; retry when it responds.")
+        #expect(device.ops == ["hello", "inject"])
+        #expect(device.kills == [4001])
+        #expect(notes.said.isEmpty)
+
+        try await session.ping()
+
+        #expect(device.ops == ["hello", "inject", "hello", "ping"])
+        #expect(notes.said.count == 1)
+        await session.close()
+    }
+
+    @Test("a pid that no longer runs the helper is never ended, and the read still goes to a fresh helper")
+    func reusedPidIsLeftAlone() async throws {
+        let device = FakeHelperDevice()
+        device.answer = { process, op, _ in op == "dump" && process == 1 ? .silence : nil }
+        device.foreignPids = [4001]
+        let session = try await Self.start(device)
+
+        _ = try await Self.read(session)
+
+        #expect(device.endChecks == [4001])
+        #expect(device.kills.isEmpty)
+        #expect(!device.timeline.contains { $0.hasPrefix("unchecked") })
+        #expect(session.ready.pid == 4002)
+        await session.close()
+    }
+
+    @Test("a fresh start that finds the slot still held, as just after the old helper died, is tried again for a moment")
+    func freshStartWaitsForTheSlot() async throws {
+        let busy = #"{"ok":false,"error":{"code":"uiautomation-busy","message":"UiAutomation is busy","detail":"UiAutomationService already registered!"}}"#
+        let device = FakeHelperDevice(starts: [.ready, .exit(status: 4, stdout: busy), .ready])
+        device.answer = { process, op, _ in op == "dump" && process == 1 ? .silence : nil }
+        let session = try await Self.start(device)
+
+        _ = try await Self.read(session)
+
+        #expect(device.startedProcesses == 3)
+        #expect(session.ready.pid == 4003)
+        await session.close()
+    }
+
+    @Test("a wedged helper whose replacement cannot start names session stop")
+    func replacementFails() async throws {
+        let device = FakeHelperDevice(starts: [.ready, .exit(status: 5, stdout: #"{"ok":false,"error":{"code":"connect-failed","message":"UiAutomation connect failed","detail":null}}"#)])
         device.answer = { _, op, _ in op == "dump" ? .silence : nil }
         let session = try await Self.start(device)
 
-        let error = await #expect(throws: AndroidError.self) { try await session.dump() }
-        #expect(error?.message == "The UiAutomation helper on emulator-5556 did not answer `dump` within 15 s. The emulator may be overloaded; retry when it responds.")
-        #expect(device.ops == ["hello", "dump", "quit"])
+        let error = await #expect(throws: AndroidError.self) { try await Self.read(session) }
+
+        #expect(error?.message == "The UiAutomation helper on emulator-5556 stopped (it did not answer `dump` within 1 s), and one fresh start did not bring it back (it could not connect to UiAutomation: UiAutomation connect failed). Run `offsider session stop --device emulator-5556`, then retry.")
+        #expect(error?.hint == "offsider session stop --device emulator-5556")
+        #expect(device.kills == [4001])
         await session.close()
-        #expect(device.ops == ["hello", "dump", "quit"])
     }
 
     @Test("close() sends quit and, once it is acknowledged, closes both streams with no exit wait; a second close does nothing")

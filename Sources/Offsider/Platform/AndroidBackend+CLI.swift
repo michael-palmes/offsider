@@ -28,6 +28,8 @@ private final class AndroidLogSink: @unchecked Sendable {
             logger.debug().log(message)
         case .info:
             logger.info().log(message)
+        case .note:
+            Console.current.notice(.note(message))
         case .warning:
             Console.current.notice(.warning(message))
         }

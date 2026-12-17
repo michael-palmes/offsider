@@ -16,6 +16,10 @@ struct Wake: AsyncParsableCommand {
         is still up 15 s after the last key, the code is wrong: Offsider says so and will not type it again until it \
         is saved again. Patterns are not supported.
 
+        On an Android emulator or a test device it also closes an open notification shade or quick settings panel \
+        once the screen is unlocked, and says so. A phone in personal use is sent nothing for that: wake exits 1 \
+        (app_not_allowed) and the error's ask has a person close it.
+
         On an allowed iPhone or iPad it presses Home at most twice, without needing an app in front, and exits 7 \
         (device_locked) when a passcode stays up; Offsider never types one, so --unlock is refused.
 
@@ -298,8 +302,10 @@ struct Wake: AsyncParsableCommand {
 
     /// `Motorola moto g (ZY22FAKE01): screen on and unlocked (was off, PIN lock screen showing)`.
     static func line(_ outcome: WakeOutcome, name: String) -> String {
-        guard !outcome.sent.isEmpty else { return "\(name): screen already on and unlocked" }
+        guard outcome.wokeScreen else {
+            return "\(name): screen already on and unlocked" + (outcome.closedShade ? "; notification shade closed" : "")
+        }
         let how = outcome.sent.contains("code") ? " with the saved \(outcome.previous.credential == "pin" ? "PIN" : outcome.previous.credential ?? "code")" : ""
-        return "\(name): screen \(outcome.current.screenSummary)\(how) (was \(outcome.previous.screenSummary))"
+        return "\(name): screen \(outcome.current.screenSummary)\(how) (was \(outcome.previous.screenSummary))" + (outcome.closedShade ? "; notification shade closed" : "")
     }
 }

@@ -155,9 +155,10 @@ enum DevicePersonView {
     }
 
     static func wake(_ outcome: WakeOutcome) -> [Block] {
-        guard !outcome.sent.isEmpty else { return receipt("Screen already on and unlocked") }
+        let shade = outcome.closedShade ? "notification shade closed" : nil
+        guard outcome.wokeScreen else { return receipt("Screen already on and unlocked", [shade]) }
         let code = outcome.previous.credential == "pin" ? "PIN" : outcome.previous.credential ?? "code"
-        return receipt("Screen \(outcome.current.screenSummary)", [outcome.sent.contains("code") ? "with the saved \(code)" : nil, "was \(outcome.previous.screenSummary)"])
+        return receipt("Screen \(outcome.current.screenSummary)", [outcome.sent.contains("code") ? "with the saved \(code)" : nil, "was \(outcome.previous.screenSummary)", shade])
     }
 
     // MARK: Permissions

@@ -153,7 +153,8 @@ struct AndroidSystemWindowTests {
         let (backend, server) = try await Self.backend(focus: Self.focus(owner: package))
         let error = await #expect(throws: AndroidError.self) { _ = try await read(try Self.covered(by: package), on: backend) }
         #expect(error?.reason == .appNotAllowed)
-        #expect(Self.focusReads(server) == 0)
+        // System UI's refusal asks once who has focus, only to say whether it is the notification shade.
+        #expect(Self.focusReads(server) == (package == "com.android.systemui" ? 1 : 0))
     }
 
     @Test("any other active window beside the system window still has to be allowed")

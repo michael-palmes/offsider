@@ -165,6 +165,8 @@ struct DevicePersonOutputTests {
         let woken = render(DevicePersonView.wake(WakeOutcome(previous: locked, current: usable, sent: ["wake", "code"])))
         #expect(woken == "✅  Screen on and unlocked\n    with the saved PIN\n    was off, PIN lock screen showing\n")
         #expect(render(DevicePersonView.wake(WakeOutcome(previous: usable, current: usable, sent: []))) == "✅  Screen already on and unlocked\n")
+        let shade = render(DevicePersonView.wake(WakeOutcome(previous: usable, current: usable, sent: [WakeOutcome.shadeCollapse])))
+        #expect(shade == "✅  Screen already on and unlocked\n    notification shade closed\n")
 
         var notCharging = AwakeReading(screen: .on, lockScreen: .hidden, screenTimeoutMilliseconds: 600_000)
         notCharging.stayAwake = [.ac, .usb, .wireless]
