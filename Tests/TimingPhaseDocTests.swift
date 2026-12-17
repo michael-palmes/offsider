@@ -26,7 +26,7 @@ struct TimingPhaseDocTests {
                     } else if plumbing.contains(file) {
                         continue
                     } else {
-                        found = assignment(of: argument, in: fileLines).map { named(in: $0, android: android) } ?? []
+                        found = assignment(of: argument, in: fileLines.filter { $0.number <= line.number }).map { named(in: $0, android: android) } ?? []
                     }
                     if found.isEmpty { unread.append(line.location) }
                     for name in found where names[name] == nil { names[name] = line.location }
@@ -43,11 +43,11 @@ struct TimingPhaseDocTests {
         return literals + text.matches(of: #/\.([a-z][A-Za-z0-9]*)/#).compactMap { androidPhases[String($0.1)] }
     }
 
-    /// What follows `=` in the `let` or `var` that gives `name` its value in `lines`.
+    /// What follows `=` in the last `let` or `var` in `lines` that gives `name` its value.
     static func assignment(of name: String, in lines: [SourceLines.Line]) -> String? {
         guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return nil }
         let pattern = try! Regex("(?:^|[^A-Za-z0-9_.])(?:let|var)\\s+\(name)\\s*(?::[^=]+)?=(.*)")
-        return lines.lazy.compactMap { String($0.text).firstMatch(of: pattern)?.output[1].substring }.first.map(String.init)
+        return lines.sorted { $0.number < $1.number }.reversed().lazy.compactMap { String($0.text).firstMatch(of: pattern)?.output[1].substring }.first.map(String.init)
     }
 
     /// The bullets under the `OFFSIDER_TIMINGS=1` paragraph of `docs/building.md`.
@@ -85,6 +85,7 @@ struct TimingPhaseDocTests {
             ) { }
             // Timings.measure("commented")
             let read = try await host.timing.measure("session") { }
+            let phase = "later"
             """)
         let plumbing = lines("Offsider/Utilities/Timings.swift", "defer { emit(timings.record(phase, since: start)) }")
         let android = lines("OffsiderAndroid/Example.swift", """
