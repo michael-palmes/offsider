@@ -358,6 +358,7 @@ SIMULATOR_SUITES=(
     "DragTests"
     "SliderTests"
     "TapTests"
+    "ToolbarCoverE2ETests"
     "TouchTests"
     "TurnstileWidgetTests"
     "TypeTests"

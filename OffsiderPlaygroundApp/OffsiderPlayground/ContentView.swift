@@ -95,6 +95,8 @@ struct ContentView: View {
             ReaderTestView()
         case "permission-prompt":
             PermissionPromptTestView()
+        case "toolbar-cover-test":
+            ToolbarCoverTestView()
             
         // Input & Text
         case "text-input":
@@ -193,7 +195,8 @@ struct MainMenuView: View {
             ("hold-scroll-test", "Hold Scroll Test", "A long list that also takes a long press"),
             ("parked-sheet-test", "Parked Sheet Test", "Closed sheet parked off screen"),
             ("presented-sheet-test", "Presented Sheet Test", "Photo picker drawn by another process"),
-            ("paste-prompt-test", "Paste Prompt Test", "A pasteboard read iOS may ask about")
+            ("paste-prompt-test", "Paste Prompt Test", "A pasteboard read iOS may ask about"),
+            ("toolbar-cover-test", "Toolbar Cover Test", "Tab bar and toolbar around a list")
         ])
     ]
     
