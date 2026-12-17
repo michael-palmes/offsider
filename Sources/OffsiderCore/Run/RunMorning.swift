@@ -1,7 +1,6 @@
 import Foundation
 
-/// What `run status --morning` shows for one run: the steps waiting for a person, devices that left and came back, failures by reason and idle devices.
-/// Built from the manifest alone, and never a typed value, a label or a path outside the run folder.
+/// `run status --morning` for one run, from its manifest alone: person steps, drops, failures by reason and idle devices, never a typed value or a label.
 public struct RunMorning: Equatable, Sendable {
     public struct PersonStep: Equatable, Sendable {
         public let ask: String

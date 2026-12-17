@@ -54,6 +54,15 @@ struct ActiveRun: Equatable {
     let record: RunRecord?
 }
 
+extension RunDeviceDropMarker {
+    /// Whether the drop is `run`'s: its folder, and no earlier than the run started there, so a run that ended in the same folder never counts.
+    func belongs(to run: ActiveRun) -> Bool {
+        guard dir == run.folder.path else { return false }
+        guard let start = run.record?.startedAt ?? (try? run.folder.readState())?.startedAt else { return true }
+        return leftAt >= start
+    }
+}
+
 /// `runs/<record stem>.ended`: a run whose session went away, kept a day so a later capture can still say it is not recorded.
 struct EndedRunMarker: Codable, Equatable {
     static let keptFor: TimeInterval = 86_400
@@ -711,14 +720,13 @@ enum RunRegistry {
         )
     }
 
-    /// After a command failed because `device` has gone: one `device_left` line in the run its captures go to, when that run names the device or its manifest does.
-    /// The marker in `runs/` makes it once per drop, whichever command finds the device gone first.
+    /// After a command failed because `device` has gone: one `device_left` line per drop, through a marker in `runs/`, in a run that names the device or whose manifest does.
     static func noteDeviceLeft(_ device: RunDevice, command: String, reason: String?, in environment: EvidenceRunEnvironment) {
         guard let run = try? active(in: environment, device: device) else { return }
         guard run.record?.deviceList.contains(device) == true || counts(in: run.folder).seen.contains(where: { $0.device == device }) else { return }
         guard let directory = try? environment.runsDirectory() else { return }
         if let marker = RunDeviceDropMarker.read(device, in: directory) {
-            guard marker.dir != run.folder.path else { return }
+            guard !marker.belongs(to: run) else { return }
             _ = RunDeviceDropMarker.release(device, in: directory)
         }
         let now = environment.now()
@@ -727,15 +735,14 @@ enum RunRegistry {
         if !appendEvent(line, to: run.folder) { _ = RunDeviceDropMarker.release(device, in: directory) }
     }
 
-    /// After a command worked: for each of `devices` with a drop marker, one `device_back` line in the run it left, if that run still records it.
-    /// A device with no marker costs one `open` and nothing else.
+    /// After a command worked: one `device_back` line for each of `devices` whose marker names the run it records into; a device with no marker costs one `open`.
     static func noteDevicesBack(_ devices: [RunDevice], command: String, in environment: EvidenceRunEnvironment) {
         guard !devices.isEmpty else { return }
         if case .off = environment.override { return }
         guard let directory = environment.existingRunsDirectory() else { return }
         for device in devices {
             guard let marker = RunDeviceDropMarker.read(device, in: directory), RunDeviceDropMarker.release(device, in: directory) else { continue }
-            guard let run = try? active(in: environment, device: device), run.folder.path == marker.dir else { continue }
+            guard let run = try? active(in: environment, device: device), marker.belongs(to: run) else { continue }
             _ = appendEvent(RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: environment.now(), ms: 0, exit: 0, event: RunManifestLine.deviceBackEvent), to: run.folder)
         }
     }

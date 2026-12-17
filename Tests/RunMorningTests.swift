@@ -183,6 +183,25 @@ struct RunMorningTests {
         #expect(Self.events(fixture).count == 3)
     }
 
+    @Test("a run started again in the same folder records its own drops, and never a return from a drop an earlier run there left open")
+    func reusedFolder() throws {
+        let fixture = try RunFixture()
+        fixture.now = Self.start
+        try Self.startRun(fixture)
+        RunRegistry.noteDeviceLeft(Self.phone, command: "tap", reason: "device_not_found", in: fixture.environment())
+        _ = try RunRegistry.stop(device: Self.phone, in: fixture.environment())
+        fixture.now += 86_400
+        try Self.startRun(fixture)
+        RunRegistry.noteDeviceLeft(Self.phone, command: "tap", reason: "device_not_found", in: fixture.environment())
+        #expect(Self.events(fixture).filter { $0 == RunManifestLine.deviceLeftEvent }.count == 2)
+        _ = try RunRegistry.stop(device: Self.phone, in: fixture.environment())
+        fixture.now += 86_400
+        try Self.startRun(fixture)
+        let before = Self.events(fixture)
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: fixture.environment())
+        #expect(Self.events(fixture) == before)
+    }
+
     @Test("a device the run does not name, nor its manifest, records nothing, so a mistyped id leaves no trace")
     func strangerRecordsNothing() throws {
         let fixture = try RunFixture()
