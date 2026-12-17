@@ -43,7 +43,7 @@ public struct WaitReport: Equatable, Sendable {
     }
 
     /// The matched element's text, the near misses', the moving element's id in `leaveOut` and the error's text.
-    static let untrustedPaths = outcomePaths + UntrustedPaths.under("error", UntrustedPaths.errorFields)
+    static let untrustedPaths = outcomePaths + UntrustedPaths.under("error", UntrustedPaths.waitErrorFields)
     /// The outcome's own text, which a batch step shares beside its own error.
     static let outcomePaths = UntrustedPaths.under("match", UntrustedPaths.nodeFields) + UntrustedPaths.under("nearest[]", UntrustedPaths.candidateFields) + ["leaveOut"]
 

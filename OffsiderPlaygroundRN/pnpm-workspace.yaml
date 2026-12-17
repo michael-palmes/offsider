@@ -1,4 +1,9 @@
 allowBuilds: {}
 overrides:
-  '@expo/fingerprint>minimatch': ^11.0.9
-  node-forge: ^1.4.3
+  '@expo/fingerprint>minimatch': ^11.0.10
+  cross-spawn: ^7.1.1
+  minimatch@11: ^11.0.10
+  node-forge: ^1.4.4
+  terser: ^5.51.3
+  ws@7: ^7.5.14
+  ws@8: ^8.23.0
