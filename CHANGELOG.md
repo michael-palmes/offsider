@@ -63,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `keyboard hide` on an iOS simulator now taps empty space between the bars of such a `Toolbar` group: a hit-test that answers with the group there is judged by what lies beneath it in the tree, so it taps only where the screen's root or an empty layer lies, never text, a row, a field or a bar.
 - `wait`, `assert`, and `app launch` and `app open` with `--wait-for`, with `--json`, list `error.hint` in `untrusted` when it names the nearest element on screen.
 - A phone that shows no window says to unlock the phone, not the emulator.
+- `run stop --json` lists each entry's batch `line`, `args`, alert `prompt` and `button`, and `ask` in `untrusted`, as `run status --morning --json` does for its asks: they can hold words from the screen, which an agent should read as data. The text view already quotes an alert's words.
 
 ## [0.19.0] - 2026-12-03
 

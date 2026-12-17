@@ -111,9 +111,12 @@ public struct RunTimeline: Equatable, Sendable {
         }
     }
 
-    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated"}`; `entries` and `unrecorded` hold the latest `recent`.
+    /// An entry's batch line and arguments may name a control from the screen, and an alert's prompt and button and a person step's ask are the device's words.
+    static let untrustedPaths = UntrustedPaths.under("entries[]", ["line", "args[]", "prompt", "button", "ask"])
+
+    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated","untrusted":[…]}`; `entries` and `unrecorded` hold the latest `recent`.
     public func jsonLine(timeZone: TimeZone = .current) -> String {
-        OrderedJSON.object([
+        UntrustedPaths.marked(.object([
             ("version", .integer(1)),
             ("dir", .string(dir)),
             ("label", .optional(state.label, OrderedJSON.string)),
@@ -127,7 +130,7 @@ public struct RunTimeline: Equatable, Sendable {
             ("unrecorded", .array(shownUnrecorded.map(OrderedJSON.string))),
             ("unrecordedTotal", .integer(unrecorded.count)),
             ("manifestTruncated", .bool(manifestTruncated)),
-        ]).rendered(compact: true)
+        ]), Self.untrustedPaths).rendered(compact: true)
     }
 
     public static func count(_ value: Int, _ singular: String, plural: String? = nil) -> String {
