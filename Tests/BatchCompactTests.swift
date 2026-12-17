@@ -173,6 +173,22 @@ struct BatchCompactTests {
         #expect((object["error"] as? [String: Any])?["reason"] as? String == "condition_not_met")
     }
 
+    @Test("a wait's near miss, the app's own label, stays in the untrusted message, so no app text sits in an unmarked hint")
+    func nearMissStaysUntrusted() async throws {
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await Self.run(["wait --label Opan --timeout 0"], on: FakeDeviceBackend(trees: [Self.closed], screen: Self.screen), json: true, captured: captured)
+        }
+
+        let object = try captured.object()
+        let error = try #require(object["error"] as? [String: Any])
+        let untrusted = try #require(object["untrusted"] as? [String])
+        #expect((error["message"] as? String)?.contains("nearest: button \"Open\"") == true)
+        #expect(untrusted.contains("error.message"))
+        #expect(error["hint"] == nil || untrusted.contains("error.hint"))
+    }
+
     @Test("a batch assert's --screenshot-on-fail saves one masked capture and names it in the error, once per batch")
     func failureScreenshot() async throws {
         let directory = try Self.temporaryDirectory()
