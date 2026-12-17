@@ -7,7 +7,7 @@ import Testing
 
 /// A scripted device that answers `alert`'s reads: `answers` until a tap is sent, `afterTap` from then on; in each, a read takes the next answer and the last one repeats.
 @MainActor
-final class PromptBackend: FakeDeviceBackend, AppPromptReading, AppPromptCapturing {
+final class PromptBackend: FakeDeviceBackend, AppPromptReading, AppPromptCapturing, SystemWindowOwnerReading {
     enum Answer {
         case prompt(AppPrompt)
         case refusal(AppPromptRefusal)
@@ -18,8 +18,16 @@ final class PromptBackend: FakeDeviceBackend, AppPromptReading, AppPromptCapturi
     var stillThere = true
     /// The prompt a capture finds over the app a test device is held to.
     var overSelectedApp: AppPrompt?
+    /// The app the window manager names beneath a focused system window; nil names none.
+    var beneathSystemWindow: String?
     private(set) var promptReads = 0
+    private(set) var focusReads = 0
     private var readsAfterTap = 0
+
+    func appBeneathSystemWindow(on id: DeviceID) async throws -> String? {
+        focusReads += 1
+        return beneathSystemWindow
+    }
 
     func appPrompt(for app: String, on id: DeviceID) async throws -> (prompt: AppPrompt, tree: UITree) {
         let answer: Answer
@@ -452,13 +460,158 @@ struct AlertCommandTests {
         #expect(result.report?.prompt.title == "Save password to Example?")
     }
 
-    @Test("show, accept and choose never answer a save dialog: no permission prompt is up, and nothing is sent", arguments: [
-        AppPrompt.Choice?.none, .accept, .label("Save"),
+    @Test("show names a save dialog over the app by its title and its decline alone, never Save, and sends nothing")
+    func showNamesSaveDialog() async throws {
+        let result = await Self.run(nil, on: Self.saveBackend([Self.screen(dialog: Self.saveDialog(decline: "Not now"))]))
+        let report = try #require(result.report)
+        #expect(result.sent.isEmpty)
+        #expect(report.savePrompt && report.chosen == nil)
+        #expect(report.prompt.title == "Save password to Example?")
+        #expect(report.prompt.buttons.map(\.label) == ["Not now"] && report.prompt.buttons.map(\.role) == [.deny])
+        #expect(report.textLines.first == #"Password prompt over \#(Self.app): "Save password to Example?""#)
+        #expect(report.jsonLine(device: Self.device).contains(#""action":"show","kind":"password""#))
+    }
+
+    @Test("accept and choose never answer a save dialog: they say Offsider only declines it, name deny, and send nothing", arguments: [
+        AppPrompt.Choice.accept, .label("Save"),
     ])
-    func onlyDenyDeclines(choice: AppPrompt.Choice?) async {
+    func onlyDenyDeclines(choice: AppPrompt.Choice) async {
         let result = await Self.run(choice, on: Self.saveBackend([Self.screen(dialog: Self.saveDialog(decline: "Not now"))]))
+        #expect(result.failure?.reason == .systemPromptInFront)
+        #expect(result.failure?.hint == "offsider alert deny --app \(Self.app) --device emulator-5554")
+        #expect(result.failure?.userFacingDescription.contains("only ever declines it, never Save") == true)
+        #expect(result.sent.isEmpty)
+    }
+
+    // MARK: The saved-password sheet as a device reads it
+
+    static let sheetTitle = "Use your saved password for Playground?"
+    static let savedAccount = "tester@example.com"
+
+    /// Android's saved-password sheet as a read walks it when it holds the focus: its window alone, none of the app's; `package` other than android makes a look-alike.
+    static func sheetAlone(decline: String? = "No thanks", package: String = "android") -> UITree {
+        var children = [
+            saveNode(.text, id: "com.google.android.gms:id/title", label: sheetTitle, frame: FakeUI.frame(40, 1800, 900, 60), package: package),
+            UINode(role: .list, id: "android:id/autofill_dialog_list", frame: FakeUI.frame(40, 1880, 1000, 160), native: .android(AndroidNativeAttributes(resourceId: "android:id/autofill_dialog_list", package: package)), children: [
+                saveNode(.text, id: "row", label: savedAccount, frame: FakeUI.frame(40, 1900, 1000, 100), package: package),
+            ]),
+            saveNode(.button, id: "android:id/autofill_dialog_yes", label: "Continue", frame: FakeUI.frame(640, 2100, 400, 120), package: package),
+        ]
+        if let decline { children.append(saveNode(.button, id: "android:id/autofill_dialog_no", label: decline, frame: FakeUI.frame(40, 2100, 400, 120), package: package)) }
+        let window = UINode(role: .window, id: "android:id/autofill_dialog_picker", frame: FakeUI.frame(0, 1700, 1080, 700), native: .android(AndroidNativeAttributes(resourceId: "android:id/autofill_dialog_picker", package: package)), children: children)
+        return UITree(platform: .android, device: "emulator-5554", roots: [window])
+    }
+
+    static let noThanks = RecordingInputSession.Call.perform(.tapAt(x: 240, y: 2160))
+
+    /// `screens` before the tap, then after it; the window manager names `beneath` under the focused sheet.
+    static func sheetBackend(_ screens: [UITree], beneath: String? = app) -> PromptBackend {
+        let backend = saveBackend(screens)
+        backend.beneathSystemWindow = beneath
+        return backend
+    }
+
+    @Test("show names the sheet a read walked alone, over the app the window manager names: its title and its no button, never Continue or a saved login")
+    func showsSheetAlone() async throws {
+        let backend = Self.sheetBackend([Self.sheetAlone()])
+        let result = await Self.run(nil, on: backend)
+        let report = try #require(result.report, "\(result.failure?.userFacingDescription ?? "")")
+        #expect(result.sent.isEmpty)
+        #expect(report.savePrompt)
+        #expect(report.prompt.title == Self.sheetTitle)
+        #expect(report.prompt.buttons.map(\.label) == ["No thanks"] && report.prompt.buttons.map(\.role) == [.deny])
+        let json = report.jsonLine(device: Self.device)
+        #expect(json.contains(#""kind":"password""#))
+        #expect(!json.contains("Continue") && !json.contains(Self.savedAccount))
+        #expect(backend.focusReads == 1)
+    }
+
+    @Test("deny declines the sheet a read walked alone by its no button, then sees it gone")
+    func deniesSheetAlone() async throws {
+        let result = await Self.run(.deny, on: Self.sheetBackend([Self.sheetAlone(), Self.screen(dialog: [])]))
+        #expect(result.failure == nil, "\(result.failure?.userFacingDescription ?? "")")
+        #expect(result.sent == [Self.noThanks])
+        #expect(result.report?.chosen?.label == "No thanks")
+        #expect(result.report?.savePrompt == true)
+    }
+
+    @Test("accept and choose never press Continue or a saved login on the sheet: each says why, names deny and sends nothing", arguments: [
+        AppPrompt.Choice.accept, .label("Continue"), .label(savedAccount),
+    ])
+    func sheetNeverAccepted(choice: AppPrompt.Choice) async {
+        let result = await Self.run(choice, on: Self.sheetBackend([Self.sheetAlone()]))
+        #expect(result.sent.isEmpty)
+        #expect(result.failure?.reason == .systemPromptInFront)
+        #expect(result.failure?.hint == "offsider alert deny --app \(Self.app) --device emulator-5554")
+        #expect(result.failure?.userFacingDescription.contains("never Continue or a saved login") == true)
+        #expect(result.failure?.userFacingDescription.contains(Self.savedAccount) == false)
+        #expect(result.failure?.ask == nil)
+    }
+
+    @Test("choose with the sheet's own decline label declines it, as deny does")
+    func chooseDeclineLabel() async {
+        let result = await Self.run(.label("No  thanks"), on: Self.sheetBackend([Self.sheetAlone(), Self.screen(dialog: [])]))
+        #expect(result.failure == nil, "\(result.failure?.userFacingDescription ?? "")")
+        #expect(result.sent == [Self.noThanks])
+        #expect(result.report?.chosen?.label == "No thanks")
+    }
+
+    @Test("show and accept keep the refusal for a permission prompt they cannot read, with no save-prompt read", arguments: [AppPrompt.Choice?.none, .accept])
+    func unreadableKeepsRefusal(choice: AppPrompt.Choice?) async {
+        let backend = Self.sheetBackend([Self.sheetAlone()])
+        backend.answers = [.refusal(.unreadable(why: "an unknown layout"))]
+        let result = await Self.run(choice, on: backend)
+        #expect(result.failure?.reason == .notSupported)
+        #expect(backend.treeReads == 0)
+        #expect(result.sent.isEmpty)
+    }
+
+    @Test("a sheet with no no button is named for a person by show, and deny sends nothing")
+    func sheetWithoutDecline() async throws {
+        let shown = await Self.run(nil, on: Self.sheetBackend([Self.sheetAlone(decline: nil)]))
+        #expect(shown.report?.prompt.buttons.isEmpty == true)
+        let denied = await Self.run(.deny, on: Self.sheetBackend([Self.sheetAlone(decline: nil)]))
+        #expect(denied.failure?.reason == .systemPromptInFront)
+        #expect(denied.failure?.ask?.contains("Can you close") == true)
+        #expect(denied.sent.isEmpty)
+    }
+
+    @Test("a look-alike from another package with the sheet's ids is not the sheet: nothing is named or sent", arguments: [nil, AppPrompt.Choice.deny])
+    func lookAlikeSheet(choice: AppPrompt.Choice?) async {
+        for package in ["com.example.lookalike", Self.app] {
+            let backend = Self.sheetBackend([Self.sheetAlone(package: package)])
+            let result = await Self.run(choice, on: backend)
+            #expect(result.failure?.reason == .alertNotShown)
+            #expect(result.sent.isEmpty)
+            #expect(backend.focusReads == 0)
+        }
+    }
+
+    @Test("the sheet over another app, or with no one app named beneath it, is left alone", arguments: [
+        (nil, "com.example.other"), (AppPrompt.Choice.deny, "com.example.other"), (nil, nil), (AppPrompt.Choice.deny, nil),
+    ] as [(AppPrompt.Choice?, String?)])
+    func sheetOverAnotherApp(choice: AppPrompt.Choice?, beneath: String?) async {
+        let result = await Self.run(choice, on: Self.sheetBackend([Self.sheetAlone()], beneath: beneath))
         #expect(result.failure?.reason == .alertNotShown)
         #expect(result.sent.isEmpty)
+    }
+
+    @Test("a read that lists another app's window beside the sheet is left alone, whatever the window manager says")
+    func sheetBesideAnotherApp() async {
+        var screen = Self.sheetAlone()
+        screen.roots.insert(UINode(role: .application, frame: FakeUI.frame(0, 0, 1080, 1600), native: .android(AndroidNativeAttributes(package: "com.example.other")), children: [
+            Self.saveNode(.button, id: "other-button", label: "Sign in", frame: FakeUI.frame(40, 300, 400, 120), package: "com.example.other"),
+        ]), at: 0)
+        let result = await Self.run(.deny, on: Self.sheetBackend([screen]))
+        #expect(result.failure?.reason == .alertNotShown)
+        #expect(result.sent.isEmpty)
+    }
+
+    @Test("a sheet still up after its no button is tapped is not_verified")
+    func sheetStaysAfterDeny() async {
+        let result = await Self.run(.deny, on: Self.sheetBackend([Self.sheetAlone(), Self.sheetAlone()]))
+        #expect(result.failure?.reason == .notVerified)
+        #expect(result.sent == [Self.noThanks])
     }
 
     @Test("a save dialog over another app is left alone, with nothing sent")

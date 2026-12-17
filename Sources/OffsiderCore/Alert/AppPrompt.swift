@@ -143,7 +143,10 @@ public struct AlertReport: Equatable, Sendable {
     }
 
     public var textLines: [String] {
-        guard let chosen else { return prompt.textLines }
+        guard let chosen else {
+            guard savePrompt else { return prompt.textLines }
+            return ["Password prompt over \(prompt.app): \(TerminalText.quoted(SelectorText.truncated(prompt.title, limit: 200)))"] + prompt.textLines.dropFirst()
+        }
         var lines = ["Answered \(TerminalText.quoted(SelectorText.truncated(prompt.title, limit: 200))) for \(prompt.app) with \(TerminalText.quoted(SelectorText.truncated(chosen.label, limit: 80))) (\(action))"]
         if let next {
             lines.append("Another prompt followed:")
@@ -152,7 +155,7 @@ public struct AlertReport: Equatable, Sendable {
         return lines
     }
 
-    /// `{"version":1,"device","platform","app","action","prompt":{…},"button","next","untrusted":[…]}`.
+    /// `{"version":1,"device","platform","app","action","kind","prompt":{…},"button","next","untrusted":[…]}`; `kind` is `password` for a save-password prompt or saved-password sheet, else `permission`.
     public func jsonLine(device: DeviceID) -> String {
         var untrusted = ["prompt.title", "prompt.message", "prompt.buttons[].label"]
         if chosen != nil { untrusted.append("button") }
@@ -163,6 +166,7 @@ public struct AlertReport: Equatable, Sendable {
             ("platform", .string(device.platform.rawValue)),
             ("app", .string(prompt.app)),
             ("action", .string(action)),
+            ("kind", .string(savePrompt ? "password" : "permission")),
             ("prompt", prompt.json),
             ("button", .optional(chosen?.label, OrderedJSON.string)),
             ("next", next?.json ?? .null),
