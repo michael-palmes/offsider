@@ -20,12 +20,6 @@ struct HIDBrokerOrientationTests {
         return (server, Task { await server.run() }, endpoint)
     }
 
-    nonisolated private static func offMain<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { continuation.resume(returning: body()) }
-        }
-    }
-
     @Test("a command gets the broker's reading for the display it names, through the broker's own screen")
     func brokerAnswersForTheNamedDisplay() async throws {
         let reads = Reads()
@@ -34,8 +28,8 @@ struct HIDBrokerOrientationTests {
             return screenID == 2 ? 3 : 1
         }
         let endpoint = running.endpoint
-        #expect(await Self.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 2) } == 3)
-        #expect(await Self.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 1) } == 1)
+        #expect(await HIDBroker.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 2) } == 3)
+        #expect(await HIDBroker.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 1) } == 1)
         #expect(reads.screens == [2, 1])
         running.server.requestStop("test over")
         _ = await running.task.value
@@ -45,16 +39,29 @@ struct HIDBrokerOrientationTests {
     func unreadableOrAbsentBrokerIsNil() async throws {
         let unreadable = try serve { _ in nil }
         let endpoint = unreadable.endpoint
-        #expect(await Self.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 1) } == nil)
+        #expect(await HIDBroker.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 1) } == nil)
         unreadable.server.requestStop("test over")
         _ = await unreadable.task.value
-        #expect(await Self.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 1) } == nil)
+        #expect(await HIDBroker.offMain { SimulatorOrientationReader.askBroker(endpoint: endpoint, screenID: 1) } == nil)
 
         let older = try serve(nil)
         let olderEndpoint = older.endpoint
-        #expect(await Self.offMain { SimulatorOrientationReader.askBroker(endpoint: olderEndpoint, screenID: 1) } == nil)
+        #expect(await HIDBroker.offMain { SimulatorOrientationReader.askBroker(endpoint: olderEndpoint, screenID: 1) } == nil)
         older.server.requestStop("test over")
         _ = await older.task.value
+    }
+
+    @Test("an unsettled screen is read again until it settles, and one that never settles keeps its last answer")
+    func unsettledScreenIsRetried() async {
+        var settling: [UInt32?] = [nil, 0, 3, 1]
+        #expect(await SimulatorOrientationReader.retryingRead(attempts: 4, delay: .zero) { settling.removeFirst() } == 3)
+        #expect(settling == [1])
+
+        var reads = 0
+        #expect(await SimulatorOrientationReader.retryingRead(attempts: 4, delay: .zero) { reads += 1; return 0 } == 0)
+        #expect(reads == 4)
+
+        #expect(await SimulatorOrientationReader.retryingRead(attempts: 4, delay: .zero) { nil } == nil)
     }
 
     @Test("a stopping broker answers nil without reading")
@@ -65,7 +72,7 @@ struct HIDBrokerOrientationTests {
             return 1
         }
         let endpoint = running.endpoint
-        let descriptor = await Self.offMain { try? HIDBroker.connectAndAwaitHandshake(endpoint: endpoint, connector: HIDBroker.connect(to:), timeoutMilliseconds: 15_000) } ?? -1
+        let descriptor = await HIDBroker.offMain { try? HIDBroker.connectAndAwaitHandshake(endpoint: endpoint, connector: HIDBroker.connect(to:), timeoutMilliseconds: 15_000) } ?? -1
         #expect(descriptor >= 0)
         running.server.requestStop("test over", cutOff: false)
         var request = HIDBrokerRequest(op: .orientation)
@@ -73,7 +80,7 @@ struct HIDBrokerOrientationTests {
         var data = try JSONEncoder().encode(request)
         data.append(0x0A)
         let copied = data
-        let reply = await Self.offMain { try? HIDBroker.exchange(copied, on: descriptor, timeoutMilliseconds: 5_000) }
+        let reply = await HIDBroker.offMain { try? HIDBroker.exchange(copied, on: descriptor, timeoutMilliseconds: 5_000) }
         #expect(reply?.orientation == nil)
         #expect(reads.screens.isEmpty)
         Darwin.close(descriptor)

@@ -81,17 +81,26 @@ struct SimulatorOrientationReader {
         let key = "\(simulator.udid)#\(screenID)"
         guard let screenDevice = heldScreens[key] ?? makeScreen(for: device, screenID: screenID, logger: logger) else { return nil }
         heldScreens[key] = screenDevice
-        // SimulatorKit's screen can be briefly unavailable on a busy Mac, so give the same screen a few tries.
-        for attempt in 1...screenReadAttempts {
-            if let raw = readOrientation(from: screenDevice, screenID: screenID, logger: logger) {
-                return raw
+        let raw = await retryingRead(attempts: screenReadAttempts, delay: screenReadRetryDelay) {
+            readOrientation(from: screenDevice, screenID: screenID, logger: logger)
+        }
+        if raw == nil { heldScreens[key] = nil }
+        return raw
+    }
+
+    /// SimulatorKit's screen can be briefly unavailable or unsettled on a busy Mac: a mappable read wins, else the last read, else nil, which means the screen never answered.
+    static func retryingRead(attempts: Int, delay: Duration, read: () -> UInt32?) async -> UInt32? {
+        var lastRead: UInt32?
+        for attempt in 1...attempts {
+            if let raw = read() {
+                if mapUIOrientation(raw) != nil { return raw }
+                lastRead = raw
             }
-            if attempt < screenReadAttempts {
-                try? await Task.sleep(for: screenReadRetryDelay)
+            if attempt < attempts {
+                try? await Task.sleep(for: delay)
             }
         }
-        heldScreens[key] = nil
-        return nil
+        return lastRead
     }
 
     private static let screenReadAttempts = 4
