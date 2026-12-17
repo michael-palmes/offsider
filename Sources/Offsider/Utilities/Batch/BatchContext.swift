@@ -46,6 +46,8 @@ final class BatchContext {
     private var tapCheck: TapCheck?
     /// Selector tap steps that changed nothing, until a later tap proves they missed or the screen moves on.
     var misses = TapMissLedger()
+    /// A step's `--screenshot-on-fail` captured, so no later step captures again.
+    var failureScreenshotTaken = false
 
     init(
         backend: any DeviceBackend,

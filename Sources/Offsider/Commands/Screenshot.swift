@@ -527,7 +527,11 @@ struct Screenshot: AsyncParsableCommand {
     }
 
     /// `Screenshot saved to <path> (W x H px)` on stderr for an agent; a person reads the receipt.
+    /// `batch --compact` names the capture in its one line instead.
+    @TaskLocal static var announcesSaved = true
+
     private static func saved(_ path: String, width: Int, height: Int) {
+        guard announcesSaved else { return }
         let size = "\(width) x \(height) px"
         ReadPersonView.saved("Screenshot saved to \(path) (\(size))", person: "Screenshot saved to \(TerminalText.homePath(path)) · \(size)")
     }

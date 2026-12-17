@@ -8,13 +8,16 @@ struct BatchOutput {
     let writeError: (String) -> Void
     /// The console of a person reading stdout, who sees a row per step and a closing instead of the status lines; nil for an agent or `--json`.
     var person: Console? = nil
+    /// `--compact`: one line at the end in place of step output, notes and per-step records.
+    var compact = false
 
-    static func console(json: Bool, console: Console = .current) -> BatchOutput {
+    static func console(json: Bool, compact: Bool = false, console: Console = .current) -> BatchOutput {
         BatchOutput(
             json: json,
             write: { console.data($0) },
             writeError: { console.data($0, to: .err) },
-            person: !json && console.out.profile == .person ? console : nil
+            person: !json && !compact && console.out.profile == .person ? console : nil,
+            compact: compact
         )
     }
 
@@ -29,7 +32,7 @@ struct BatchOutput {
 
     /// A read step's output and note; a person's row carries them instead.
     func report(_ result: BatchReadResult) {
-        guard person == nil else { return }
+        guard person == nil, !compact else { return }
         if let output = result.output, !json {
             write(output)
         }
@@ -69,6 +72,7 @@ struct BatchOutput {
 
     /// The end of a batch whose steps all ran: a person's ✅, else the agent's status line.
     func completed(steps: Int, elapsed: TimeInterval) {
+        guard !compact else { return }
         guard let person else {
             status("✓ Batch completed successfully (\(steps) steps)")
             return

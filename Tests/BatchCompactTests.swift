@@ -1,0 +1,295 @@
+import ArgumentParser
+import Foundation
+import OffsiderCore
+import Testing
+@testable import Offsider
+
+@Suite("batch --compact")
+@MainActor
+struct BatchCompactTests {
+    private static let device = DeviceID(rawValue: "fake-device", platform: .ios)
+    private static let screen = UIScreenInfo(width: 402, height: 874, scale: 1, rotation: .portrait)
+
+    private static let closed = FakeUI.tree([
+        FakeUI.node(.button, id: "open", label: "Open", frame: FakeUI.frame(20, 100, 350, 44)),
+        FakeUI.node(.text, id: "state", label: "State", value: "Closed", frame: FakeUI.frame(20, 200, 200, 30)),
+    ])
+    private static let opened = FakeUI.tree([
+        FakeUI.node(.text, id: "sheet-title", label: "Sheet", frame: FakeUI.frame(20, 400, 350, 44)),
+        FakeUI.node(.text, id: "state", label: "State", value: "Open", frame: FakeUI.frame(20, 200, 200, 30)),
+    ])
+
+    /// Everything an agent would read, from the batch's own output and from the console the steps write to.
+    private final class Captured: @unchecked Sendable {
+        private let lock = NSLock()
+        private var written: (out: String, err: String) = ("", "")
+        var out: String { lock.withLock { written.out } }
+        var err: String { lock.withLock { written.err } }
+
+        lazy var console = Console(out: .agent, err: .agent) { [unowned self] stream, text in
+            lock.withLock { if stream == .out { written.out += text } else { written.err += text } }
+        }
+
+        func object() throws -> [String: Any] {
+            try #require(try JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any])
+        }
+    }
+
+    private static func temporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("offsider-compact-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private static func png(width: Int = 40, height: Int = 40) throws -> Data {
+        try ScreenImage.encode(TestImages.make(width: width, height: height), as: .png)
+    }
+
+    private static func run(
+        _ steps: [String], on backend: FakeDeviceBackend, json: Bool = false, continueOnError: Bool = false, captured: Captured
+    ) async throws {
+        let context = BatchContext(backend: backend, device: Self.device, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 200)
+        let console = captured.console
+        let output = BatchOutput.console(json: json, compact: true, console: console)
+        try await Console.$current.withValue(console) {
+            try await DispatchTracker.$current.withValue(DispatchTracker()) {
+                try await Batch.runSteps(steps, context: context, session: backend.session, continueOnError: continueOnError, output: output, logger: OffsiderLogger())
+            }
+        }
+    }
+
+    private static func sixSteps(shot: String) -> [String] {
+        [
+            "tap --id open",
+            "wait --id sheet-title --timeout 1",
+            "assert --id state --has-value Open",
+            "key 40",
+            "sleep 0.01",
+            "screenshot --output '\(shot)'",
+        ]
+    }
+
+    @Test("a batch that passes prints one line: the step count, that the tap changed the screen, and the capture")
+    func passingBatchIsOneLine() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shot = directory.appendingPathComponent("shot.png").path
+        let backend = FakeDeviceBackend(trees: [Self.closed, Self.opened], screenshots: [try Self.png()], screen: Self.screen, advanceTreeOnInput: true)
+        let captured = Captured()
+
+        try await Self.run(Self.sixSteps(shot: shot), on: backend, captured: captured)
+
+        #expect(captured.out == "ok 6 steps, changed, saved \(shot)\n")
+        #expect(captured.err.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: shot))
+    }
+
+    @Test("with --json, a batch that passes prints one small object and no step records")
+    func passingBatchIsOneObject() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shot = directory.appendingPathComponent("shot.png").path
+        let backend = FakeDeviceBackend(trees: [Self.closed, Self.opened], screenshots: [try Self.png()], screen: Self.screen, advanceTreeOnInput: true)
+        let captured = Captured()
+
+        try await Self.run(Self.sixSteps(shot: shot), on: backend, json: true, captured: captured)
+
+        #expect(captured.out.split(separator: "\n").count == 1)
+        let object = try captured.object()
+        #expect(captured.out.hasPrefix(#"{"ok":true,"steps":6,"changed":true,"path":"#))
+        #expect(object["path"] as? String == shot)
+        #expect(object["step"] == nil && object["kind"] == nil)
+        #expect(captured.err.isEmpty)
+    }
+
+    @Test("a selector tap that changed nothing is named, as text and as JSON")
+    func unchangedTapIsNamed() async throws {
+        let text = Captured()
+        try await Self.run(["key 40", "tap --id open"], on: FakeDeviceBackend(trees: [Self.closed], screen: Self.screen), captured: text)
+        #expect(text.out == "ok 2 steps, nothing changed after step 2\n")
+
+        let json = Captured()
+        try await Self.run(["tap --id open"], on: FakeDeviceBackend(trees: [Self.closed], screen: Self.screen), json: true, captured: json)
+        #expect(json.out == #"{"ok":true,"steps":1,"changed":false,"unchanged":[1]}"# + "\n")
+    }
+
+    @Test("a batch with no checked tap and no capture says only ok and the count")
+    func plainBatch() async throws {
+        let captured = Captured()
+        try await Self.run(["key 40", "key 41"], on: FakeDeviceBackend(trees: [Self.closed], screen: Self.screen), captured: captured)
+        #expect(captured.out == "ok 2 steps\n")
+    }
+
+    @Test("a failing step is the only thing reported: its number, reason, message, hint and that input went, with the step's exit code")
+    func failingStepAlone() async throws {
+        let backend = FakeDeviceBackend(trees: [Self.closed], screen: Self.screen)
+        let captured = Captured()
+
+        let error = await #expect(throws: ReportedFailure.self) {
+            try await Self.run(["key 40", "tap --id Missing", "key 41"], on: backend, json: true, captured: captured)
+        }
+
+        #expect(error?.exitCode == .selectorNotFound)
+        #expect(captured.out.split(separator: "\n").count == 1)
+        let object = try captured.object()
+        #expect(object["ok"] as? Bool == false)
+        #expect(object["steps"] as? Int == 3 && object["step"] as? Int == 2 && object["exitCode"] as? Int == 2)
+        #expect(object["dispatched"] as? String == "yes")
+        let payload = try #require(object["error"] as? [String: Any])
+        #expect(payload["reason"] as? String == "selector_not_found")
+        #expect((payload["message"] as? String)?.hasPrefix("No accessibility element matched --id 'Missing'.") == true)
+        #expect(payload["hint"] as? String == "offsider describe-ui --device <DEVICE_ID> --summary")
+        #expect(object["untrusted"] as? [String] == ["error.message"])
+        #expect(!captured.out.contains("key 40"))
+        #expect(backend.session.calls == [.perform(.shortKeyPress(40))])
+    }
+
+    @Test("as text, the failure goes to the error line with its hint, and stdout stays empty")
+    func failingStepAsText() async throws {
+        let captured = Captured()
+
+        let error = await #expect(throws: ReportedFailure.self) {
+            try await Self.run(["key 40", "tap --id Missing"], on: FakeDeviceBackend(trees: [Self.closed], screen: Self.screen), captured: captured)
+        }
+
+        #expect(captured.out.isEmpty)
+        let message = error?.userFacingDescription ?? ""
+        #expect(message.hasPrefix("step 2 of 2 failed (selector_not_found): No accessibility element matched --id 'Missing'."))
+        #expect(message.hasSuffix("\nDispatched: yes (input may have reached the device; check before resending)"))
+        #expect(ErrorReporter.payload(for: try #require(error)).hint == "offsider describe-ui --device <DEVICE_ID> --summary")
+    }
+
+    @Test("a check that was not met exits 5 with condition_not_met, and passing steps are not listed")
+    func unmetCheck() async throws {
+        let captured = Captured()
+
+        let error = await #expect(throws: ReportedFailure.self) {
+            try await Self.run(["assert --id state --has-value Open"], on: FakeDeviceBackend(trees: [Self.closed], screen: Self.screen), json: true, captured: captured)
+        }
+
+        #expect(error?.exitCode == .unverified)
+        let object = try captured.object()
+        #expect(object["exitCode"] as? Int == 5 && object["dispatched"] as? String == "no")
+        #expect((object["error"] as? [String: Any])?["reason"] as? String == "condition_not_met")
+    }
+
+    @Test("a batch assert's --screenshot-on-fail saves one masked capture and names it in the error, once per batch")
+    func failureScreenshot() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secure = UINode(role: .secureTextField, value: "hunter2", frame: FakeUI.frame(100, 200, 100, 40), native: .ios(IOSNativeAttributes()))
+        let state = FakeUI.node(.text, id: "state", label: "State", value: "Closed", frame: FakeUI.frame(20, 400, 200, 30))
+        let image = try Self.png(width: 1206, height: 2622)
+        let backend = FakeDeviceBackend(
+            trees: [FakeUI.tree([secure, state])], screenshots: [image, image], screen: UIScreenInfo(width: 402, height: 874, scale: 3, rotation: .portrait)
+        )
+        let captured = Captured()
+
+        let error = await #expect(throws: ExitCode.self) {
+            try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                let context = BatchContext(backend: backend, device: Self.device, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 200)
+                try await Console.$current.withValue(captured.console) {
+                    try await Batch.runSteps(
+                        ["assert --id state --has-value Open --screenshot-on-fail", "assert --id state --has-value Gone --screenshot-on-fail"],
+                        context: context, session: backend.session, continueOnError: true, output: .console(json: true, console: captured.console), logger: OffsiderLogger()
+                    )
+                }
+            }
+        }
+
+        #expect(error?.rawValue == 5)
+        #expect(captured.err.contains("Screenshot saved to \(directory.path)"))
+        let lines = captured.out.split(separator: "\n").map { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        let first = try #require(lines.first??["error"] as? [String: Any])
+        let path = try #require(first["screenshot"] as? String)
+        #expect(path.hasPrefix(directory.path))
+        let shot = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: path)))
+        #expect(ScreenshotMaskTests.pixel(shot, 450, 660) == [0, 0, 0])
+        #expect((lines.dropFirst().first??["error"] as? [String: Any])?["screenshot"] == nil)
+    }
+
+    @Test("with --json --compact, the failure screenshot is in the one object")
+    func compactFailureScreenshot() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let backend = FakeDeviceBackend(trees: [Self.closed], screenshots: [try Self.png()], screen: Self.screen)
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                try await Self.run(["assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: captured)
+            }
+        }
+
+        let payload = try #require(try captured.object()["error"] as? [String: Any])
+        #expect((payload["screenshot"] as? String)?.hasPrefix(directory.path) == true)
+        #expect(!captured.err.contains("Screenshot saved to"))
+    }
+
+    @Test("--compact with --continue-on-error is refused before anything runs")
+    func refusesContinueOnError() throws {
+        let error = #expect(throws: (any Error).self) {
+            _ = try Batch.parse(["--step", "key 40", "--compact", "--continue-on-error", "--device", Self.device.rawValue])
+        }
+        #expect(OffsiderCommand.exitCode(for: try #require(error)) == .validationFailure)
+        #expect(OffsiderCommand.message(for: try #require(error)) == Batch.compactContinueMessage)
+    }
+
+    @Test("--compact with a describe-ui step is refused before anything is sent")
+    func refusesDescribeStep() async throws {
+        let backend = FakeDeviceBackend(trees: [Self.closed], screen: Self.screen)
+        let batch = try Batch.parse(["--step", "tap -x 195 -y 122", "--step", "describe-ui --summary", "--compact", "--device", Self.device.rawValue])
+
+        let error = await #expect(throws: (any Error).self) {
+            try await batch.run(on: DeviceRouter.Route(backend: backend, device: Self.device), logger: OffsiderLogger())
+        }
+
+        #expect((error as? ValidationError)?.message == Batch.compactDescribeMessage)
+        #expect(backend.session.calls.isEmpty)
+    }
+
+    @Test("--compact takes the other read steps and --json")
+    func acceptsOtherSteps() throws {
+        let batch = try Batch.parse(["--step", "wait --id a", "--step", "assert --id b", "--step", "screenshot", "--compact", "--json", "--device", Self.device.rawValue])
+        #expect(batch.compact && batch.json)
+        #expect(throws: Never.self) { try Batch.refuseCompactReads(["wait --id a", "assert --id b", "screenshot", "type 'describe-ui'"]) }
+    }
+}
+
+@Suite("batch --compact report")
+struct BatchCompactReportTests {
+    private static func record(_ step: Int, kind: String = "tap", changed: Bool? = nil, detail: BatchStepRecord.Detail = .none) -> BatchStepRecord {
+        BatchStepRecord(step: step, kind: kind, line: kind, elapsed: 0, failure: nil, detail: detail, changed: changed)
+    }
+
+    @Test("changed is true only when every checked tap changed the screen, and absent when none was checked")
+    func changedAcrossTaps() {
+        #expect(BatchCompactReport(steps: 2, records: [Self.record(1, changed: true), Self.record(2, changed: true)]).line == "ok 2 steps, changed")
+        #expect(BatchCompactReport(steps: 3, records: [Self.record(1, changed: false), Self.record(2), Self.record(3, changed: false)]).line
+            == "ok 3 steps, nothing changed after steps 1, 3")
+        #expect(BatchCompactReport(steps: 1, records: [Self.record(1, kind: "key")]).jsonLine == #"{"ok":true,"steps":1}"#)
+    }
+
+    @Test("the saved path is the last screenshot step's, with control characters escaped in the line")
+    func lastCapture() {
+        let report = { (path: String) in
+            ScreenshotReport(path: path, width: 1, height: 1, pixelsPerPoint: nil, region: nil, orientation: nil, rotation: nil, upright: true, format: nil, maskedBy: nil)
+        }
+        let records = [Self.record(1, kind: "screenshot", detail: .screenshot(report("a.png"))), Self.record(2, kind: "screenshot", detail: .screenshot(report("b\u{1B}[2J.png")))]
+        let compact = BatchCompactReport(steps: 2, records: records)
+        #expect(compact.path == "b\u{1B}[2J.png")
+        #expect(!compact.line.contains("\u{1B}"))
+    }
+
+    @Test("a failure names an ask and a screenshot when it has them, and lists the app's text as untrusted")
+    func failureFields() throws {
+        var payload = ErrorPayload(reason: .personRequired, message: "Sign in on the phone", hint: "offsider doctor", ask: "Can you sign in on the playground?")
+        payload.screenshot = "captures/fail.png"
+        let failure = BatchCompactReport.Failure(step: 4, steps: 5, error: payload, dispatched: .no)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(failure.jsonLine.utf8)) as? [String: Any])
+        let error = try #require(object["error"] as? [String: Any])
+        #expect(error["ask"] as? String == "Can you sign in on the playground?" && error["screenshot"] as? String == "captures/fail.png")
+        #expect(object["untrusted"] as? [String] == ["error.message", "error.ask"])
+        #expect(failure.message == "step 4 of 5 failed (person_required): Sign in on the phone\nDispatched: no\nScreenshot: captures/fail.png")
+    }
+}

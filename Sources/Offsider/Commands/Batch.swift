@@ -38,6 +38,13 @@ struct Batch: AsyncParsableCommand {
         every step in the batch, run or not, and dispatched (yes, no or unknown) says whether any step sent input. \
         Human text goes to stderr.
 
+        With --compact, a batch that passes prints one line (ok 6 steps, changed, saved shot.png; changed when \
+        every checked selector tap changed the screen, saved naming the last screenshot step's file), and one that \
+        fails prints only the step that stopped it: its number, reason, message, hint and any --screenshot-on-fail \
+        capture, and whether input was sent. With --json too that is one object: \
+        {"ok":true,"steps":6,"changed":true,"path":...} or {"ok":false,"steps":6,"step":3,"exitCode":2,"dispatched":...,"error":{...}}. \
+        Read steps print nothing, so --compact takes no describe-ui step and no --continue-on-error.
+
         Without --continue-on-error the first failure stops the batch. Exit codes: the first failed step's code when \
         a step failed to run, else 5 when a wait, assert or screenshot --compare condition was not met, or a selector \
         tap changed nothing while a later tap on a like control on the same screen did (not_verified, on the later step, naming the \
@@ -103,6 +110,9 @@ struct Batch: AsyncParsableCommand {
     @Flag(name: .customLong("json"), help: "Print one NDJSON line per step to stdout, then a summary line; human text goes to stderr.")
     var json: Bool = false
 
+    @Flag(name: .customLong("compact"), help: "Print one line for the batch: ok and the step count, or only the step that failed. With --json, one object.")
+    var compact = false
+
     @Flag(name: .customLong("verbose"), help: "Enable verbose logging to stderr.")
     var verbose: Bool = false
 
@@ -114,6 +124,10 @@ struct Batch: AsyncParsableCommand {
 
         if allowPath, file == nil {
             throw ValidationError("--allow-path applies only to --file.")
+        }
+
+        if compact, continueOnError {
+            throw ValidationError(Self.compactContinueMessage)
         }
 
         guard typeChunkSize > 0 else {
@@ -162,6 +176,7 @@ struct Batch: AsyncParsableCommand {
                 try BatchStepParser.preflight(try ShellTokenizer.tokenize(line))
             }
         }
+        if compact { try Self.refuseCompactReads(stepLines) }
 
         let record = noSettle ? nil : await TreeCache.load(for: device, backend: backend)
         let context = await MainActor.run {
@@ -184,7 +199,7 @@ struct Batch: AsyncParsableCommand {
         if stepLines.contains(where: { Self.readsTree($0, maskSecure: maskSecure) }) { try? await watchdog.guardingTreeStart(on: route) }
         await watchdog.guarding(bound: DeviceWatchdog.treeStartBound, of: device) { await Self.prepareScreenshots(stepLines, maskSecure: maskSecure, backend: backend, device: device) }
         let session = try await watchdog.guardingSetup(device: device.rawValue) { try await backend.openInputSession(for: device) }
-        let output = BatchOutput.console(json: json)
+        let output = BatchOutput.console(json: json, compact: compact)
         let clock = ContinuousClock()
         let started = clock.now
 
@@ -204,6 +219,16 @@ struct Batch: AsyncParsableCommand {
         await session.close()
 
         output.completed(steps: stepLines.count, elapsed: Self.seconds(clock.now - started))
+    }
+
+    static let compactContinueMessage = "--compact prints only the step that stopped the batch, so it takes no --continue-on-error. Use --json to see every failure."
+    static let compactDescribeMessage = "--compact prints one line, so it takes no describe-ui step. Run describe-ui after the batch, or drop --compact."
+
+    /// Refuses before anything is sent a step whose output `--compact` would drop.
+    static func refuseCompactReads(_ stepLines: [String]) throws {
+        if stepLines.contains(where: { (try? ShellTokenizer.tokenize($0))?.first == BatchStepKind.describeUI.rawValue }) {
+            throw ValidationError(compactDescribeMessage)
+        }
     }
 
     private static func readsTree(_ line: String, maskSecure: Bool?) -> Bool {
@@ -240,12 +265,14 @@ struct Batch: AsyncParsableCommand {
         for (index, line) in stepLines.enumerated() {
             let label = "Step \(index + 1) of \(stepLines.count): \(ReadPersonView.plannedLine(line))"
             let (record, state, result) = await Console.current.progress(label) {
-                await runStep(index + 1, line: line, context: context, runner: runner, output: output, logger: logger)
+                await Screenshot.$announcesSaved.withValue(!output.compact) {
+                    await runStep(index + 1, line: line, context: context, runner: runner, output: output, logger: logger)
+                }
             }
             records.append(record)
             states.append(state)
             output.finished(record, result: result, of: stepLines.count)
-            if output.json {
+            if output.json, !output.compact {
                 output.write(record.jsonLine() + "\n")
             }
             if !record.ok && !continueOnError {
@@ -257,10 +284,14 @@ struct Batch: AsyncParsableCommand {
         let failed = records.filter { !$0.ok }
         let dispatched = BatchStepRecord.dispatched(states)
         let elapsed = Self.seconds(clock.now - batchStart)
-        if output.json {
+        if output.json, !output.compact {
             output.write(BatchStepRecord.summaryLine(ok: failed.isEmpty, elapsed: elapsed, steps: stepLines.count, failed: failed.count, dispatched: dispatched) + "\n")
         }
         try finish(failed, continueOnError: continueOnError, dispatched: dispatched, output: output, steps: stepLines.count, ran: records.count, elapsed: elapsed)
+        if output.compact {
+            let report = BatchCompactReport(steps: stepLines.count, records: records)
+            output.write((output.json ? report.jsonLine : report.line) + "\n")
+        }
         return records
     }
 
@@ -306,7 +337,9 @@ struct Batch: AsyncParsableCommand {
                 detail = result.detail
                 output.report(result)
                 if let unmet = result.unmet {
-                    failure = .init(error: ErrorPayload(reason: result.unmetReason, message: unmet))
+                    var payload = ErrorPayload(reason: result.unmetReason, message: unmet)
+                    payload.screenshot = result.screenshot
+                    failure = .init(error: payload)
                 }
             }
         } catch {
@@ -338,7 +371,17 @@ struct Batch: AsyncParsableCommand {
         _ failed: [BatchStepRecord], continueOnError: Bool, dispatched: DispatchState, output: BatchOutput, steps: Int, ran: Int, elapsed: TimeInterval
     ) throws {
         let failures = failed.compactMap { record in record.failure.map { (record, $0) } }
-        guard !failures.isEmpty else { return }
+        guard let (first, firstFailure) = failures.first else { return }
+        if output.compact {
+            let report = BatchCompactReport.Failure(step: first.step, steps: steps, error: firstFailure.error, dispatched: dispatched)
+            if output.json { output.write(report.jsonLine + "\n") }
+            let error = firstFailure.error
+            let message = output.json ? "step \(first.step) of \(steps) failed" : report.message
+            throw ReportedFailure(
+                underlying: CLIError(errorDescription: message, reason: error.reason, hint: error.hint, ask: error.ask, asksPerson: error.ask != nil),
+                exitCode: error.exitCode
+            )
+        }
 
         let text: String
         if continueOnError {
@@ -371,7 +414,7 @@ struct Batch: AsyncParsableCommand {
             rawLines = steps
         } else if let file {
             let read = try TextFileInput.read(file, allowing: allowPath ? AllowPathConsent.confirmed : nil)
-            Console.current.line(read.announcement, person: .note("Steps from \(TerminalText.homePath(read.resolvedPath))", mark: .steps))
+            if !compact { Console.current.line(read.announcement, person: .note("Steps from \(TerminalText.homePath(read.resolvedPath))", mark: .steps)) }
             rawLines = read.text.components(separatedBy: .newlines)
         } else {
             rawLines = try Self.readStepLines(from: FileHandle.standardInput)
