@@ -46,11 +46,11 @@ struct BatchCompactTests {
     }
 
     private static func run(
-        _ steps: [String], on backend: FakeDeviceBackend, json: Bool = false, continueOnError: Bool = false, captured: Captured
+        _ steps: [String], on backend: FakeDeviceBackend, json: Bool = false, compact: Bool = true, continueOnError: Bool = false, captured: Captured
     ) async throws {
         let context = BatchContext(backend: backend, device: Self.device, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 200)
         let console = captured.console
-        let output = BatchOutput.console(json: json, compact: true, console: console)
+        let output = BatchOutput.console(json: json, compact: compact, console: console)
         try await Console.$current.withValue(console) {
             try await DispatchTracker.$current.withValue(DispatchTracker()) {
                 try await Batch.runSteps(steps, context: context, session: backend.session, continueOnError: continueOnError, output: output, logger: OffsiderLogger())
@@ -224,6 +224,72 @@ struct BatchCompactTests {
         let payload = try #require(try captured.object()["error"] as? [String: Any])
         #expect((payload["screenshot"] as? String)?.hasPrefix(directory.path) == true)
         #expect(!captured.err.contains("Screenshot saved to"))
+    }
+
+    @Test("in a git checkout, compact output leaves out the note on where a capture went, passing or failing")
+    func destinationNoteLeftOut() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let image = try Self.png()
+
+        let passing = Captured()
+        try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+            let backend = FakeDeviceBackend(trees: [Self.closed, Self.opened], screenshots: [image], screen: Self.screen, advanceTreeOnInput: true)
+            try await Self.run(["tap --id open", "screenshot"], on: backend, captured: passing)
+        }
+        #expect(passing.out.hasPrefix("ok 2 steps, changed, saved \(directory.path)/"))
+        #expect(passing.err.isEmpty)
+
+        let failing = Captured()
+        await #expect(throws: ReportedFailure.self) {
+            try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                let backend = FakeDeviceBackend(trees: [Self.closed], screenshots: [image, image], screen: Self.screen)
+                try await Self.run(["screenshot", "assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: failing)
+            }
+        }
+        let payload = try #require(try failing.object()["error"] as? [String: Any])
+        #expect((payload["screenshot"] as? String)?.hasPrefix(directory.path) == true)
+        #expect(failing.err.isEmpty)
+    }
+
+    @Test("compact output keeps every other note, such as a mask that painted nothing, passing or failing")
+    func otherNotesKept() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let image = try Self.png()
+
+        let passing = Captured()
+        try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+            let backend = FakeDeviceBackend(trees: [Self.closed], screenshots: [image], screen: Self.screen)
+            try await Self.run(["key 40", "screenshot --mask-id missing"], on: backend, captured: passing)
+        }
+        #expect(passing.out.hasPrefix("ok 2 steps, saved \(directory.path)/"))
+        #expect(passing.err.contains("nothing was painted for it"))
+        #expect(!passing.err.contains("No run is recording"))
+
+        let failing = Captured()
+        await #expect(throws: ReportedFailure.self) {
+            try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                let backend = FakeDeviceBackend(trees: [Self.closed], screenshots: [image, image], screen: Self.screen)
+                try await Self.run(["screenshot --mask-id missing", "assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: failing)
+            }
+        }
+        #expect(failing.err.contains("nothing was painted for it"))
+        #expect(!failing.err.contains("No run is recording"))
+    }
+
+    @Test("without --compact, a capture in a git checkout still says where it went")
+    func destinationNoteWithoutCompact() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let captured = Captured()
+
+        try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+            let backend = FakeDeviceBackend(trees: [Self.closed], screenshots: [try Self.png()], screen: Self.screen)
+            try await Self.run(["screenshot"], on: backend, compact: false, captured: captured)
+        }
+
+        #expect(captured.err.contains("No run is recording and this folder is a git checkout, so the capture went to \(directory.path)/"))
     }
 
     @Test("--compact with --continue-on-error is refused before anything runs")
