@@ -607,6 +607,7 @@ public enum AgentHookPolicy {
         let program = shell.first ?? ""
         let words = Array(shell.dropFirst())
         let app = { (value: String?) in "--app \(literal(value, or: "<app id>"))" }
+        let package = { (words: [String]) in words.dropFirst().last { !$0.hasPrefix("-") }.flatMap { try? ExpoDevClient.validate(appID: $0) } }
         switch verb {
         case "devices": return "offsider devices --json"
         case "install": return "offsider app install \(literal(tail.last { $0.hasSuffix(".apk") }, or: "<apk>")) \(device)"
@@ -618,9 +619,9 @@ public enum AgentHookPolicy {
         switch program {
         case "getprop" where words.first == "ro.product.model": return "offsider devices --json"
         case "dumpsys" where words.first == "package" && words.count > 1: return "offsider app info \(app(words[1])) \(device) --json"
-        case "dumpsys" where words.first == "meminfo": return "offsider app info --memory \(app(words.dropFirst().last { !$0.hasPrefix("-") })) \(device) --json"
+        case "dumpsys" where words.first == "meminfo": return "offsider app info --memory \(app(package(words))) \(device) --json"
         case "screencap": return "offsider screenshot --output <file.png> \(device)"
-        case "pm" where words.first == "clear": return "offsider app clear \(app(words.dropFirst().last { !$0.hasPrefix("-") })) \(device)"
+        case "pm" where words.first == "clear": return "offsider app clear \(app(package(words))) \(device)"
         case "settings" where words.first == "get": return "offsider device-settings \(device) --json"
         case "am" where words.first == "force-stop": return "offsider app stop \(app(words.dropFirst().first)) \(device)"
         case "am" where words.first == "start": return "offsider app launch --app <app id> \(device)"
