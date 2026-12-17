@@ -21,6 +21,7 @@ For a test session of hours, with the user away. Set it up while they are still 
 - `OFFSIDER_UNATTENDED=1` belongs in the run's environment, never as a prefix on a call: `doctor --unattended` warns `unattended.variable` until the user sets it. With it, every step that needs a person refuses at once with `person_required` and its `ask`, rather than waiting for nobody.
 - Record each `person_required` and its `ask` word for word, skip that step, and go on with the rest. The run's manifest keeps them too.
 - A locked Android device (exit 7 `device_locked` with `offsider wake --unlock` as the hint): run `wake --unlock` once. If it is still locked, record its `ask` and stop that lane; never run it again in a loop.
+- About once an hour, run `offsider doctor --device <DEVICE_ID> --json`. A `simulator.slowdown` or `android-device.host-memory` warning means the device is slowing down: reboot it once (`offsider shutdown <DEVICE_ID>`, then `offsider boot <DEVICE_ID>`), then run `doctor --device` again. Never erase it. If it fails again after that reboot, never reboot it again: under `OFFSIDER_UNATTENDED` treat it as `person_required`, record the step and stop that lane.
 
 ## Ending the run
 
