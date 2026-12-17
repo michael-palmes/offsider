@@ -10,6 +10,8 @@ struct HIDBrokerRequest: Codable, Equatable {
         case stop
         /// Whether the broker holds an automation session for this boot, so the command's reads may skip idb's bootstrap.
         case accessibility
+        /// The screen's orientation, read through the one SimulatorKit screen the broker keeps, so the command makes none.
+        case orientation
     }
 
     let op: Op
@@ -20,6 +22,8 @@ struct HIDBrokerRequest: Codable, Equatable {
     var stabilizationMs: UInt64?
     /// The command's `OFFSIDER_SIMULATOR_SESSION_IDLE`; the latest command's setting wins.
     var idleSeconds: Int?
+    /// The `orientation` request's display, from the device type profile; 1 when absent.
+    var screenID: UInt32?
 }
 
 struct HIDBrokerReply: Codable, Equatable {
@@ -31,6 +35,8 @@ struct HIDBrokerReply: Codable, Equatable {
     var accessibilityHeld: Bool?
     /// The open session's name, which changes whenever the broker opens another.
     var accessibilitySession: String?
+    /// The `orientation` reply: SimulatorKit's raw `uiOrientation`, or nil when the broker could not read it.
+    var orientation: UInt32?
 }
 
 /// The `status` reply, read without counting as use.
