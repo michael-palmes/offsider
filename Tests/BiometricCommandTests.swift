@@ -126,6 +126,69 @@ struct BiometricCommandTests {
         #expect(line.platform == "ios" && line.enrolled == true && line.file == nil)
     }
 
+    // MARK: The Face ID sheet after a match
+
+    /// A simulator whose app tree holds `sheetUp` host windows in turn, the sheet answering a point read from LocalAuthenticationUIService.
+    static func sheetBackend(sheetUp: [Bool]) -> HitTestingFakeBackend {
+        let (hosted, _) = PresentationProbeTests.underPicker()
+        let backend = HitTestingFakeBackend(platform: .ios, trees: sheetUp.map { $0 ? hosted : PresentationProbeTests.home })
+        backend.hits = { _ in PresentationProbeTests.node(.other, frame: FakeUI.frame(0, 0, 402, 874), pid: PresentationProbeTests.foreignPID) }
+        backend.processNames[PresentationProbeTests.foreignPID] = "LocalAuthenticationUIService"
+        return backend
+    }
+
+    static func match(on backend: HitTestingFakeBackend, _ action: BiometricAction = .match, device: DeviceID = simulator) async throws -> String {
+        try await BiometricCommand.report(action, modality: nil, fingerID: nil, json: true, on: device, backend: backend, sleep: { _ in }).output
+    }
+
+    @Test("a match whose Face ID sheet stays up fails not_verified, naming the relaunch, after a second read")
+    func sheetStaysUp() async throws {
+        let backend = Self.sheetBackend(sheetUp: [true, true])
+        let error = await #expect(throws: CLIError.self) { _ = try await Self.match(on: backend) }
+        #expect(error?.reason == .notVerified)
+        #expect(error?.errorDescription?.contains("Sent a match, but the Face ID sheet is still up after 2 s, so the app never took it.") == true)
+        #expect(backend.treeReads == 2)
+        #expect(backend.stateCalls.contains("biometric match face"))
+    }
+
+    @Test("a sheet gone at the first read costs one tree read, and one gone by the second passes")
+    func sheetGoes() async throws {
+        let gone = Self.sheetBackend(sheetUp: [false])
+        _ = try await Self.match(on: gone)
+        #expect(gone.treeReads == 1)
+        #expect(gone.hitTests == 0)
+
+        let slow = Self.sheetBackend(sheetUp: [true, false])
+        _ = try await Self.match(on: slow)
+        #expect(slow.treeReads == 2)
+    }
+
+    @Test("a sheet another process draws that is not Face ID's, a no-match, and an emulator are never judged by it")
+    func onlyTheFaceIDSheet() async throws {
+        let other = Self.sheetBackend(sheetUp: [true, true])
+        other.processNames[PresentationProbeTests.foreignPID] = "SafariViewService"
+        _ = try await Self.match(on: other)
+        #expect(other.treeReads == 1)
+
+        let noMatch = Self.sheetBackend(sheetUp: [true, true])
+        _ = try await Self.match(on: noMatch, .noMatch)
+        #expect(noMatch.treeReads == 0)
+
+        let emulator = Self.sheetBackend(sheetUp: [true, true])
+        _ = try await Self.match(on: emulator, device: Self.emulator)
+        #expect(emulator.treeReads == 0)
+    }
+
+    @Test("the hint relaunches the app that asked, by a bundle id that passes --app's check, and names none it cannot read")
+    func sheetHint() {
+        let named = BiometricCommand.sheetStayed(app: "com.example.playground", name: "Face ID", on: Self.simulator)
+        #expect(named.hint == "offsider app launch --restart --app com.example.playground --device \(Self.simulator.rawValue)")
+        let unnamed = BiometricCommand.sheetStayed(app: nil, name: "Face ID", on: Self.simulator)
+        #expect(unnamed.hint == nil)
+        #expect(unnamed.errorDescription?.contains("Stop the app that asked and launch it again") == true)
+        #expect(named.errorDescription?.hasSuffix("If the sheet stays up again, run `offsider shutdown \(Self.simulator.rawValue)`, then `offsider boot \(Self.simulator.rawValue)`.") == true)
+    }
+
     @Test("the timeline names the action and what enrolment read")
     func timelineNotes() {
         let line = RunManifestLine(command: "biometric", device: "R58M123ABC", time: Date(timeIntervalSince1970: 0), ms: 40, exit: 0, args: ["status", "--device", "R58M123ABC"], enrolled: true)
