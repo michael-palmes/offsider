@@ -13,6 +13,7 @@ struct AccessibilityRecoveryDependencies {
 
     let runProcess: ProcessRunner
     let wait: Waiter
+    var rebootHint = SimulatorRebootHint()
 
     static let live = AccessibilityRecoveryDependencies(
         runProcess: AccessibilityFetcher.runProcess,
@@ -180,21 +181,24 @@ struct AccessibilityFetcher {
             defer { accessibilityElement.close() }
             return try serializedAccessibilityData(from: accessibilityElement, keys: keys)
         }
-        if warnsWhenEmpty, try !containsAccessibilityDescendant(in: data),
-           let listing = await DoctorProbes.runningAppListing(udid: target.udid), let app = SimLaunchctl.likelyForeground(listing) {
-            Console.current.notice(emptyTreeNotice(app, udid: target.udid))
+        guard warnsWhenEmpty else { return data }
+        if try containsAccessibilityDescendant(in: data) {
+            SimulatorRebootHint().treeRead(udid: target.udid)
+        } else if let listing = await DoctorProbes.runningAppListing(udid: target.udid), let app = SimLaunchctl.likelyForeground(listing) {
+            Console.current.notice(emptyTreeNotice(app, udid: target.udid, advice: SimulatorRebootHint().advice(udid: target.udid, kind: .emptyTree)))
         }
         return data
     }
 
     /// An agent reads the doctor's detail and hint as one `Warning:` line; a person the cause in a few words and the relaunch to try.
-    nonisolated static func emptyTreeNotice(_ app: SimLaunchctl.App, udid: String) -> Notice {
-        let hint = DoctorRules.emptyTreeHint(app, udid: udid)
+    nonisolated static func emptyTreeNotice(_ app: SimLaunchctl.App, udid: String, advice: RebootAdvice = .rebootOnce) -> Notice {
+        let hint = DoctorRules.emptyTreeHint(app, udid: udid, advice: advice)
         let relaunch = DoctorRules.relaunchCommand(app, udid: udid)
-        return .warning(
-            "\(app.bundleID) is running but its accessibility tree is empty; relaunch it, or reboot the simulator if that fails",
-            agent: "\(DoctorRules.emptyTreeDetail(app)). \(hint)", try: relaunch
-        )
+        let person = switch advice {
+        case .rebootOnce: "\(app.bundleID) is running but its accessibility tree is empty; relaunch it, or reboot the simulator once if that fails"
+        case .rebootDidNotHelp: "\(app.bundleID) is running but its accessibility tree is empty, as before the last reboot; relaunch it, then run \(RebootAdvice.doctorCommand(udid))"
+        }
+        return .warning(person, agent: "\(DoctorRules.emptyTreeDetail(app)). \(hint)", try: relaunch)
     }
 
     /// Reads until the tree has a descendant, `attempts` times at most; when all asked for traits and came back empty, one read without them decides, once per process.
@@ -337,9 +341,9 @@ struct AccessibilityFetcher {
             3
         )
         guard status == 0 else {
-            throw CLIError(
-                errorDescription: "Offsider could not restore accessibility automation for simulator \(simulatorUDID). Restart the simulator and try again.",
-                reason: .treeReadFailed
+            throw dependencies.rebootHint.error(
+                "Offsider could not restore accessibility automation for simulator \(simulatorUDID).",
+                udid: simulatorUDID, reason: .treeReadFailed
             )
         }
         try await dependencies.wait(.milliseconds(250))

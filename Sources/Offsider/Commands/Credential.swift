@@ -385,7 +385,7 @@ struct CredentialCommand: AsyncParsableCommand {
         if !settings.loosening.isEmpty, !personConfirmed {
             throw CLIError.personRequired(
                 "Letting a saved login \(settings.loosening.joined(separator: " and ")) needs a person at a terminal with Touch ID or the login password. Nothing was saved.",
-                hint: "offsider credential \(action.rawValue)"
+                hint: "offsider credential \(action.rawValue)", ask: PersonPresence.terminalAsk()
             )
         }
         if action == .set { try refuseSaving(app, platform: nil) }
@@ -538,7 +538,7 @@ struct CredentialCommand: AsyncParsableCommand {
         }
         try refuseDenied(canonical, platform: platform)
         if !already {
-            guard try confirmLink(foreground, canonical) else { throw CLIError.personRequired("The link was cancelled. Nothing was linked.") }
+            guard try confirmLink(foreground, canonical) else { throw CLIError.personRequired("The link was cancelled. Nothing was linked.", ask: PersonPresence.terminalAsk()) }
             try await PersonPresence.confirm(reason: "let \(foreground) use the saved logins of \(canonical)")
             try store.join(member: foreground, canonical: canonical)
         }

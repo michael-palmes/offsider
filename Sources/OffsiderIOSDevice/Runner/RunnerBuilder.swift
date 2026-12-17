@@ -53,6 +53,7 @@ public struct RunnerPrefixNeedsPerson: OffsiderFailure, LocalizedError, Equatabl
         "\(XcodeRunnerBuilder.prefixVariable) names \(prefix), a bundle prefix this Mac has not built the runner under, and that first build creates App IDs in your team, so a person confirms it once. Nothing was built. Run `\(command)` in your own terminal."
     }
     public var hint: String? { command }
+    public var ask: String? { PersonAsk.runInTerminal(command) }
     public var errorDescription: String? { failureMessage }
     private var command: String { "offsider runner build --device \(udid)" }
 }

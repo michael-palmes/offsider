@@ -47,7 +47,7 @@ struct WaitCommandTests {
         let outcome = try await Self.evaluate(wait, on: backend)
         #expect(outcome.met)
         #expect(outcome.match?.enabled == true)
-        #expect(backend.treeReads == 3)
+        #expect(backend.treeReads == 4, "one more read proves it holds still")
         #expect(wait.successLine(outcome).hasPrefix("✓ --id 'submit' is on screen and enabled after "))
 
         let stuck = try Self.command(["--id", "submit", "--enabled", "--timeout", "0.2"])
@@ -65,7 +65,7 @@ struct WaitCommandTests {
 
         #expect(outcome.met)
         #expect(outcome.match?.id == "apply")
-        #expect(backend.treeReads == 3)
+        #expect(backend.treeReads == 4, "one more read proves it holds still")
         #expect(wait.successLine(outcome).hasPrefix("✓ --id 'apply' is on screen after "))
     }
 

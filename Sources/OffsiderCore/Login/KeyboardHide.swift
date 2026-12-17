@@ -113,6 +113,44 @@ public enum KeyboardHide {
         [.group, .other].contains(node.role) && node.normalizedLabel == nil && node.normalizedID == nil
     }
 
+    /// Whether a touch the hit-test says reaches `hit` lands on nothing the app acts on: the window or an unlabelled layer, never a control, field, text or row, any of which can open something.
+    public static func landsOnNothing(_ hit: UINode?, viewport: UIFrame? = nil) -> Bool {
+        guard let hit else { return false }
+        if [.application, .window].contains(hit.role) { return true }
+        guard [.group, .other].contains(hit.role), hit.normalizedLabel == nil, !hit.isActionable else { return false }
+        return hit.normalizedID == nil || isScreenRoot(hit, in: viewport)
+    }
+
+    /// `landsOnNothing` for a hit at `point` read against `tree`: a toolbar group answering between its bars draws nothing there, so what the tree holds beneath it is judged instead; a group the tree does not hold still refuses.
+    public static func landsOnNothing(_ hit: UINode?, at point: UIPoint, in tree: UITree) -> Bool {
+        guard let hit, let viewport = tree.viewport else { return landsOnNothing(hit, viewport: tree.viewport) }
+        let nodes = tree.roots.flatMap { $0.flattened() }
+        let placed = nodes.first { $0.isLoosely(hit) }
+            ?? hit.normalizedID.flatMap { id in
+                nodes.first { node in
+                    guard node.normalizedID == id, let mine = node.frame, let theirs = hit.frame else { return false }
+                    return mine.isWithinTolerance(of: theirs)
+                }
+            }
+        guard let group = placed, let strips = BarGroup.strips(of: group, viewport: viewport) else { return landsOnNothing(hit, viewport: viewport) }
+        guard !strips.contains(where: { $0.contains(point) }) else { return false }
+        let chain = KeyboardDismiss.chain(in: tree.roots.compactMap { without(group, in: $0) }, at: point, viewport: viewport)
+        return !chain.isEmpty && chain.allSatisfy { landsOnNothing($0, viewport: viewport) }
+    }
+
+    private static func without(_ removed: UINode, in node: UINode) -> UINode? {
+        guard !node.isSameElement(as: removed) else { return nil }
+        var kept = node
+        kept.children = node.children.compactMap { without(removed, in: $0) }
+        return kept
+    }
+
+    /// A screen's own root container, which apps give an id but no label: it spans the screen's width and a good part of its height, where a row or card with an id does not.
+    static func isScreenRoot(_ node: UINode, in viewport: UIFrame?) -> Bool {
+        guard let viewport, let frame = node.frame, viewport.width > 0, viewport.height > 0 else { return false }
+        return frame.width >= viewport.width * 0.9 && frame.height >= viewport.height * 0.25
+    }
+
     /// The next spot `--tap-outside` tries: empty space clear of every text field, of the keys and of `tried`.
     public static func outsidePoint(in tree: UITree, tried: [UIPoint]) -> UIPoint? {
         let fields = tree.roots.flatMap { $0.flattened() }.filter(\.role.isTextInput).compactMap(\.frame)

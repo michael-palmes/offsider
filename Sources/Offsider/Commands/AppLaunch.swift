@@ -11,7 +11,9 @@ struct AppLaunchCommand: AsyncParsableCommand {
         starts afresh (cold). --restart, or its other name --cold, stops it first, so the start is always cold. Android \
         starts its launcher activity with `am start -W`, and --json gives its TotalTime (milliseconds), WaitTime \
         (waitMilliseconds) and LaunchState; an iPhone or iPad uses `devicectl device process \
-        launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked.
+        launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked. The start returns before \
+        the first screen can be used: --wait-for <id> then waits, as `wait --id` does, until that element is on screen \
+        and holds still, within --timeout (default 10 s), and exits 5 if it never does.
 
         --arg (iOS process arguments) and --extra key=value (Android string extras) choose a debug or fixture build's \
         test mode, and always start it cold. Refused on a phone in personal use and on a copy an app store installed. \
@@ -19,6 +21,7 @@ struct AppLaunchCommand: AsyncParsableCommand {
 
         Examples:
           offsider app launch --cold --json --app com.example.app --device DEVICE_ID
+          offsider app launch --restart --wait-for home-title --app com.example.app --device DEVICE_ID
           offsider app launch --arg -SeedFixture --arg YES --app com.example.app --device SIMULATOR_UDID
           offsider app launch --extra mode=fixture --app com.example.app --device emulator-5554
         """
@@ -35,6 +38,9 @@ struct AppLaunchCommand: AsyncParsableCommand {
 
     @Option(name: .customLong("extra"), parsing: .unconditionalSingleValue, help: ArgumentHelp("A string extra for an Android debug or fixture build (repeatable); starts it cold.", valueName: "key=value"))
     var extras: [String] = []
+
+    @OptionGroup
+    var readyOption: LaunchReadyOption
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
     var json = false
@@ -66,9 +72,13 @@ struct AppLaunchCommand: AsyncParsableCommand {
             return try await AppLaunchSteering.launch(app, inputs: inputs, backend: backend, on: id)
         }
         await DeviceActivityLedger.current.recordInput(on: route.device)
+        let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let verb = cold ? "Restarted" : "Launched"
-        let text = json ? AppReport.launch(launch, action: "launch", on: route.device) : AppTarget.launchLine(verb, launch)
-        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch)), console: .current)
+        let text = json
+            ? AppReport.launch(launch, action: "launch", ready: ready?.report, on: route.device)
+            : AppTarget.launchLine(verb, launch, ready: ready?.line)
+        DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch), [ready?.line]), console: .current)
+        try await LaunchReadyOption.finish(ready)
     }
 }
 

@@ -581,6 +581,7 @@ enum ScreenCapture {
 
     /// Writes a capture: a file the user named is replaced whole (only an image or video file they own); a generated name is never overwritten and takes " 2", " 3" when taken. Returns where it went.
     nonisolated static func write(_ data: Data, to target: OutputTarget) throws -> URL {
+        try DiskSpace.requireRoom(at: target.url.path)
         do {
             if target.userNamed {
                 try OutputFile.replace(data, at: target.url.path)

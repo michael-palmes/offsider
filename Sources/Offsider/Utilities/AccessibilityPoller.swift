@@ -247,15 +247,20 @@ struct AccessibilityPoller {
         }
         guard let node = target(polled.value) else { return result }
         let record = cached.flatMap { $0.matches(appFrame: polled.tree.applicationFrame) ? $0 : nil }
-        let decision = TransitionGuard.longer(
+        var decision = TransitionGuard.longer(
             TransitionGuard.decide(target: node, record: record, now: environment.now(), keyboardShowing: TextFocus.hasKeyboard(polled.tree)), held
         )
-        result.settledBy = decision
+        var confirming = false
         if decision == .actNow(.noRecentInput), let pixels, let record, let frame = node.frame, TransitionGuard.unproven(node, since: record, now: environment.now()) {
             try await Timings.measure("pixel-settle") { try await stillPixels(at: frame, source: pixels, environment: environment) }
+        } else {
+            let guarded = decision
+            decision = TransitionGuard.confirmingStill(decision, target: node, record: record)
+            confirming = decision != guarded
         }
+        result.settledBy = decision
         guard let delay = decision.delay else { return result }
-        let phase = if case .hold = decision { "appear-hold" } else { "settle" }
+        let phase = if case .hold = decision { "appear-hold" } else if confirming { "still-check" } else { "settle" }
         func read(_ delay: Duration) async throws -> UITree {
             try await Timings.measure(phase) {
                 try await environment.sleep(delay)

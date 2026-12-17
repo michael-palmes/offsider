@@ -19,6 +19,8 @@ public struct ErrorPayload: Equatable, Sendable {
     public let users: [FailureUser]
     /// The device's own code, such as Android's `INSTALL_FAILED_VERSION_DOWNGRADE`.
     public let deviceCode: String?
+    /// The masked capture `--screenshot-on-fail` saved when the command failed.
+    public var screenshot: String?
 
     public init(
         reason: FailureReason,
@@ -53,17 +55,23 @@ public struct ErrorPayload: Equatable, Sendable {
 
     /// The same payload with `scrub` applied to the message, hint and ask.
     public func scrubbed(_ scrub: (String) -> String) -> ErrorPayload {
-        ErrorPayload(reason: reason, message: scrub(message), hint: hint.map(scrub), dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask.map(scrub), deviceCode: deviceCode)
+        var payload = ErrorPayload(reason: reason, message: scrub(message), hint: hint.map(scrub), dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask.map(scrub), deviceCode: deviceCode)
+        payload.screenshot = screenshot
+        return payload
     }
 
     /// The same payload with another hint and nothing else changed.
     public func replacingHint(_ hint: String?) -> ErrorPayload {
-        ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask, deviceCode: deviceCode)
+        var payload = ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask, deviceCode: deviceCode)
+        payload.screenshot = screenshot
+        return payload
     }
 
     /// The same payload with another ask and nothing else changed.
     public func replacingAsk(_ ask: String?) -> ErrorPayload {
-        ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask, deviceCode: deviceCode)
+        var payload = ErrorPayload(reason: reason, message: message, hint: hint, dispatched: dispatched, candidates: candidates, coveredBy: coveredBy, users: users, ask: ask, deviceCode: deviceCode)
+        payload.screenshot = screenshot
+        return payload
     }
 
     var jsonValue: OrderedJSON {
@@ -85,6 +93,9 @@ public struct ErrorPayload: Equatable, Sendable {
         }
         if !users.isEmpty {
             members.append(("users", .array(users.map(\.jsonValue))))
+        }
+        if let screenshot {
+            members.append(("screenshot", .string(screenshot)))
         }
         return .object(members)
     }

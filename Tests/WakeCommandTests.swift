@@ -323,7 +323,7 @@ struct WakeCommandTests {
             let store = try Self.store("2580")
             let backend = Self.backend(Self.locked, afterWake: AwakeReading(screen: .on, lockScreen: .secure, credential: "pin"))
             backend.afterCode = Self.usable
-            let refused = RecordingPresence(failing: CLIError.personRequired(PersonPresence.cancelledMessage))
+            let refused = RecordingPresence(failing: CLIError.personRequired(PersonPresence.cancelledMessage, ask: "Can you confirm it?"))
             await #expect(throws: CLIError.self) {
                 try await PersonPresence.$current.withValue(refused) {
                     _ = try await Wake.result(unlock: true, json: false, booted: Self.booted, backend: backend, store: store, ledger: ledger, confirm: Wake.unlockConsent(whole: false))

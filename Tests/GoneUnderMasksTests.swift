@@ -229,7 +229,7 @@ struct GoneUnderMasksTests {
     func reportsUnprovable() async throws {
         var outcome = WaitOutcome(met: false, elapsed: 0, reason: ElementProbe.notProvedGone(ElementProbe.maskedFieldNote(kind: "--label")))
         outcome.maskUnprovable = true
-        #expect(WaitReport(outcome).jsonLine().hasSuffix(#""sparse":false,"maskUnprovable":true}"#))
+        #expect(WaitReport(outcome).jsonLine().contains(#""sparse":false,"maskUnprovable":true"#))
         let capture = ConsoleCapture()
         #expect(throws: MaskUnprovable.self) {
             try Wait.report(outcome, success: "", failure: "✗ not proved gone", json: true, console: AgentOutputTests.agentConsole(capture))

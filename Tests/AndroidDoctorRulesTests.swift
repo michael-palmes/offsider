@@ -16,6 +16,7 @@ struct AndroidDoctorRulesTests {
         facts.helper = .ready(launchMilliseconds: 412, pushed: false, helloMilliseconds: 7, pingMilliseconds: 3, protocolVersion: 1, sdkInt: 36)
         facts.reverses = []
         facts.webViewVersion = "120.0.6099.230"
+        facts.emulatorFootprintBytes = 8 * 1_073_741_824
         facts.awake = AwakeReading(
             screen: .on, lockScreen: .hidden, credential: "none", stayAwake: [.ac, .usb, .wireless, .dock], charging: [.ac],
             screenTimeoutMilliseconds: 1_800_000, userUnlocked: true, memTotalKB: 6_149_664
@@ -219,7 +220,7 @@ struct AndroidDoctorRulesTests {
     func healthyDevice() {
         let checks = AndroidDoctorRules.deviceChecks(Self.booted(), hostBlocker: nil)
         #expect(checks.map(\.id) == [
-            .androidDeviceState, .androidDeviceImage, .androidDeviceMemory, .androidDeviceScreen, .androidDeviceLock, .androidDeviceStayAwake,
+            .androidDeviceState, .androidDeviceImage, .androidDeviceMemory, .androidDeviceHostMemory, .androidDeviceScreen, .androidDeviceLock, .androidDeviceStayAwake,
             .androidDeviceGrpc, .androidDeviceUiAutomation, .androidDeviceHelper, .androidDeviceMetroReverse, .androidDeviceWebView, .androidDeviceAdbExpiry, .androidDeviceSystemUpdates,
         ])
         #expect(checks.dropLast(2).allSatisfy { $0.status == .pass })

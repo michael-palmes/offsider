@@ -32,8 +32,17 @@ struct AndroidErrorReasonTests {
         #expect(AndroidError.serialNotRunning("emulator-5554").hint == "offsider devices")
         #expect(AndroidError.adbServerNotRunning(endpoint: "tcp:5037").hint == nil)
         #expect(AndroidError.adbCommandFailed(serial: "emulator-5554", command: "shell input text S3NT1NEL", detail: "").hint == nil)
-        #expect(AndroidError.appNotInstalled("com.example", serial: "emulator-5554").hint == "adb -s emulator-5554 install <path-to-apk>")
+        #expect(AndroidError.appNotInstalled("com.example", serial: "emulator-5554").hint == "offsider app install <path-to-apk> --app com.example --device emulator-5554")
         #expect(AndroidError.ambiguousDeviceName("Pixel", emulatorSerial: "emulator-5554").hint == "offsider devices")
         #expect(AndroidError.networkDevice("192.168.1.2:5555").hint == "offsider devices")
+    }
+
+    @Test("no window names the device it found: unlock the emulator, or unlock the phone")
+    func noWindowNamesTheDevice() {
+        for error in [AndroidError.uiautomatorNoWindow, AndroidError.noWindow] {
+            #expect(error("emulator-5554").message.contains("Unlock the emulator"))
+            #expect(error("R58MFAKE01").message.contains("Unlock the phone"))
+            #expect(!error("R58MFAKE01").message.contains("emulator"))
+        }
     }
 }

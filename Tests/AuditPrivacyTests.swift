@@ -107,6 +107,7 @@ struct AuditPrivacyTests {
         "ms": { isInteger($0, 0...86_400_000) },
         "expires": { matches($0, stampPattern) },
         "pins": { isInteger($0, 0...10_000) },
+        "failureScreenshot": { ($0 as? Bool) == true && isBool($0) },
     ]
 
     static func expectPrivate(_ home: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
@@ -135,6 +136,25 @@ struct AuditPrivacyTests {
         let trail = AuditFixtures.trail(home: home, command: AuditTrail.command("type \(canary)"), version: canary)
         trail.record(AuditRecord.Outcome.allCases.map { AuditEvent($0, platform: .android, key: canary, app: canary, exit: 1, reason: canary, refusal: canary) })
         #expect(AuditFixtures.lines(home).count == AuditRecord.Outcome.allCases.count)
+        try Self.expectPrivate(home)
+    }
+
+    @Test("a failing command whose --screenshot-on-fail captured the phone says so on its record, and reads back the same; one without a capture has no such key")
+    func failureScreenshotIsRecorded() throws {
+        let home = try makePolicyHome()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let trail = AuditFixtures.trail(home: home, command: "wait")
+        for captured in [true, false] {
+            let audit = CommandAudit(trail: { trail })
+            audit.note(platform: .android, key: PolicyFixtures.serial, app: AuditFixtures.playground, testDevice: true, managed: false)
+            if captured { audit.noteFailureScreenshot() }
+            audit.finish(exit: 5, reason: FailureReason.conditionNotMet.rawValue)
+        }
+        let objects = try AuditFixtures.objects(home)
+        #expect(objects.map { $0["failureScreenshot"] as? Bool } == [true, nil])
+        #expect(objects.map { $0["exit"] as? Int } == [5, 5])
+        #expect(trail.last(2).map(\.failureScreenshot) == [true, false])
+        #expect(trail.verify() == .intact(lines: 2))
         try Self.expectPrivate(home)
     }
 

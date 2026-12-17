@@ -140,11 +140,19 @@ enum AppGuard {
         }
     }
 
+    /// What `--dry-run` learns about a guarded target: the rule, the line it prints, and the error the tap would end with before anyone is asked.
+    struct Preview {
+        let verdict: GuardVerdict
+        let text: String
+        let refusal: CLIError?
+    }
+
     /// What a tap at `point`, in the tree's points, would meet, for `--dry-run`: nil when it is free. Asks nobody.
-    static func preview(at point: UIPoint, backend: any DeviceBackend, device: DeviceID) async throws -> String? {
+    static func preview(at point: UIPoint, backend: any DeviceBackend, device: DeviceID) async throws -> Preview? {
         guard let (hit, set) = try await verdicts([.press(point)], inputSpace: false, backend: backend, device: device).first else { return nil }
         let rule = "the rule \"\(hit.rule.name)\" in \(set.app)"
-        return hit.action == .never ? "Guarded by \(rule): an agent never taps it." : "Guarded by \(rule): a person approves the tap at the Mac first."
+        let text = hit.action == .never ? "Guarded by \(rule): an agent never taps it." : "Guarded by \(rule): a person approves the tap at the Mac first."
+        return Preview(verdict: GuardVerdict(rule: hit.rule.name, action: hit.action, app: set.app), text: text, refusal: refusal(hit, set: set, device: device))
     }
 
     /// Every guarded control the inputs would land on, with the rules that guard it; throws when the rules themselves cannot be trusted.
@@ -278,24 +286,29 @@ enum AppGuard {
         return await ScreenTextReader.lines(in: png, region: UIFrame(x: point.x - 120, y: point.y - 36, width: 240, height: 72), viewport: viewport)
     }
 
-    private static func settle(_ hit: GuardHit, set: GuardSet, device: DeviceID) async throws {
-        let environment = Self.environment
-        // The label as output may show it: what `offsider.mask.json` hides stays hidden here too.
+    /// The control as output may show it: what `offsider.mask.json` hides stays hidden here too.
+    private static func wording(_ hit: GuardHit, set: GuardSet) -> (label: String?, control: String, what: String, yours: String) {
         let label = hit.control.map { OutputMasks.current.mask.shownLabel($0, id: hit.controlID) }
         let control = label.map { TerminalText.quoted($0) } ?? "this spot"
         let what = hit.unsure
             ? "Offsider cannot tell what is at this point on a screen the rule \"\(hit.rule.name)\" guards in \(set.app)"
             : "\(control) in \(set.app) is guarded by the rule \"\(hit.rule.name)\""
-        let yours = "Can you tap \(control) on \(PersonAsk.devicePlaceholder) yourself?"
+        return (label, control, what, "Can you tap \(control) on \(PersonAsk.devicePlaceholder) yourself?")
+    }
+
+    /// The error a tap on `hit` ends with before any person is asked; nil when a person at the Mac may approve it.
+    private static func refusal(_ hit: GuardHit, set: GuardSet, device: DeviceID) -> CLIError? {
+        let environment = Self.environment
+        let (_, _, what, yours) = wording(hit, set: set)
         guard hit.action == .ask else {
-            throw CLIError(
+            return CLIError(
                 errorDescription: "\(what), which an agent never taps. Offsider sent nothing. Leave it, or tell the user it is theirs to tap.",
                 reason: .guardedControl
             )
         }
         if environment.isTestDevice(device) == false {
             let why = environment.testDeviceOff(device).map { "\($0), so on this phone the tap is theirs. Offsider sent nothing. Ask the administrator of this Mac to change it." }
-            throw CLIError(
+            return CLIError(
                 errorDescription: "\(what), which asks a person first, and \(why ?? "on a phone that is not a test device the tap is theirs. Offsider sent nothing.")",
                 reason: .guardedControl, ask: yours
             )
@@ -303,17 +316,25 @@ enum AppGuard {
         let user = environment.signedIn(set.app, device.rawValue)
         guard set.mayAsk(user: user) else {
             let why = user.map { "the saved login \($0) is not one these rules ask for" } ?? "Offsider did not sign this account in with a saved login"
-            throw CLIError(
+            return CLIError(
                 errorDescription: "\(what), which asks a person first, and \(why), so the tap is theirs. Offsider sent nothing.",
                 reason: .guardedControl, ask: yours
             )
         }
         if Unattended.isOn {
-            throw CLIError(
+            return CLIError(
                 errorDescription: "\(what), which asks a person first, and \(UnattendedMode.because), so nobody was asked. Offsider sent nothing.",
                 reason: .personRequired, ask: yours
             )
         }
+        return nil
+    }
+
+    private static func settle(_ hit: GuardHit, set: GuardSet, device: DeviceID) async throws {
+        if let refusal = refusal(hit, set: set, device: device) { throw refusal }
+        let environment = Self.environment
+        let (label, control, what, _) = wording(hit, set: set)
+        let user = environment.signedIn(set.app, device.rawValue)
         let reason = "tap \(label.map { "“\(PromptScreen.label($0, cap: 40))”" } ?? "an unreadable spot") (\(hit.rule.name)) in \(set.app), signed in as \(user ?? "a saved login")"
         do {
             try await environment.confirm(reason)

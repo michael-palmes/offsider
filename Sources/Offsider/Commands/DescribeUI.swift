@@ -51,7 +51,20 @@ struct DescribeUI: AsyncParsableCommand {
     @Flag(name: .customLong("raw-source"), help: ArgumentHelp(visibility: .private))
     var rawSource = false
 
+    @Flag(
+        name: .customLong("find"),
+        help: "Print only the elements the selector matches: role, id, label, value, frame, enabled, and off screen or covered by what. One line each; no match exits 2."
+    )
+    var find = false
+
+    @OptionGroup(title: "Find")
+    var selector: ElementSelectorOptions
+
+    @Flag(name: .customLong("json"), help: "With --find, print the matches as one compact JSON object.")
+    var json = false
+
     func validate() throws {
+        try validateFind()
         _ = try parsedPoint()
         if diff {
             if point != nil {
@@ -69,7 +82,8 @@ struct DescribeUI: AsyncParsableCommand {
     }
 
     func run() async throws {
-        if rawSource { try await Self.confirmRawSource() }
+        if rawSource { try await Self.confirmRawSource(device: deviceOption.id) }
+        if output.format == .ndjson { JSONEnvelope.shared.stream() }
         let logger = OffsiderLogger()
         let watchdog = DeviceWatchdog()
         let route = try await DeviceRouter.routeForInput(deviceOption.id, logger: logger, watchdog: watchdog, locking: false)
@@ -89,11 +103,13 @@ struct DescribeUI: AsyncParsableCommand {
     func read(on route: DeviceRouter.Route, watchdog: DeviceWatchdog) async throws -> String {
         try await watchdog.guardingRead(of: route.device, extra: DeviceClaims.current.longestWait) {
             try await Self.requireActive(displayOption, on: route, deviceName: deviceOption.id)
-            if rawSource { return try Self.rawSourceText(try await Self.rawCapture(on: route)) + "\n" }
+            if rawSource { return try Self.rawSourceText(try await Self.rawCapture(on: route), device: route.device.rawValue) + "\n" }
             return try await PhoneRead.$overSystemWindow.withValue(true) {
                 // A test device held to one app reads that app's permission prompt, and nothing else over it.
                 _ = try await (route.backend as? any AppPromptCapturing)?.promptOverSelectedApp(on: route.device)
-                return try await AccessibilityFetcher.$warnsWhenEmpty.withValue(true) { try await describe(on: route) }
+                return try await AccessibilityFetcher.$warnsWhenEmpty.withValue(true) {
+                    find ? try await findOutput(on: route) : try await describe(on: route)
+                }
             }
         }
     }
@@ -124,7 +140,8 @@ struct DescribeUI: AsyncParsableCommand {
                 await FrontJudge.read(Self.listed(tree, filter: options.filter), in: &tree, backend: route.backend, device: route.device)
             }
             let shown = Timings.measure("redact") { tree.redacted(mask) }
-            return String(decoding: try output.render(shown), as: UTF8.self)
+            let rendered = String(decoding: try output.render(shown), as: UTF8.self)
+            return options.format == .json ? JSONEnvelope.shared.leadingOK(rendered) : rendered
         }
         let shown = Timings.measure("redact") { tree.redacted(mask) }
         var usable = base.flatMap { $0.matches(appFrame: tree.applicationFrame, screen: tree.screen) ? $0 : nil }
@@ -179,19 +196,24 @@ struct DescribeUI: AsyncParsableCommand {
         ), reason: .displayOff)
     }
 
+    /// What the raw tree's refusals point to instead, on `device` when it is known.
+    static func trimmedTree(device: String = "") -> String {
+        "offsider describe-ui --device \(device.isEmpty ? "<DEVICE_ID>" : device)"
+    }
+
     /// The raw tree is unredacted and uncapped device text, so only a person at a terminal reads it.
-    static func confirmRawSource(profile: OutputProfile = .gated) async throws {
-        try await UnmaskedConsent.confirm(
-            reason: "print the device's unredacted tree",
-            refusal: "--raw-source prints the device's unredacted tree, so it runs only for a person at a terminal. Nothing was read. Use describe-ui --json instead.",
-            profile: profile
-        )
+    static func confirmRawSource(profile: OutputProfile = .gated, device: String = "") async throws {
+        try await UnmaskedConsent.confirm(reason: "print the device's unredacted tree", refusal: rawSourceRefusal(device: device), profile: profile)
+    }
+
+    static func rawSourceRefusal(device: String) -> String {
+        "--raw-source prints the device's unredacted tree, so it runs only for a person at a terminal. Nothing was read. Use `\(trimmedTree(device: device))` instead, which prints it as JSON."
     }
 
     /// The raw capture as text: refused past the tree caps, and every hazard escaped.
-    static func rawSourceText(_ capture: Data) throws -> String {
+    static func rawSourceText(_ capture: Data, device: String = "") throws -> String {
         if let refusal = JSONShape.refusal(capture) {
-            throw CLIError(errorDescription: "The raw tree was not printed: \(refusal). Use describe-ui --json, which trims it.", reason: .commandFailed)
+            throw CLIError(errorDescription: "The raw tree was not printed: \(refusal). Use `\(trimmedTree(device: device))`, which trims it.", reason: .commandFailed)
         }
         return TerminalText.escapingJSONHazards(String(decoding: capture, as: UTF8.self))
     }

@@ -86,6 +86,8 @@ public struct AndroidHost: Sendable {
     var processPath: @Sendable (Int32) -> String?
     /// When a running process started, or nil when it has gone.
     var processStartTime: @Sendable (Int32) -> Date?
+    /// A running emulator's `phys_footprint` on the Mac; `live` reads it, other hosts read none.
+    var processFootprint: @Sendable (Int32) -> UInt64? = { _ in nil }
     /// Sends a signal to a process; only `shutdown` uses it, on an emulator it has matched to its discovery file.
     var signalProcess: @Sendable (Int32, Int32) -> Bool = { kill($0, $1) == 0 }
     var sleep: @Sendable (Duration) async throws -> Void
@@ -154,7 +156,9 @@ public struct AndroidHost: Sendable {
     ) -> AndroidHost {
         let home = environment["HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.homeDirectoryForCurrentUser
-        return AndroidHost(environment: environment, homeDirectory: home, helperDex: helperDex, timing: timing)
+        var host = AndroidHost(environment: environment, homeDirectory: home, helperDex: helperDex, timing: timing)
+        host.processFootprint = { ProcessMemory.of($0)?.footprintBytes }
+        return host
     }
 
     /// The private directory's `postures/`, made 0700 when `create`; nil when it is missing or not private.

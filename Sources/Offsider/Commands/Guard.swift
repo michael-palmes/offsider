@@ -133,6 +133,7 @@ struct GuardCommand: AsyncParsableCommand, AppNaming {
         }
         var seen: [String: (screen: Bool, control: Bool)] = [:]
         var front: String?
+        var appsOnScreen: Set<String>?
         if let device {
             let logger = OffsiderLogger()
             let watchdog = DeviceWatchdog()
@@ -145,14 +146,15 @@ struct GuardCommand: AsyncParsableCommand, AppNaming {
             }
             front = try? ForegroundApp.identifier(in: tree, pathForPID: { pid in Int32(exactly: pid).flatMap { ProcessPath.of(pid: $0) } })
             for rule in sets.flatMap(\.rules) { seen[rule.name] = GuardJudge.seen(rule, in: tree) }
+            appsOnScreen = AppGuard.appsOnScreen(tree)
         }
-        return GuardReport.check(sets, file: loaded.file?.path, front: front, seen: seen, json: json)
+        return GuardReport.check(sets, file: loaded.file?.path, front: front, seen: seen, appsOnScreen: appsOnScreen, json: json)
     }
 
     @MainActor
     func approve(_ loaded: GuardSources.Loaded, context: Context) async throws -> String {
         let instead = "Give the user this command to run in their own terminal, in the app's repository: `offsider guard approve`."
-        try PersonPresence.requireTerminal(instead: instead)
+        try PersonPresence.requireTerminal(instead: instead, ask: "Can you run `offsider guard approve` in your own terminal, in the app's repository?")
         if let problem = loaded.problem { throw CLIError(errorDescription: "\(problem) Fix the file, or move it aside.", reason: .usage) }
         guard let file = loaded.file else {
             throw CLIError(errorDescription: "No \(GuardConfig.fileName) here or above, so there is nothing to approve. Run this in the app's repository, or pass --project.", reason: .usage)

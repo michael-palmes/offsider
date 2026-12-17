@@ -6,6 +6,8 @@ public struct SessionCleanup: Equatable, Sendable {
         case done(name: String)
         case alreadyOff(name: String)
         case left(name: String, why: String)
+        /// This session booted it, yet it was left running: another tool started it again since, so whose boot it is now cannot be told.
+        case leftOwnBoot(name: String, why: String, command: String)
     }
 
     public enum Lease: Equatable, Sendable {
@@ -26,13 +28,19 @@ public struct SessionCleanup: Equatable, Sendable {
         self.lease = lease
     }
 
+    /// The shutdown this session asked for and could not make: a device it booted is still running.
+    public var leftOwnBoot: (why: String, command: String)? {
+        guard case .leftOwnBoot(_, let why, let command) = shutdown else { return nil }
+        return (why, command)
+    }
+
     /// One line each for what was done or left, then what is still booted.
     public func lines(booted: [DeviceSummary]?) -> [String] {
         var lines: [String] = []
         switch shutdown {
         case .done(let name): lines.append("Shut down \(Self.shown(name)).")
         case .alreadyOff(let name): lines.append("\(Self.shown(name)) is already off.")
-        case .left(_, let why): lines.append(why)
+        case .left(_, let why), .leftOwnBoot(_, let why, _): lines.append(why)
         case nil: break
         }
         switch lease {
@@ -61,6 +69,8 @@ public struct SessionCleanup: Equatable, Sendable {
         case .done(let name): fields["shutdown"] = ["device": device, "name": name, "state": "done"]
         case .alreadyOff(let name): fields["shutdown"] = ["device": device, "name": name, "state": "alreadyOff"]
         case .left(let name, let why): fields["shutdown"] = ["device": device, "name": name, "state": "left", "why": why]
+        case .leftOwnBoot(let name, let why, let command):
+            fields["shutdown"] = ["device": device, "name": name, "state": "left", "why": why, "bootedBySession": true, "hint": command]
         case nil: break
         }
         switch lease {

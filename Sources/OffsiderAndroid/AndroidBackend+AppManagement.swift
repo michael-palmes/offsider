@@ -52,7 +52,7 @@ extension AndroidBackend: AppManaging {
             )
         }
         if refusal?.contains("unknown package") == true {
-            throw AndroidError.appNotInstalled(package, serial: id.rawValue, adb: adbPath)
+            throw AndroidError.appNotInstalled(package, serial: id.rawValue)
         }
         throw AppLifecycleError(.failed, "\(id.rawValue) could not read \(package)'s preferences\(refusal.map { ": \($0)" } ?? " (run-as exit \(result.status))"). Nothing was read.")
     }

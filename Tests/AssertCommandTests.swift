@@ -30,8 +30,9 @@ struct AssertCommandTests {
         #expect(backend.treeReads == 1)
         #expect(command.failureLine(outcome) == "✗ Assertion failed: --id 'count' has value '2', expected '3'.")
         let json = WaitReport(outcome).jsonLine()
-        #expect(json.hasPrefix(#"{"met":false,"elapsedMs":"#))
-        #expect(json.hasSuffix(#""reason":"has value '2', expected '3'","match":null,"matched":null,"nearest":[],"leaveOut":null,"sparse":false,"maskUnprovable":false}"#))
+        #expect(json.hasPrefix(#"{"ok":false,"met":false,"elapsedMs":"#))
+        #expect(json.contains(#""reason":"has value '2', expected '3'","error":{"reason":"condition_not_met","message":"has value '2', expected '3'""#))
+        #expect(json.contains(#""match":null,"matched":null,"nearest":[],"leaveOut":null,"sparse":false,"maskUnprovable":false,"untrusted":["error.message"]}"#))
     }
 
     @Test("an empty iPhone field whose value XCTest reports as its placeholder does not have that value")

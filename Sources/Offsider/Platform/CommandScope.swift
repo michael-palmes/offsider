@@ -1,4 +1,5 @@
 import Foundation
+import OffsiderAndroid
 import OffsiderCore
 
 /// The backends one command built; each is closed once when the command ends, after success or failure.
@@ -65,8 +66,35 @@ final class CommandScope {
         routes.last { $0.device.rawValue == device }?.appArgument ?? ""
     }
 
+    /// Where `renewLeases` reads and writes; tests bind a scratch store.
+    var leaseStore: DeviceLeaseStore?
+
+    /// The label `--lease` or `OFFSIDER_LEASE` names; tests set it.
+    var sessionLabel: () -> String? = { DeviceLeaseRules.sessionLabel(environment: ProcessInfo.processInfo.environment) }
+
+    private var leasesRenewed = false
+
+    /// `doctor` only reads, and `lease` sets or checks leases itself.
+    static let leaseRenewalSkips: Set<String> = ["doctor", "lease"]
+
+    /// Once per command: renews this session's label's leases that are near their end, with one note each, so a long run keeps its devices.
+    func renewLeases(now: Date = Date()) {
+        guard !leasesRenewed else { return }
+        leasesRenewed = true
+        if let command, let first = command.split(separator: " ").first, Self.leaseRenewalSkips.contains(String(first)) { return }
+        guard let label = sessionLabel() else { return }
+        for leased in (leaseStore ?? DeviceLeaseStore()).renew(label: label, now: now) {
+            let until = DeviceLeaseRules.clock(leased.lease.expires)
+            Console.current.notice(.note(
+                "Renewed the lease on \(leased.key) until \(until)",
+                agent: "Renewed the lease '\(leased.lease.label)' on \(leased.key) until \(until), since \(DeviceLeaseRules.sessionVariable) or --lease names it."
+            ))
+        }
+    }
+
     func noteRoute(_ route: DeviceRouter.Route) {
         routes.append(route)
+        renewLeases()
         guard let allowance = route.allowance, announced.insert("\(allowance.platform.rawValue) \(allowance.key)").inserted else { return }
         let policy = DevicePolicyGate.current.policy()
         let managed = policy.managed.present
@@ -77,10 +105,20 @@ final class CommandScope {
             bannerNote(line)
             return
         }
+        JSONEnvelope.shared.attachOnce("physicalDevice", json: allowance.bannerJSON(managed: managed, wholeDevice: whole))
         let console = Console.current
         let err = console.err
-        // Never a notice: a safety line is never deduped or capped.
+        guard err.profile == .person || Self.bannerFirstTime(line, live: console.isLive) else { return }
+        // Never a notice: a safety line is never capped, and an agent session reads it once per device.
         console.data(err.profile == .person ? Self.personBanner(for: allowance, managed: managed, wholeDevice: whole, now: Date(), timeZone: .current, canvas: err.canvas) : line + "\n", to: .err)
+    }
+
+    /// False when this agent session has already read this exact banner; a person at a terminal reads it on every command.
+    nonisolated static func bannerFirstTime(_ line: String, live: Bool = true, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        if let seen = BannerOnce.firstTime { return seen(line) }
+        guard live, SessionNoticeAudience.once(environment: environment, stderrIsTerminal: isatty(STDERR_FILENO) != 0),
+              let owner = ProcessAncestry.owner(from: getppid(), in: .live) else { return true }
+        return SessionNoticeStore().firstTime(line, owner: owner)
     }
 
     /// Every physical device the gate lets this command reach gets one audit record when the command ends.
@@ -141,7 +179,9 @@ final class CommandScope {
             let status = ErrorReporter.status(for: error)
             let ask = ErrorReporter.payload(for: error).ask.map { LogRedactor.redact($0).text }
             let recorded = EvidenceRecorder.current.finishAll(exit: status.exit, reason: status.reason, ask: ask)
-            if let ask, !recorded { PersonStepQueue.current.record(ask: ask, exit: status.exit, reason: status.reason, device: routes.last?.device) }
+            let queues = (((error as? ReportedFailure)?.underlying ?? error) as? CLIError)?.queuesPersonStep ?? true
+            if let ask, !recorded, queues { PersonStepQueue.current.record(ask: ask, exit: status.exit, reason: status.reason, device: routes.last?.device) }
+            if let gone = goneDevice(after: error, reason: status.reason) { PersonStepQueue.current.recordDeviceLeft(gone, reason: status.reason) }
             finishAudit(exit: status.exit, reason: status.reason)
             let error = await screenHint(for: error)
             await commitTreeCache(failed: true)
@@ -150,10 +190,18 @@ final class CommandScope {
             throw error
         }
         EvidenceRecorder.current.finishAll(exit: 0, reason: nil)
+        PersonStepQueue.current.recordDevicesBack(routes.reduce(into: []) { if !$0.contains(RunDevice($1.device)) { $0.append(RunDevice($1.device)) } })
         finishAudit(exit: 0, reason: nil)
         await commitTreeCache()
         await closeAll()
         claims.releaseAll()
+    }
+
+    /// The device a failure says has gone (not listed, not wired, or offline in adb): the routed one, else the one the command named; nil for any other failure.
+    func goneDevice(after error: any Error, reason: String?, named: String? = ErrorReporter.context.device) -> RunDevice? {
+        let underlying = (error as? ReportedFailure)?.underlying ?? error
+        guard RunDeviceDrop.isDrop(reason: reason, offline: (underlying as? AndroidError)?.kind == .deviceOffline) else { return nil }
+        return routes.last.map { RunDevice($0.device) } ?? named.flatMap(RunDeviceArgument.parsed)
     }
 
     /// Also after a failure: a failed input command may still have dispatched, unless the tracker saw nothing sent.
@@ -169,4 +217,9 @@ final class CommandScope {
             await backend.close()
         }
     }
+}
+
+/// Tests decide whether the banner is new to the session; nil reads the private store.
+enum BannerOnce {
+    @TaskLocal static var firstTime: (@Sendable (String) -> Bool)?
 }

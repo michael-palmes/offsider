@@ -314,7 +314,7 @@ struct ReadPersonOutputTests {
         💡  Tree cut at 64 levels and 50,000 elements; some elements are not
             listed
         ⚠️  com.example.playground is running but its accessibility tree is
-            empty; relaunch it, or reboot the simulator if that fails
+            empty; relaunch it, or reboot the simulator once if that fails
             Try  offsider app launch --restart --app com.example.playground --device \(udid)
 
         """)

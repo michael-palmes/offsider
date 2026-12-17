@@ -133,7 +133,7 @@ struct DeviceWatchdogTests {
         _ = try await Assert.parse(["--id", "go", "--device", "x"]).evaluate(on: route, logger: OffsiderLogger(), onPrepared: { readied.record("assert") })
 
         #expect(readied.all == ["wait", "assert"])
-        #expect(readyBeforeRead == [true, true])
+        #expect(readyBeforeRead == [true, true, true], "the wait reads once more to see the element hold still")
     }
 
     @Test("the message names the whole limit in seconds")

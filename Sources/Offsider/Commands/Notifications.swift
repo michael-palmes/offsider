@@ -35,10 +35,11 @@ struct NotificationsCommand: AsyncParsableCommand {
     @Flag(help: "With --wait: count only a notification that appears or changes after the wait starts, so an earlier one cannot pass it.")
     var new = false
 
-    @Option(help: ArgumentHelp("With --wait: seconds to wait, from 1 to 600 (default 30).", valueName: "seconds"))
+    @Option(help: ArgumentHelp("With --wait: seconds to wait, from 1 to 3600 (default 30); --deadline still ends it sooner.", valueName: "seconds"))
     var timeout: Double?
 
     static let defaultTimeout: Double = 30
+    static let timeoutRange: ClosedRange<Double> = 1...3600
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
     var json = false
@@ -53,8 +54,8 @@ struct NotificationsCommand: AsyncParsableCommand {
         if new, wait == nil { throw ValidationError("--new needs --wait.") }
         guard let timeout else { return }
         guard wait != nil else { throw ValidationError("--timeout needs --wait.") }
-        guard timeout.isFinite, (1...600).contains(timeout) else {
-            throw ValidationError("--timeout must be from 1 to 600 seconds; got \(DeviceSettingsReport.number(timeout)).")
+        guard timeout.isFinite, Self.timeoutRange.contains(timeout) else {
+            throw ValidationError("--timeout must be from 1 to 3600 seconds; got \(DeviceSettingsReport.number(timeout)).")
         }
     }
 

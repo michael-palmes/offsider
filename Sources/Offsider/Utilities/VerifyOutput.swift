@@ -66,6 +66,7 @@ enum VerifyOutput {
         } catch let exit as ExitCode {
             throw exit
         } catch {
+            if options.screenshotOnFail { _ = await FailureScreenshot.take(scope: scope) }
             guard options.json else { throw error }
             let error = await scope.screenHint(for: error)
             let failed = VerifyReport(
@@ -130,11 +131,13 @@ enum VerifyOutput {
         await session.close()
         outcome.phases.resolve = resolve
         progress.phases = outcome.phases
-        try report(outcome, for: request, elapsed: progress.elapsed)
+        let shot = !outcome.verified && request.options.screenshotOnFail
+            ? await FailureScreenshot.take(on: DeviceRouter.Route(backend: request.backend, device: request.device))
+            : nil
+        try report(outcome, for: request, elapsed: progress.elapsed, screenshot: shot)
     }
 
-
-    static func report(_ outcome: Verifier.Outcome, for request: VerifyRequest, elapsed: TimeInterval = 0) throws {
+    static func report(_ outcome: Verifier.Outcome, for request: VerifyRequest, elapsed: TimeInterval = 0, screenshot: String? = nil) throws {
         let json = request.options.json
         let console = Console.current
         if outcome.verified {
@@ -147,6 +150,8 @@ enum VerifyOutput {
         } else {
             console.line(unverifiedLine(outcome, for: request), person: personUnverified(outcome, for: request))
         }
+        var failure = outcome.verified ? nil : unverifiedPayload(outcome, for: request)
+        failure?.screenshot = screenshot
         let result = VerifyReport(
             command: request.command,
             target: request.target,
@@ -161,7 +166,8 @@ enum VerifyOutput {
             textCheck: outcome.textCheck,
             style: outcome.style,
             elapsed: elapsed,
-            phases: outcome.phases
+            phases: outcome.phases,
+            error: failure
         )
         if json {
             writeOutput(try result.jsonData() + Data("\n".utf8))
@@ -229,6 +235,16 @@ enum VerifyOutput {
         }
         guard !parts.isEmpty else { return "" }
         return " Ignored \(parts.joined(separator: "; ")), which changed without the input\(ignored.contains { $0.reason == .live } ? "; not retried" : "")."
+    }
+
+    /// The `error` object an unverified input's JSON carries: exit 5 with the line's words and a read to check the screen.
+    static func unverifiedPayload(_ outcome: Verifier.Outcome, for request: VerifyRequest) -> ErrorPayload {
+        let line = unverifiedLine(outcome, for: request)
+        let message = line.hasPrefix("✗ ") ? String(line.dropFirst(2)) : line
+        return ErrorPayload(
+            reason: outcome.note == .textDiffers ? .textNotAccepted : .notVerified, message: message,
+            hint: CommandScope.current.describeHint(device: request.device.rawValue), dispatched: .yes
+        )
     }
 
     static func unverifiedLine(_ outcome: Verifier.Outcome, for request: VerifyRequest) -> String {

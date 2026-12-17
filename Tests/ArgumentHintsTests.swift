@@ -72,6 +72,13 @@ struct ArgumentHintsTests {
         #expect(error.map { CredentialCommand.message(for: $0).contains("Unknown action '\(action)'") } == true)
     }
 
+    @Test("describe-ui --find --json reaches the parser, so the short JSON report is printed rather than a usage error")
+    func describeUIFindTakesJSON() throws {
+        let arguments = ["describe-ui", "--find", "--id", "a", "--json"]
+        #expect(ArgumentHints.hint(for: arguments) == nil)
+        _ = try OffsiderCommand.parseAsRoot(arguments + ["--device", "X"])
+    }
+
     @Test("the internal hid-broker keeps its --udid")
     func brokerKeepsUDID() {
         #expect(ArgumentHints.hint(for: ["hid-broker", "--udid", "X"]) == nil)
@@ -87,7 +94,7 @@ struct ArgumentHintsTests {
         (["wait", "--label-includes", "Select"], "wait takes --label-contains <text> for part of a label, in the same case.", ["wait", "--label-contains", "Select"]),
         (["assert", "--label-prefix=Select"], "assert takes --label-contains <text> for part of a label, in the same case.", ["assert", "--label-contains", "Select"]),
         (["slider", "--label-includes", "Volume", "--value", "5"], "slider takes --label-contains <text> for part of a label, in the same case.", ["slider", "--label-contains", "Volume", "--value", "5"]),
-        (["describe-ui", "--json"], "describe-ui prints JSON by default and has no --json; --format chooses json, ndjson or text.", ["describe-ui", "--format", "json"]),
+        (["describe-ui", "--json"], "describe-ui prints JSON by default and takes --json only with --find; --format chooses json, ndjson or text.", ["describe-ui", "--format", "json"]),
         (["orientation", "--json", "--app", "com.example.app"], ArgumentHints.takesNoApp("orientation"), ["orientation", "--json"]),
         (["appearance", "--app=com.example.app"], ArgumentHints.takesNoApp("appearance"), ["appearance"]),
         (["content-size", "--app", "com.example.app"], ArgumentHints.takesNoApp("content-size"), ["content-size"]),

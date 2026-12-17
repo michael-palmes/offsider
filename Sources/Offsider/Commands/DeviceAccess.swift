@@ -530,7 +530,7 @@ struct DeviceAccessAllow: AsyncParsableCommand {
             }
             if prompt.quitPressed(within: Self.setupPoll) { throw PromptCancelled() }
             guard context.now() < deadline else {
-                throw CLIError.personRequired("\(ask) Offsider stopped waiting, and nothing was saved. Run the command again once that is done.")
+                throw CLIError.personRequired("\(ask) Offsider stopped waiting, and nothing was saved. Run the command again once that is done.", ask: PersonPresence.terminalAsk())
             }
             let rows = (try? await context.physicalDevices().rows) ?? []
             current = rows.first { StableDeviceKey.of($0) == key } ?? current

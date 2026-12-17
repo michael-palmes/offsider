@@ -11,7 +11,8 @@ struct Wait: AsyncParsableCommand {
         discussion: """
         Choose one condition: a selector (--id, --label, --label-contains or --value, with --gone to wait for it to leave), --settled, \
         --region with --changed or --stable, --toast for an Android toast, or --seconds, which needs no device. Selectors count only on-screen matches unless \
-        --allow-offscreen. --region watches pixels in points as describe-ui prints them, for content the accessibility tree cannot \
+        --allow-offscreen, and are met once the element holds still (two reads about 100 ms apart agree on where it is), so a page \
+        still sliding in does not pass; --no-settle takes the first read that finds it. --region watches pixels in points as describe-ui prints them, for content the accessibility tree cannot \
         see such as charts or web views. Within 2 s of an input, --settled also waits for that input's effect to show (a read that \
         differs from the screen before it, else 2 s after it, or 1 s when no read from before it was kept), so a delayed push is not \
         missed; an input checked with --verify needs no such wait. After an input that changed the tree on Android or an iOS simulator, it also \
@@ -60,6 +61,9 @@ struct Wait: AsyncParsableCommand {
     @Option(name: .customLong("stable-for"), help: ArgumentHelp("With a selector, how long the element must stay on screen (or, with --gone, stay gone) before the wait is met, from 0 to 60000 ms. Default 500 for --gone when --timeout is at least 0.5 s, else 0.", valueName: "ms"))
     var stableForMs: Int?
 
+    @Flag(name: .customLong("no-settle"), help: "With a selector, pass on the first read that finds the element, without checking it has stopped moving.")
+    var noSettle = false
+
     @Option(help: ArgumentHelp("Watch this rectangle's pixels, in points as describe-ui prints them. Needs --changed or --stable.", valueName: "x,y,w,h"))
     var region: String?
 
@@ -87,6 +91,9 @@ struct Wait: AsyncParsableCommand {
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout; human text goes to stderr.")
     var json = false
 
+    @Flag(name: .customLong("screenshot-on-fail"), help: ArgumentHelp(FailureScreenshot.help))
+    var screenshotOnFail = false
+
     @OptionGroup
     var deviceOption: OptionalDeviceLockOption
 
@@ -99,6 +106,7 @@ struct Wait: AsyncParsableCommand {
     static let drawHold: TimeInterval = 2
 
     func validate() throws {
+        if screenshotOnFail, seconds != nil { throw ValidationError("--seconds always passes, so it takes no --screenshot-on-fail.") }
         if waitsForAny {
             if gone { throw ValidationError("--any waits for the first selector on screen; it does not take --gone.") }
             if selector.hasValue != nil { throw ValidationError("--any does not take --has-value; use --value as one of the selectors.") }
@@ -129,6 +137,9 @@ struct Wait: AsyncParsableCommand {
         }
         if gone && selector.requiredEnabled != nil {
             throw ValidationError("--gone does not take --enabled or --disabled.")
+        }
+        if noSettle && (selector.query == nil || gone) {
+            throw ValidationError("--no-settle applies to a selector wait for an element to show, not --gone, --settled, --region, --toast or --seconds.")
         }
         if let stableForMs {
             if settled || stable {
@@ -217,10 +228,12 @@ struct Wait: AsyncParsableCommand {
         // An Android tree read locks the device, so the claim (and any --wait-lock) comes before the watchdog's bound.
         let locking = readsTree && DeviceIDClassifier.classify(deviceOption.id).platform == .android
         let route = try await DeviceRouter.routeForInput(deviceOption.id, logger: logger, watchdog: watchdog, locking: locking)
-        let outcome = try await Console.current.progress("Waiting for \(target)") {
-            if readsTree { try await watchdog.guardingTreeStart(on: route) }
-            return try await watchdog.guarding(setupThen: watchdogBound, of: route.device) { ready in
-                try await evaluate(on: route, logger: logger, probesOnMiss: true, notesOtherApp: true, onPrepared: ready)
+        let outcome = try await FailureScreenshot.onThrow(screenshotOnFail, on: route) {
+            try await Console.current.progress("Waiting for \(target)") {
+                if readsTree { try await watchdog.guardingTreeStart(on: route) }
+                return try await watchdog.guarding(setupThen: watchdogBound, of: route.device) { ready in
+                    try await evaluate(on: route, logger: logger, probesOnMiss: true, notesOtherApp: true, onPrepared: ready)
+                }
             }
         }
         try await show(outcome, on: route)
@@ -230,8 +243,9 @@ struct Wait: AsyncParsableCommand {
     @MainActor
     func show(_ outcome: WaitOutcome, on route: DeviceRouter.Route, console: Console = .current) async throws {
         let mask = try await AmbientMasks.shownMask(on: route)
+        let shot = screenshotOnFail && !WaitReport(outcome).ok ? await FailureScreenshot.take(on: route) : nil
         try Self.report(
-            outcome, success: successLine(outcome), failure: failureLine(Self.shown(outcome, mask: mask), phone: route.device.isPhysicalAndroidDevice), json: json, checked: selector, mask: mask,
+            outcome, success: successLine(outcome), failure: failureLine(Self.shown(outcome, mask: mask), phone: route.device.isPhysicalAndroidDevice), json: json, checked: selector, mask: mask, screenshot: shot,
             person: { personOutcome($0, note: $1, phone: route.device.isPhysicalAndroidDevice) },
             console: console
         )
@@ -261,6 +275,7 @@ struct Wait: AsyncParsableCommand {
         clock: PollClock = .live,
         probesOnMiss: Bool = false,
         notesOtherApp: Bool = false,
+        settles: Bool = true,
         onPrepared: @Sendable () -> Void = {}
     ) async throws -> WaitOutcome {
         appOption.apply(to: route)
@@ -268,7 +283,7 @@ struct Wait: AsyncParsableCommand {
         onPrepared()
         let revealed = settled || selector.hasValue != nil ? await TreeCache.revealedSecrets(for: route.device, backend: route.backend) : nil
         let gate = settled ? await Self.settleGate(for: route, revealed: revealed) : nil
-        let condition = condition(gate: gate, platform: route.device.platform, drawsAfterTree: !route.device.isPhysicalIOSDevice, revealed: revealed)
+        let condition = condition(gate: gate, platform: route.device.platform, drawsAfterTree: !route.device.isPhysicalIOSDevice, revealed: revealed, settles: settles)
         var sources = try await liveSources(on: route, condition: condition, tree: tree, clock: clock)
         // A simulator's fill slows each poll by about a second, so two reads could both land in a brief flicker and call it gone.
         let fills = !gone || route.device.platform != .ios
@@ -342,16 +357,16 @@ struct Wait: AsyncParsableCommand {
     var condition: WaitCondition { condition(gate: nil, platform: .ios) }
 
     /// `drawsAfterTree` holds a settle after an input until the pixels agree: Android's tree can change well before its pixels, and a UIKit slide shows its final frame in the tree at once; an explicit `--settle-by` says what to watch. `revealed` keeps a `--has-value` miss from printing one's text.
-    func condition(gate: SettleGate?, platform: DevicePlatform, drawsAfterTree: Bool = false, revealed: RevealedSecrets? = nil) -> WaitCondition {
+    func condition(gate: SettleGate?, platform: DevicePlatform, drawsAfterTree: Bool = false, revealed: RevealedSecrets? = nil, settles: Bool = true) -> WaitCondition {
         if waitsForAny {
             let queries = selector.queries
             let selectors = queries.enumerated().map { index, query in
                 (selector: WaitMatch(by: String(query.kind.dropFirst(2)), text: query.rawValue, position: index + 1, of: queries.count), probe: selector.probe(for: query))
             }
-            return .anyElement(selectors, stableFor: stableFor, explain: Self.explainAny(queries))
+            return .anyElement(selectors, stableFor: stableFor, explain: Self.explainAny(queries), holdsStill: settles && !noSettle)
         }
         if let query = selector.query {
-            return .element(probe: selector.probe(for: query, revealed: revealed), gone: gone, stableFor: stableFor, explain: SelectorQuery.explain(query))
+            return .element(probe: selector.probe(for: query, revealed: revealed), gone: gone, stableFor: stableFor, explain: SelectorQuery.explain(query), holdsStill: settles && !noSettle && !gone)
         }
         if let toast { return .toast(text: toast) }
         if settled {
@@ -406,6 +421,7 @@ struct Wait: AsyncParsableCommand {
             if let moving = shown.movingPart { details.append("Part of it keeps moving; \(moving.flag) leaves it out") }
             if let stuck = Self.noFlagHint(shown) { details.append(stuck) }
             if shown.reason == ElementProbe.readCut { details.append(Self.cutHint) }
+            if shown.reason == WaitLoop.stillMoving { details.append(Self.movingHint) }
             return .failed("Timed out after \(WaitLoop.seconds(timeout)) waiting for \(target)", details: details)
         }
         let parts = successParts(shown)
@@ -418,6 +434,9 @@ struct Wait: AsyncParsableCommand {
 
     /// After a `--gone` wait whose reads were cut short before they reached the element.
     static let cutHint = "The element may be further down than the read reached: scroll to it, then wait again."
+
+    /// After a selector wait whose element was found but never held still.
+    static let movingHint = "It kept moving; --no-settle passes on the first read that finds it."
 
     /// What to do about movement no flag can leave out; the pixels settle only when the mover does not show.
     static func noFlagHint(_ outcome: WaitOutcome) -> String? {
@@ -438,6 +457,8 @@ struct Wait: AsyncParsableCommand {
             hint = " Part of the screen keeps moving; add \(moving.flag) to leave it out."
         } else if let stuck = Self.noFlagHint(outcome) {
             hint = " \(stuck)."
+        } else if outcome.reason == WaitLoop.stillMoving {
+            hint = " " + Self.movingHint
         } else if outcome.reason == ElementProbe.readCut {
             hint = " " + Self.cutHint
         } else {
@@ -629,12 +650,12 @@ struct Wait: AsyncParsableCommand {
     /// A person reads `person`'s receipt in place of the `✓` or `✗` line, which an agent and `--json` always read.
     static func report(
         _ outcome: WaitOutcome, success: String, failure: String, json: Bool, checked: ElementSelectorOptions? = nil, mask: TreeValueMask = .none,
-        person: ((WaitOutcome, String?) -> Outcome)? = nil, console: Console = .current
+        screenshot: String? = nil, person: ((WaitOutcome, String?) -> Outcome)? = nil, console: Console = .current
     ) throws {
         let note = outcome.met ? redactionNote(outcome, checked: checked, mask: mask) : ""
         let line = outcome.met ? success + note : mask.redactedText(failure)
         if json {
-            console.data(WaitReport(shown(outcome, mask: mask)).jsonLine() + "\n")
+            console.data(WaitReport(shown(outcome, mask: mask), failure: outcome.met ? nil : line, screenshot: screenshot).jsonLine() + "\n")
             console.data(line + "\n", to: .err)
         } else if let person, outcome.met {
             let receipt = person(shown(outcome, mask: mask), note.isEmpty ? nil : redactedNote)

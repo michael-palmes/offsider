@@ -362,7 +362,7 @@ struct Screenshot: AsyncParsableCommand {
             let url = try ScreenCapture.write(try rendered.encoded(as: request.format), to: target)
             path = url.path
             Self.saved(url.path, width: rendered.image.width, height: rendered.image.height)
-            if moved != nil { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
+            if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
         var runFile: String?
         if let token {
@@ -417,7 +417,7 @@ struct Screenshot: AsyncParsableCommand {
         }
         if let token, runFile != nil, (result.pixels?.changedPixels ?? 0) > 0, let diffPath = try recorder.diffPath(token) {
             do {
-                try RunFolder.writeNew(ScreenImage.encode(diffImage, as: .png), toPath: diffPath)
+                try RunFolder.writeNew(ScreenImage.encode(diffImage, as: .png), toPath: diffPath, free: DiskSpace.free)
             } catch {
                 recorder.update(token) { $0.diff = nil }
                 let reason = TerminalText.line(error.localizedDescription)
@@ -429,10 +429,14 @@ struct Screenshot: AsyncParsableCommand {
         return report
     }
 
-    /// Where a capture with no run and no `--output` goes when the current folder is a git work tree, where an untracked picture is one `git add` from a commit: the private `captures/`. Nil elsewhere, which keeps the current folder.
+    /// Where a capture with no run and no `--output` goes when the current folder is a git work tree, where an untracked picture is one `git add` from a commit: the private `captures/`, cleared of captures over a day old. Nil elsewhere, which keeps the current folder.
     nonisolated static func folderOutsideCheckout(
         currentDirectory: String = FileManager.default.currentDirectoryPath,
-        captures: () throws -> String = { try OffsiderPrivateDirectory.ensureSubdirectory(OffsiderPrivateDirectory.capturesDirectoryName) }
+        captures: () throws -> String = {
+            let folder = try OffsiderPrivateDirectory.ensureSubdirectory(OffsiderPrivateDirectory.capturesDirectoryName)
+            CapturesFolder.pruneIfDue(folder)
+            return folder
+        }
     ) throws -> String? {
         guard GitWorkTree.root(containing: currentDirectory) != nil else { return nil }
         return try captures()
@@ -461,7 +465,7 @@ struct Screenshot: AsyncParsableCommand {
             let url = try ScreenCapture.write(png, to: target)
             path = url.path
             Self.saved(url.path, width: size.width, height: size.height)
-            if moved != nil { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
+            if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
         var runFile: String?
         if let token {
@@ -482,10 +486,11 @@ struct Screenshot: AsyncParsableCommand {
     private static func writeRunCopy(_ encoded: Data, format: ImageFormat, token: EvidenceRecorder.Token, recorder: EvidenceRecorder, otherCopy: String?) throws -> String? {
         do {
             let runPath = try recorder.reserveFile(token, extension: format.fileExtension)
-            try RunFolder.writeNew(encoded, toPath: runPath)
+            try RunFolder.writeNew(encoded, toPath: runPath, free: DiskSpace.free)
             return runPath
         } catch {
             recorder.update(token) { $0.file = nil }
+            if error is DiskFull || (error as? PrivateDirectoryError)?.isDiskFull == true { throw error }
             let message = "Could not write the screenshot into the run: \(OffsiderCommand.message(for: error))"
             guard otherCopy != nil else {
                 throw CLIError(errorDescription: message + ". Fix the run folder, or stop the run with `offsider run stop`.", reason: .runUnavailable, hint: "offsider run status")
@@ -521,8 +526,12 @@ struct Screenshot: AsyncParsableCommand {
         return window
     }
 
+    /// Off in `batch --compact`, whose one line names the capture: no `Screenshot saved to` and no note on where it went.
+    @TaskLocal static var announcesSaved = true
+
     /// `Screenshot saved to <path> (W x H px)` on stderr for an agent; a person reads the receipt.
     private static func saved(_ path: String, width: Int, height: Int) {
+        guard announcesSaved else { return }
         let size = "\(width) x \(height) px"
         ReadPersonView.saved("Screenshot saved to \(path) (\(size))", person: "Screenshot saved to \(TerminalText.homePath(path)) · \(size)")
     }
@@ -627,7 +636,7 @@ enum UnmaskedConsent {
     static func require(profile: OutputProfile = .gated) throws {
         try CLIError.requireManaged(.forceMasks, outcome: managedOutcome)
         guard profile == .agent, !confirmed else { return }
-        throw CLIError.personRequired(refusal)
+        throw CLIError.personRequired(refusal, ask: PersonPresence.terminalAsk())
     }
 
     /// For an agent: a terminal on standard input, then Touch ID or the password; refused without either.
@@ -639,7 +648,7 @@ enum UnmaskedConsent {
     static func confirm(reason: String, refusal: String, profile: OutputProfile = .gated) async throws {
         try CLIError.requireManaged(.forceMasks, outcome: managedOutcome)
         guard profile == .agent, !confirmed else { return }
-        guard PersonPresence.terminal() else { throw CLIError.personRequired(refusal) }
+        guard PersonPresence.terminal() else { throw CLIError.personRequired(refusal, ask: PersonPresence.terminalAsk()) }
         try await PersonPresence.confirm(reason: reason)
         confirmed = true
     }

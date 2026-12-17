@@ -36,19 +36,26 @@ enum PersonPresence {
         )
     }
 
-    /// Refuses with `person_required` when standard input is not a terminal. `instead` names the command a person runs.
-    static func requireTerminal(instead: String) throws {
-        if Unattended.isOn { throw CLIError.personRequired("\(UnattendedMode.because), so this step waits for a person at a terminal. Nothing was changed. \(instead)") }
+    /// The ask for a step a person takes in their own terminal: `command`, else this command as typed, else the step in plain words.
+    static func terminalAsk(_ command: String? = nil) -> String {
+        PersonAsk.runInTerminal(command ?? Unattended.currentCommand())
+    }
+
+    /// Refuses with `person_required` when standard input is not a terminal. `instead` says what to do; `ask` defaults to this command in the person's terminal.
+    static func requireTerminal(instead: String, ask: String? = nil) throws {
+        let ask = ask ?? terminalAsk()
+        if Unattended.isOn { throw CLIError.personRequired("\(UnattendedMode.because), so this step waits for a person at a terminal. Nothing was changed. \(instead)", ask: ask) }
         guard terminal() else {
-            throw CLIError.personRequired("This step needs a person at a terminal, and standard input is not one. Nothing was changed. \(instead)")
+            throw CLIError.personRequired("This step needs a person at a terminal, and standard input is not one. Nothing was changed. \(instead)", ask: ask)
         }
     }
 
     /// Refuses with `person_required` when there is no controlling terminal to ask on, as when piped from another program with no terminal.
-    static func requireControllingTerminal(instead: String) throws {
-        if Unattended.isOn { throw CLIError.personRequired("\(UnattendedMode.because), so this step waits for a person at a terminal. Nothing was changed. \(instead)") }
+    static func requireControllingTerminal(instead: String, ask: String? = nil) throws {
+        let ask = ask ?? terminalAsk()
+        if Unattended.isOn { throw CLIError.personRequired("\(UnattendedMode.because), so this step waits for a person at a terminal. Nothing was changed. \(instead)", ask: ask) }
         guard controllingTerminal() else {
-            throw CLIError.personRequired("This step needs a person at a terminal, and this process has none. Nothing was changed. \(instead)")
+            throw CLIError.personRequired("This step needs a person at a terminal, and this process has none. Nothing was changed. \(instead)", ask: ask)
         }
     }
 
@@ -57,16 +64,17 @@ enum PersonPresence {
 
     /// The `person_required` error for a LocalAuthentication failure.
     static func error(for code: LAError.Code?) -> CLIError {
+        let ask = Unattended.runAsk(then: "confirm with Touch ID")
         switch code {
         case .userCancel?, .appCancel?, .systemCancel?, .userFallback?:
-            return .personRequired(cancelledMessage)
+            return .personRequired(cancelledMessage, ask: ask)
         case .notInteractive?, .passcodeNotSet?, .companionNotAvailable?:
-            return .personRequired(noSessionMessage)
+            return .personRequired(noSessionMessage, ask: ask)
         case .authenticationFailed?:
-            return .personRequired("Touch ID or the password did not confirm the person at this Mac, so nothing was typed or saved.")
+            return .personRequired("Touch ID or the password did not confirm the person at this Mac, so nothing was typed or saved.", ask: ask)
         default:
             let detail = code.map { " (LocalAuthentication error \($0.rawValue))" } ?? ""
-            return .personRequired("Could not confirm a person at this Mac\(detail). \(noSessionMessage)")
+            return .personRequired("Could not confirm a person at this Mac\(detail). \(noSessionMessage)", ask: ask)
         }
     }
 }

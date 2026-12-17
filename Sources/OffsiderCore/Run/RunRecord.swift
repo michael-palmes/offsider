@@ -6,14 +6,19 @@ public struct RunMasks: Codable, Equatable, Sendable {
     public var secure: Bool
     public var emails: Bool
     public var ids: [String]
+    /// Absolute paths of mask files (`offsider.mask.json` format) every capture of the run applies, whatever its working folder; nil for none.
+    public var files: [String]?
 
-    public init(secure: Bool = false, emails: Bool = false, ids: [String] = []) {
+    public init(secure: Bool = false, emails: Bool = false, ids: [String] = [], files: [String] = []) {
         self.secure = secure
         self.emails = emails
         self.ids = ids
+        self.files = files.isEmpty ? nil : files
     }
 
-    public var isEmpty: Bool { !secure && !emails && ids.isEmpty }
+    public var fileList: [String] { files ?? [] }
+
+    public var isEmpty: Bool { !secure && !emails && ids.isEmpty && fileList.isEmpty }
 
     /// What a run masks unless `run start` says otherwise: password fields and email addresses.
     public static let defaults = RunMasks(secure: true, emails: true)
@@ -23,15 +28,19 @@ public struct RunMasks: Codable, Equatable, Sendable {
         let merged = other.ids.reduce(into: ids) { result, id in
             if !result.contains(id) { result.append(id) }
         }
-        return RunMasks(secure: secure || other.secure, emails: emails || other.emails, ids: merged)
+        let files = other.fileList.reduce(into: fileList) { result, file in
+            if !result.contains(file) { result.append(file) }
+        }
+        return RunMasks(secure: secure || other.secure, emails: emails || other.emails, ids: merged, files: files)
     }
 
-    /// `password fields, email addresses and ids a, b`, or `none`.
+    /// `password fields, email addresses, ids a, b and the mask file /x/run.mask.json`, or `none`.
     public var summary: String {
         var parts: [String] = []
         if secure { parts.append("password fields") }
         if emails { parts.append("email addresses") }
         if !ids.isEmpty { parts.append("\(ids.count == 1 ? "id" : "ids") \(ids.joined(separator: ", "))") }
+        if !fileList.isEmpty { parts.append("\(fileList.count == 1 ? "the mask file" : "the mask files") \(fileList.joined(separator: ", "))") }
         guard let last = parts.last else { return "none" }
         return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
     }

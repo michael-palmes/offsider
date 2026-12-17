@@ -128,6 +128,9 @@ extension UntrustedPaths {
         + under("coveredBy", ["id", "label", "screen", "process"])
         + under("users[]", ["tags", "about"])
 
+    /// A wait's `error` object, whose hint names the nearest element on screen.
+    static let waitErrorFields = errorFields + ["hint"]
+
     /// `fields` under `prefix`: `under("error", ["message"])` is `["error.message"]`.
     static func under(_ prefix: String, _ fields: [String]) -> [String] {
         fields.map { prefix + "." + $0 }
