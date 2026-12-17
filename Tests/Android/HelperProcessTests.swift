@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OffsiderAndroid
 
-/// The end script runs for real under `/bin/sh` against a made-up `/proc`, with `stat`, `id` and `kill` stood in for, so a test fails when it would signal a pid that is not Offsider's helper.
+/// The end script runs for real under `/bin/sh` against a made-up `/proc`, with `id` and `kill` stood in for, so a test fails when it would signal a pid that is not Offsider's helper.
 @Suite("Ending a helper by pid")
 struct HelperProcessTests {
     static let pid: Int32 = 4321
@@ -26,7 +26,8 @@ struct HelperProcessTests {
         if let commandLine {
             try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
             try Data(commandLine.utf8).write(to: entry.appendingPathComponent("cmdline"))
-            try Data(owner.utf8).write(to: entry.appendingPathComponent("uid"))
+            let status = "Name:\toffsider-helper\nUmask:\t0022\nState:\tT (stopped)\nTgid:\t\(pid)\nUid:\t\(owner)\t\(owner)\t\(owner)\t\(owner)\nGid:\t\(owner)\t\(owner)\t\(owner)\t\(owner)\n"
+            try Data(status.utf8).write(to: entry.appendingPathComponent("status"))
         }
         let log = root.appendingPathComponent("kills").path
         let after: String
@@ -36,7 +37,7 @@ struct HelperProcessTests {
         } else {
             after = dies ? "rm -rf \"$d\"" : "true"
         }
-        let stands = "stat() { cat \"$3/uid\" 2>/dev/null; }; id() { echo \(shellUser); }; kill() { echo \"$*\" >> '\(log)'; \(after); }; "
+        let stands = "id() { echo \(shellUser); }; kill() { echo \"$*\" >> '\(log)'; \(after); }; "
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", stands + HelperProcess.endScript(pid: pid, proc: proc.path)]

@@ -55,17 +55,18 @@ struct AndroidShadeTests {
 
     // MARK: Telling the shade from other windows
 
-    @Test("System UI's panel with focus is the shade or quick settings, under its name since Android 11 and the one before", arguments: ["NotificationShade", "StatusBar"])
-    func panelIsTheShade(title: String) {
-        #expect(AndroidWindowFocus.parse(AndroidSystemWindowTests.focus(title: title, owner: Self.systemUI))?.isShade == true)
+    @Test("System UI's panel with focus is the shade or quick settings")
+    func panelIsTheShade() {
+        #expect(AndroidWindowFocus.parse(Self.shade)?.isShade == true)
     }
 
-    @Test("a permission dialog, a window android owns, the app's own window and an app that borrows the title are not the shade", arguments: [
+    @Test("a permission dialog, a window android owns, the app's own window, an app that borrows the title and System UI's other windows are not the shade", arguments: [
         permissionDialog,
         AndroidSystemWindowTests.focus(),
         appInFront,
         AndroidSystemWindowTests.focus(title: "NotificationShade", owner: app),
         AndroidSystemWindowTests.focus(title: "VolumeDialog", owner: systemUI),
+        AndroidSystemWindowTests.focus(title: "StatusBar", owner: systemUI),
     ])
     func otherWindowsAreNot(dump: String) throws {
         #expect(try #require(AndroidWindowFocus.parse(dump)).isShade == false)

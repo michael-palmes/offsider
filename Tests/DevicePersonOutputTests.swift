@@ -167,6 +167,8 @@ struct DevicePersonOutputTests {
         #expect(render(DevicePersonView.wake(WakeOutcome(previous: usable, current: usable, sent: []))) == "✅  Screen already on and unlocked\n")
         let shade = render(DevicePersonView.wake(WakeOutcome(previous: usable, current: usable, sent: [WakeOutcome.shadeCollapse])))
         #expect(shade == "✅  Screen already on and unlocked\n    notification shade closed\n")
+        #expect(AndroidBackend.personNote("helper_restarted: the UiAutomation helper on emulator-5556 did not answer `dump` within 15 s.") == "Helper restarted")
+        #expect(AndroidBackend.personNote("Reading: every app's log") == "Reading: every app's log")
 
         var notCharging = AwakeReading(screen: .on, lockScreen: .hidden, screenTimeoutMilliseconds: 600_000)
         notCharging.stayAwake = [.ac, .usb, .wireless]

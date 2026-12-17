@@ -383,7 +383,8 @@ struct AndroidHelperTests {
             return !stuck.isEmpty
         }
         if started, !stuck.contains(" ") {
-            try await Task.sleep(for: .seconds(1))
+            // The helper is named before it is ready, so the stop waits until the command is well into its reads.
+            try await Task.sleep(for: .seconds(5))
             try await AndroidE2E.shell("kill -STOP \(stuck)")
         }
         let waited = try await waiting

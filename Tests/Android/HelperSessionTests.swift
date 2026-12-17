@@ -251,7 +251,7 @@ struct HelperSessionTests {
         let error = await #expect(throws: AndroidError.self) { try await Self.read(session) }
 
         #expect(error?.kind == .helperTimedOut)
-        #expect(error?.message == "The UiAutomation helper on emulator-5556 did not answer `dump` within 1 s, after Offsider had already replaced one that stopped answering in this command. Run `offsider session stop --device emulator-5556`, then retry.")
+        #expect(error?.message == "The UiAutomation helper on emulator-5556 did not answer `dump` within 1 s, after Offsider had already replaced one that stopped answering in this command. The device may be overloaded: run `offsider session stop --device emulator-5556`, then retry when it responds.")
         #expect(error?.hint == "offsider session stop --device emulator-5556")
         #expect(device.startedProcesses == 2)
         #expect(device.kills == [4001, 4002])

@@ -19,9 +19,10 @@ enum HelperProcess {
     static let marker = "offsider-helper-end="
     static let timeout: Duration = .seconds(4)
 
-    /// One shell: the owner and command line are checked, then SIGKILL (SIGTERM waits on a stopped process), then up to a second for it to go.
+    /// One shell: the real uid (from `status`, as a `/proc` entry's owner can read root) and command line are checked, then SIGKILL (SIGTERM waits on a stopped process), then up to a second for it to go.
     static func endScript(pid: Int32, proc: String = "/proc") -> String {
-        "p=\(pid); d=\(AdbShellQuoting.quote(proc))/$p; h() { [ -d \"$d\" ] || return 2; [ \"$(stat -c %u \"$d\" 2>/dev/null)\" = \"$(id -u)\" ] || return 1; "
+        "p=\(pid); d=\(AdbShellQuoting.quote(proc))/$p; u() { while read -r k v r; do [ \"$k\" = Uid: ] && echo \"$v\" && return; done <\"$d/status\"; }; "
+            + "h() { [ -d \"$d\" ] || return 2; [ \"$(u 2>/dev/null)\" = \"$(id -u)\" ] || return 1; "
             + "case \"$(tr '\\0' ' ' <\"$d/cmdline\" 2>/dev/null)\" in "
             + "'\(HelperLauncher.processName)'|'\(HelperLauncher.processName) '*|*' \(HelperLauncher.mainClass) serve '*) return 0;; esac; return 1; }; "
             + "h; case $? in 2) echo \(marker)gone; exit 0;; 1) echo \(marker)foreign; exit 0;; esac; "

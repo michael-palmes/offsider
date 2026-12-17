@@ -557,7 +557,7 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func helperTimedOutAgain(_ serial: String, op: String, seconds: Int) -> AndroidError {
         AndroidError(
             .helperTimedOut,
-            "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s, after Offsider had already replaced one that stopped answering in this command. Run `offsider session stop --device \(serial)`, then retry.",
+            "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s, after Offsider had already replaced one that stopped answering in this command. The device may be overloaded: run `offsider session stop --device \(serial)`, then retry when it responds.",
             hint: "offsider session stop --device \(serial)"
         )
     }
