@@ -342,10 +342,35 @@ struct RunMorningTests {
             .record(ask: Self.unlockAsk, exit: 1, reason: "person_required", device: DeviceID(rawValue: Self.phone.id, platform: .android))
         #expect(chmod(fixture.folder(), 0o770) == 0)
         let shared = try #require(RunRegistry.morning(all: false, in: fixture.environment()).runs.first)
-        #expect(shared.personSteps.isEmpty && shared.sharedFolderFix == "chmod go-w " + VerifyOutput.shellWord(fixture.folder()))
+        #expect(shared.personSteps.isEmpty && shared.unreadNote?.contains("chmod go-w " + VerifyOutput.shellWord(fixture.folder())) == true)
         #expect(!shared.text(now: fixture.now).contains(Self.unlockAsk))
-        #expect(RunMorning.jsonLine(runs: [shared], ended: []).contains("\"sharedFolder\":true"))
+        let json = RunMorning.jsonLine(runs: [shared], ended: [])
+        #expect(json.contains("\"sharedFolder\":true") && !json.contains(Self.unlockAsk))
         #expect(chmod(fixture.folder(), 0o700) == 0)
         #expect(try RunRegistry.morning(all: false, in: fixture.environment()).runs.first?.personSteps.map(\.ask) == [Self.unlockAsk])
+    }
+
+    @Test("the manifest is read only when the folder is no link, is this user's alone, and the manifest is a file this user owns")
+    func privateManifestRead() throws {
+        let fixture = try RunFixture()
+        try Self.startRun(fixture)
+        PersonStepQueue(environment: fixture.environment(), command: "type", arguments: [])
+            .record(ask: Self.unlockAsk, exit: 1, reason: "person_required", device: DeviceID(rawValue: Self.phone.id, platform: .android))
+        let folder = RunFolder(path: fixture.folder())
+        #expect(folder.privateManifestRead().refusal == nil && folder.privateManifestRead().lines.count == 1)
+        #expect(folder.privateManifestRead(uid: getuid() + 1).refusal == .notYours)
+
+        let link = fixture.folder() + "-link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: fixture.folder())
+        defer { try? FileManager.default.removeItem(atPath: link) }
+        #expect(RunFolder(path: link).privateManifestRead().refusal == .link)
+
+        let elsewhere = fixture.folder() + "-elsewhere.ndjson"
+        try FileManager.default.moveItem(atPath: folder.file(RunFolder.manifestName), toPath: elsewhere)
+        defer { try? FileManager.default.removeItem(atPath: elsewhere) }
+        try FileManager.default.createSymbolicLink(atPath: folder.file(RunFolder.manifestName), withDestinationPath: elsewhere)
+        let linked = folder.privateManifestRead()
+        #expect(linked.refusal == .link && linked.lines.isEmpty)
+        #expect(RunRegistry.unreadNote(.link, dir: fixture.folder())?.contains("link") == true)
     }
 }

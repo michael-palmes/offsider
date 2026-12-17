@@ -38,8 +38,8 @@ public struct RunMorning: Equatable, Sendable {
     /// The command that lists every entry; nil for a run that has ended, whose manifest is read in place.
     public let more: String?
     public let manifestTruncated: Bool
-    /// The command that makes the folder this user's alone, when others can write to it and its manifest was not read.
-    public let sharedFolderFix: String?
+    /// Why the manifest was not read, as the folder is not this user's alone; nil when it was.
+    public let unreadNote: String?
 
     /// Seconds without a capture or a command before a live run's device counts as idle.
     public static let idleThreshold = 600
@@ -51,10 +51,10 @@ public struct RunMorning: Equatable, Sendable {
 
     public init(
         dir: String, label: String?, devices: [RunDevice], startedAt: Date, endedAt: Date?, endedBy: String?, lines: [RunManifestLine], activity: [RunDeviceActivity],
-        more: String?, manifestTruncated: Bool = false, sharedFolderFix: String? = nil
+        more: String?, manifestTruncated: Bool = false, unreadNote: String? = nil
     ) {
-        let lines = sharedFolderFix == nil ? lines : []
-        self.sharedFolderFix = sharedFolderFix
+        let lines = unreadNote == nil ? lines : []
+        self.unreadNote = unreadNote
         self.dir = dir
         self.label = label
         self.devices = devices
@@ -153,10 +153,6 @@ public struct RunMorning: Equatable, Sendable {
         return "\(number). \(step.ask) (\(when))"
     }
 
-    func sharedText(_ fix: String) -> String {
-        "Other users can write to this folder, so its manifest was not read: run `\(fix)`."
-    }
-
     func dropText(_ drop: Drop, timeZone: TimeZone) -> String {
         let left = "left \(RunClock.clock(drop.leftAt, separator: ":", timeZone: timeZone))" + (drop.reason.map { " (\($0))" } ?? "")
         let back = drop.backAt.map { "back \(RunClock.clock($0, separator: ":", timeZone: timeZone))" } ?? "not back"
@@ -167,8 +163,8 @@ public struct RunMorning: Equatable, Sendable {
     public func text(now: Date, timeZone: TimeZone = .current) -> String {
         var lines = ["\(name) in \(dir)\(RunDevice.phrase(devices)), \(span(now: now, timeZone: timeZone))"
             + (endedBy.map { ", ended: \(RunStatusEntry.reason($0))" } ?? "") + ": \(RunTimeline.count(entries, "entry", plural: "entries")), \(RunTimeline.count(failureCount, "failure"))"]
-        if let sharedFolderFix {
-            lines.append(sharedText(sharedFolderFix))
+        if let unreadNote {
+            lines.append(unreadNote)
         } else if personSteps.isEmpty, drops.isEmpty, failures.isEmpty {
             lines.append("Nothing waits for a person, no device left and nothing failed.")
         }
@@ -223,7 +219,7 @@ public struct RunMorning: Equatable, Sendable {
             ("idle", .array(idle.map { $0.json(timeZone: timeZone) })),
             ("more", .optional(more, OrderedJSON.string)),
             ("manifestTruncated", .bool(manifestTruncated)),
-            ("sharedFolder", .bool(sharedFolderFix != nil)),
+            ("sharedFolder", .bool(unreadNote != nil)),
         ])
     }
 
@@ -243,8 +239,8 @@ public struct RunMorning: Equatable, Sendable {
         var summary = [span(now: now, timeZone: timeZone)]
         if let endedBy { summary.append("ended: " + RunStatusEntry.reason(endedBy)) }
         var blocks: [Block] = [.header(Header(.run, title, summary)), .prose(TerminalText.homePath(dir, home: home) + (devices.isEmpty ? "" : ", for " + RunDevice.names(devices)))]
-        if let sharedFolderFix {
-            blocks.append(.prose(sharedText(sharedFolderFix)))
+        if let unreadNote {
+            blocks.append(.prose(unreadNote))
         } else if personSteps.isEmpty, drops.isEmpty, failures.isEmpty {
             blocks.append(.prose("Nothing waits for a person, no device left and nothing failed."))
         }

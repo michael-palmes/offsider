@@ -657,19 +657,24 @@ enum RunRegistry {
 
     /// The caller's runs, the one `device`'s captures record into, or with `all` every live run of this user, after ending stale ones.
     static func status(all: Bool, device: RunDevice? = nil, in environment: EvidenceRunEnvironment) throws -> (runs: [RunStatusEntry], ended: [RunStatusEntry]) {
-        let found = try statusRuns(all: all, device: device, in: environment)
+        let found = try statusRuns(all: all, device: device, in: environment) { folder in
+            let read = folder.manifestRead()
+            return (read.lines, read.truncated, nil)
+        }
         return (found.runs.map(\.entry), found.ended)
     }
 
-    typealias ManifestRead = (lines: [RunManifestLine], truncated: Bool)
+    typealias ManifestRead = (lines: [RunManifestLine], truncated: Bool, refusal: RunFolder.ManifestRefusal?)
 
     /// `status`'s live runs, each with the one read of its manifest its entry came from.
-    private static func statusRuns(all: Bool, device: RunDevice?, in environment: EvidenceRunEnvironment) throws -> (runs: [(entry: RunStatusEntry, read: ManifestRead)], ended: [RunStatusEntry]) {
+    private static func statusRuns(
+        all: Bool, device: RunDevice?, in environment: EvidenceRunEnvironment, read manifest: (RunFolder) -> ManifestRead
+    ) throws -> (runs: [(entry: RunStatusEntry, read: ManifestRead)], ended: [RunStatusEntry]) {
         if case .off = environment.override { return ([], []) }
         let ended = try endStale(in: environment)
         var runs: [(entry: RunStatusEntry, read: ManifestRead)] = []
         if case .folder(let path) = environment.override, let state = try folderState(RunFolder(path: path)), state.stoppedAt == nil {
-            let read = RunFolder(path: path).manifestRead()
+            let read = manifest(RunFolder(path: path))
             let counts = counts(of: read.lines)
             runs.append((RunStatusEntry(
                 dir: path, label: state.label, startedAt: state.startedAt, owner: nil, files: counts.files, expires: state.expires, personSteps: counts.personSteps,
@@ -678,7 +683,7 @@ enum RunRegistry {
         }
         let records = try all ? allRecords(in: environment) : device.map { try record(of: environment, device: $0).map { [$0] } ?? [] } ?? sessionRecords(of: environment)
         runs += records.map { record in
-            let read = RunFolder(path: record.dir).manifestRead()
+            let read = manifest(RunFolder(path: record.dir))
             let counts = counts(of: read.lines)
             return (RunStatusEntry(
                 dir: record.dir, label: record.label, startedAt: record.startedAt, owner: record.owner, files: counts.files, expires: record.expires,
@@ -690,11 +695,12 @@ enum RunRegistry {
 
     /// `run status --morning`: the same runs `status` lists, each from the one read of its manifest, and the run that ended last when none is left.
     static func morning(all: Bool, device: RunDevice? = nil, in environment: EvidenceRunEnvironment) throws -> (runs: [RunMorning], ended: [RunMorning]) {
-        let found = try statusRuns(all: all, device: device, in: environment)
+        let found = try statusRuns(all: all, device: device, in: environment) { $0.privateManifestRead() }
         let runs = found.runs.map { run in
             RunMorning(
                 dir: run.entry.dir, label: run.entry.label, devices: run.entry.devices, startedAt: run.entry.startedAt, endedAt: nil, endedBy: nil, lines: run.read.lines,
-                activity: run.entry.activity, more: stopCommand(run.entry.dir) + " --summary", manifestTruncated: run.read.truncated, sharedFolderFix: sharedFolderFix(run.entry.dir)
+                activity: run.entry.activity, more: stopCommand(run.entry.dir) + " --summary", manifestTruncated: run.read.truncated,
+                unreadNote: unreadNote(run.read.refusal, dir: run.entry.dir)
             )
         }
         let ended = found.ended.compactMap { morning(ended: $0.dir, endedBy: $0.endedBy, in: environment) }
@@ -706,16 +712,21 @@ enum RunRegistry {
     private static func morning(ended dir: String, endedBy: String?, in environment: EvidenceRunEnvironment) -> RunMorning? {
         let folder = RunFolder(path: dir)
         guard let state = try? folder.readState() else { return nil }
-        let read = folder.manifestRead()
+        let read = folder.privateManifestRead()
         return RunMorning(
             dir: dir, label: state.label, devices: state.devices ?? [], startedAt: state.startedAt, endedAt: state.stoppedAt ?? environment.now(), endedBy: state.endedBy ?? endedBy,
-            lines: read.lines, activity: [], more: nil, manifestTruncated: read.truncated, sharedFolderFix: sharedFolderFix(dir)
+            lines: read.lines, activity: [], more: nil, manifestTruncated: read.truncated, unreadNote: unreadNote(read.refusal, dir: dir)
         )
     }
 
-    /// `chmod go-w <dir>` when others can write to the folder, so `--morning` shows none of its manifest's asks as this user's steps; nil for a private folder.
-    private static func sharedFolderFix(_ dir: String) -> String? {
-        RunFolder.isPrivate(dir) ? nil : "chmod go-w " + VerifyOutput.shellWord(dir)
+    /// Why `--morning` read none of a run's manifest, with the fix when there is one, so no one else's file passes for this user's steps.
+    static func unreadNote(_ refusal: RunFolder.ManifestRefusal?, dir: String) -> String? {
+        switch refusal {
+        case nil: return nil
+        case .writableByOthers: return "Other users can write to this folder, so its manifest was not read: run `chmod go-w \(VerifyOutput.shellWord(dir))`."
+        case .link: return "This folder or its manifest is a link, so its manifest was not read: start the run in the real folder."
+        case .notYours: return "This folder or its manifest belongs to another user, so its manifest was not read."
+        }
     }
 
     /// After a command failed because `device` has gone: one `device_left` line per drop, through a marker in `runs/`, in a run that names the device or whose manifest does.
