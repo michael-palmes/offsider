@@ -68,7 +68,7 @@ public struct RunTimeline: Equatable, Sendable {
         parts.append(entry.step.map { "\(entry.command) step \($0)" } ?? entry.command)
         if let device = entry.device { parts.append(device) }
         if entry.exit == 0 {
-            parts.append("ok")
+            parts.append(Self.okText(for: entry))
         } else {
             parts.append("exit \(entry.exit)")
             if let reason = entry.reason { parts.append(reason) }
@@ -98,7 +98,17 @@ public struct RunTimeline: Equatable, Sendable {
         if entry.command == "biometric", let action = entry.args?.lazy.compactMap(BiometricAction.parse).first { notes.append(action.rawValue) }
         if let enrolled = entry.enrolled { notes.append(enrolled ? "enrolled" : "not enrolled") }
         if entry.event == RunManifestLine.resumedEvent { notes.append("taken over by a new session") }
+        if entry.event == RunManifestLine.deviceLeftEvent, let reason = entry.reason { notes.append(RunMorning.reasonText(reason)) }
         return notes
+    }
+
+    /// `ok`, or `device left` and `device back` for a line that records a device going and coming back rather than a command's result.
+    public static func okText(for entry: RunManifestLine) -> String {
+        switch entry.event {
+        case RunManifestLine.deviceLeftEvent: return "device left"
+        case RunManifestLine.deviceBackEvent: return "device back"
+        default: return "ok"
+        }
     }
 
     /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated"}`; `entries` and `unrecorded` hold the latest `recent`.

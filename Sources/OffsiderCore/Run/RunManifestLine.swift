@@ -40,10 +40,12 @@ public struct RunManifestLine: Codable, Equatable, Sendable {
     public var ask: String?
     /// What `biometric` read or set; nil when it could not tell, or for any other command.
     public var enrolled: Bool?
-    /// `resumed` on the line a new session's `run start` writes when it takes over a run whose session exited; nil on every capture.
+    /// `resumed` on the line a new session's `run start` writes when it takes over a run whose session exited, `device_left` and `device_back` when a run's device went and came back; nil on every capture.
     public var event: String?
 
     public static let resumedEvent = "resumed"
+    public static let deviceLeftEvent = "device_left"
+    public static let deviceBackEvent = "device_back"
 
     public init(
         n: Int? = nil, file: String? = nil, command: String, step: Int? = nil, line: String? = nil, device: String? = nil, platform: String? = nil,

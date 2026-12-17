@@ -21,6 +21,8 @@ struct EvidenceRunEnvironment: Sendable {
     var timeZone: TimeZone
     /// The tree cache's folder, whose per-device files every command that reads or drives a device rewrites; `run status` reads only their times.
     var activityDirectory: @Sendable () -> String? = { nil }
+    /// The run records' folder when it is there, creating nothing, so a command that worked looks for a device's drop marker and nothing more.
+    var existingRunsDirectory: @Sendable () -> String? = { nil }
 
     static func live() -> EvidenceRunEnvironment {
         EvidenceRunEnvironment(
@@ -31,7 +33,8 @@ struct EvidenceRunEnvironment: Sendable {
             parentPID: getppid(),
             now: { Date() },
             timeZone: .current,
-            activityDirectory: { (OffsiderPrivateDirectory.root as NSString).appendingPathComponent(OffsiderPrivateDirectory.treesDirectoryName) }
+            activityDirectory: { (OffsiderPrivateDirectory.root as NSString).appendingPathComponent(OffsiderPrivateDirectory.treesDirectoryName) },
+            existingRunsDirectory: { try? OffsiderPrivateDirectory.existingSubdirectory(OffsiderPrivateDirectory.runsDirectoryName) }
         )
     }
 
@@ -385,6 +388,7 @@ enum RunRegistry {
             return (state, false, false)
         }
         forgetEnded(dir, in: environment)
+        if takeover == nil, !unchanged { forgetDrops(in: folder.path, environment: environment) }
         if let owner {
             let record = RunRecord(dir: dir, label: state.label, startedAt: now, masks: takeover == nil ? masks : state.masks, owner: owner, expires: expires, devices: devices)
             try OffsiderPrivateDirectory.writeAtomically(try record.encoded(), named: record.fileName, in: try environment.runsDirectory())
@@ -466,6 +470,7 @@ enum RunRegistry {
             }
             return try records.map { record in
                 OffsiderPrivateDirectory.removeFile(named: record.fileName, in: try environment.runsDirectory())
+                forgetDrops(in: record.dir, environment: environment)
                 // An untrusted folder is left untouched: stopping only forgets the run, so a new `run start` can begin.
                 guard let trusted = try? trusted(record) else {
                     let state = RunState(label: record.label, startedAt: record.startedAt, stoppedAt: environment.now(), endedBy: "run-stop", masks: record.masks, devices: record.deviceList)
@@ -652,25 +657,128 @@ enum RunRegistry {
 
     /// The caller's runs, the one `device`'s captures record into, or with `all` every live run of this user, after ending stale ones.
     static func status(all: Bool, device: RunDevice? = nil, in environment: EvidenceRunEnvironment) throws -> (runs: [RunStatusEntry], ended: [RunStatusEntry]) {
+        let found = try statusRuns(all: all, device: device, in: environment) { folder in
+            let read = folder.manifestRead()
+            return (read.lines, read.truncated, nil)
+        }
+        return (found.runs.map(\.entry), found.ended)
+    }
+
+    typealias ManifestRead = (lines: [RunManifestLine], truncated: Bool, refusal: RunFolder.ManifestRefusal?)
+
+    /// `status`'s live runs, each with the one read of its manifest its entry came from.
+    private static func statusRuns(
+        all: Bool, device: RunDevice?, in environment: EvidenceRunEnvironment, read manifest: (RunFolder) -> ManifestRead
+    ) throws -> (runs: [(entry: RunStatusEntry, read: ManifestRead)], ended: [RunStatusEntry]) {
         if case .off = environment.override { return ([], []) }
         let ended = try endStale(in: environment)
-        var runs: [RunStatusEntry] = []
+        var runs: [(entry: RunStatusEntry, read: ManifestRead)] = []
         if case .folder(let path) = environment.override, let state = try folderState(RunFolder(path: path)), state.stoppedAt == nil {
-            let counts = counts(in: RunFolder(path: path))
-            runs.append(RunStatusEntry(
+            let read = manifest(RunFolder(path: path))
+            let counts = counts(of: read.lines)
+            runs.append((RunStatusEntry(
                 dir: path, label: state.label, startedAt: state.startedAt, owner: nil, files: counts.files, expires: state.expires, personSteps: counts.personSteps,
                 activity: activity(of: state.devices ?? [], counts: counts, in: environment)
-            ))
+            ), read))
         }
         let records = try all ? allRecords(in: environment) : device.map { try record(of: environment, device: $0).map { [$0] } ?? [] } ?? sessionRecords(of: environment)
         runs += records.map { record in
-            let counts = counts(in: RunFolder(path: record.dir))
-            return RunStatusEntry(
+            let read = manifest(RunFolder(path: record.dir))
+            let counts = counts(of: read.lines)
+            return (RunStatusEntry(
                 dir: record.dir, label: record.label, startedAt: record.startedAt, owner: record.owner, files: counts.files, expires: record.expires,
                 personSteps: counts.personSteps, devices: record.deviceList, activity: activity(of: record.deviceList, counts: counts, in: environment)
-            )
+            ), read)
         }
         return (runs, ended)
+    }
+
+    /// `run status --morning`: the same runs `status` lists, each from the one read of its manifest, and the run that ended last when none is left.
+    static func morning(all: Bool, device: RunDevice? = nil, in environment: EvidenceRunEnvironment) throws -> (runs: [RunMorning], ended: [RunMorning]) {
+        let found = try statusRuns(all: all, device: device, in: environment) { $0.privateManifestRead() }
+        let runs = found.runs.map { run in
+            RunMorning(
+                dir: run.entry.dir, label: run.entry.label, devices: run.entry.devices, startedAt: run.entry.startedAt, endedAt: nil, endedBy: nil, lines: run.read.lines,
+                activity: run.entry.activity, more: stopCommand(run.entry.dir) + " --summary", manifestTruncated: run.read.truncated,
+                unreadNote: unreadNote(run.read.refusal, dir: run.entry.dir)
+            )
+        }
+        let ended = found.ended.compactMap { morning(ended: $0.dir, endedBy: $0.endedBy, in: environment) }
+        guard runs.isEmpty, ended.isEmpty, device == nil, let last = endedRun(in: environment) else { return (runs, ended) }
+        return ([], morning(ended: last.dir, endedBy: last.expired ? "expired" : "owner-exited", in: environment).map { [$0] } ?? [])
+    }
+
+    /// An ended run's digest from its folder, which `run stop` no longer reaches; nil when its `run.json` cannot be read.
+    private static func morning(ended dir: String, endedBy: String?, in environment: EvidenceRunEnvironment) -> RunMorning? {
+        let folder = RunFolder(path: dir)
+        guard let state = try? folder.readState() else { return nil }
+        let read = folder.privateManifestRead()
+        return RunMorning(
+            dir: dir, label: state.label, devices: state.devices ?? [], startedAt: state.startedAt, endedAt: state.stoppedAt ?? environment.now(), endedBy: state.endedBy ?? endedBy,
+            lines: read.lines, activity: [], more: nil, manifestTruncated: read.truncated, unreadNote: unreadNote(read.refusal, dir: dir)
+        )
+    }
+
+    /// Why `--morning` read none of a run's manifest, with the fix when there is one, so no one else's file passes for this user's steps.
+    static func unreadNote(_ refusal: RunFolder.ManifestRefusal?, dir: String) -> String? {
+        switch refusal {
+        case nil: return nil
+        case .writableByOthers: return "Other users can write to this folder, so its manifest was not read: run `chmod go-w \(VerifyOutput.shellWord(dir))`."
+        case .link: return "This folder or its manifest is a link, so its manifest was not read: start the run in the real folder."
+        case .notYours: return "This folder or its manifest is not yours alone, so its manifest was not read."
+        }
+    }
+
+    /// After a command failed because `device` has gone: one `device_left` line per drop, through a marker in `runs/`, in a run that names the device or whose manifest does.
+    static func noteDeviceLeft(_ device: RunDevice, command: String, reason: String?, in environment: EvidenceRunEnvironment) {
+        guard let run = try? active(in: environment, device: device) else { return }
+        guard run.record?.deviceList.contains(device) == true || counts(in: run.folder).seen.contains(where: { $0.device == device }) else { return }
+        guard let directory = try? environment.runsDirectory() else { return }
+        if let marker = RunDeviceDropMarker.read(device, in: directory) {
+            guard marker.dir != run.folder.path else { return }
+            _ = RunDeviceDropMarker.release(device, in: directory)
+        }
+        let now = environment.now()
+        guard (try? RunDeviceDropMarker(dir: run.folder.path, leftAt: now).claim(device, in: directory)) == true else { return }
+        let line = RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: now, ms: 0, exit: 0, reason: reason, event: RunManifestLine.deviceLeftEvent)
+        if !appendEvent(line, to: run.folder) { _ = RunDeviceDropMarker.release(device, in: directory) }
+    }
+
+    /// After a command worked: one `device_back` line for each of `devices` whose marker names the run it records into; a device with no marker costs one `open`.
+    static func noteDevicesBack(_ devices: [RunDevice], command: String, in environment: EvidenceRunEnvironment) {
+        guard !devices.isEmpty else { return }
+        if case .off = environment.override { return }
+        guard let directory = environment.existingRunsDirectory() else { return }
+        for device in devices {
+            guard let marker = RunDeviceDropMarker.read(device, in: directory), RunDeviceDropMarker.release(device, in: directory) else { continue }
+            guard let run = try? active(in: environment, device: device), run.folder.path == marker.dir else { continue }
+            _ = appendEvent(RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: environment.now(), ms: 0, exit: 0, event: RunManifestLine.deviceBackEvent), to: run.folder)
+        }
+    }
+
+    /// Removes the drop markers a run in `dir` left, so a run started there afresh neither skips a drop nor notes a return it never saw.
+    static func forgetDrops(in dir: String, environment: EvidenceRunEnvironment) {
+        guard let directory = environment.existingRunsDirectory() else { return }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+        let folder = RunFolder.resolvingParents(dir)
+        for name in names where name.hasSuffix(RunDeviceDrop.suffix) {
+            guard let marker = RunDeviceDropMarker.read(named: name, in: directory), RunFolder.resolvingParents(marker.dir) == folder else { continue }
+            OffsiderPrivateDirectory.removeFile(named: name, in: directory)
+        }
+    }
+
+    private static func appendEvent(_ line: RunManifestLine, to folder: RunFolder) -> Bool {
+        do {
+            try folder.append(line)
+            return true
+        } catch {
+            let message = TerminalText.line(OffsiderCommand.message(for: error), cap: TerminalText.maxErrorCharacters)
+            Console.current.line(
+                "Warning: could not note that \(line.device ?? "the device") \(line.event == RunManifestLine.deviceBackEvent ? "came back" : "left") in \(folder.file(RunFolder.manifestName)): \(message)",
+                person: .warning("The run's manifest is missing a device event: \(message)")
+            )
+            return false
+        }
     }
 
     static func files(in folder: RunFolder) -> Int {
@@ -686,9 +794,12 @@ enum RunRegistry {
 
     /// The numbered files, the steps waiting for a person and each device's latest capture, from one read of the manifest.
     static func counts(in folder: RunFolder) -> ManifestCounts {
-        let lines = folder.manifest()
+        counts(of: folder.manifest())
+    }
+
+    static func counts(of lines: [RunManifestLine]) -> ManifestCounts {
         var seen: [(device: RunDevice, at: Date)] = []
-        for line in lines {
+        for line in lines where line.event != RunManifestLine.deviceLeftEvent {
             guard let id = line.device, let platform = line.platform.flatMap(DevicePlatform.init(rawValue:)) else { continue }
             let device = RunDevice(platform: platform, id: id)
             let end = line.time.addingTimeInterval(TimeInterval(line.ms) / 1000)

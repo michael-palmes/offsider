@@ -21,7 +21,9 @@ struct RunCommand: AsyncParsableCommand {
         records into <dir> whatever the session, with the default masks unless `run start` set others there, so `run start <dir> \
         --mask-id <id>` under that variable prepares a folder alone. `run start <dir> --device <id>` \
         (repeatable) binds the run to those devices: their captures go to it, and other devices' to the session's run with no \
-        --device, if one is live. A device is in at most one live run of the session.
+        --device, if one is live. A device is in at most one live run of the session. A run device that drops off adds \
+        `device_left` to the manifest, and its next working command `device_back`. `run status --morning` is the screen to \
+        read after a night: steps waiting for a person in full, devices that left, failures by reason, idle devices.
         """,
         subcommands: [RunStart.self, RunStop.self, RunStatus.self]
     )
@@ -43,6 +45,16 @@ enum RunDeviceArgument {
             throw AndroidError.networkDevice(serial)
         case .empty, .unrecognised:
             throw CLIError(errorDescription: "Device \(id) is not a device ID Offsider recognises. Run `offsider devices` to find device IDs.", reason: .invalidDeviceID, hint: "offsider devices")
+        }
+    }
+
+    /// The device a command named, read from its id alone with nothing resolved, for a failure that came before routing; a USB serial stays as it is, which is what a run records for a phone.
+    nonisolated static func parsed(_ raw: String) -> RunDevice? {
+        switch DeviceIDClassifier.classify(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        case .iosSimulator(let udid), .iosDevice(let udid): return RunDevice(platform: .ios, id: udid)
+        case .androidSerial(let port): return RunDevice(platform: .android, id: "emulator-\(port)")
+        case .androidName(let name): return RunDevice(platform: .android, id: name)
+        case .androidNetworkSerial, .empty, .unrecognised: return nil
         }
     }
 
@@ -243,6 +255,9 @@ struct RunStatus: AsyncParsableCommand {
     @Option(help: ArgumentHelp("Show only the run this device's captures record into.", valueName: "id"))
     var device: String?
 
+    @Flag(help: "One short screen per run for the person who comes back to it: steps waiting for them in full, devices that left and came back, failures by reason, idle devices.")
+    var morning = false
+
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout; human text goes to stderr.")
     var json = false
 
@@ -250,8 +265,13 @@ struct RunStatus: AsyncParsableCommand {
     func run() async throws {
         let environment = try runEnvironment()
         let bound = try await RunDeviceArgument.resolve(device.map { [$0] } ?? []).first
-        let status = try RunRegistry.status(all: all, device: bound, in: environment)
         let console = Console.current
+        if morning {
+            let digest = try RunRegistry.morning(all: all, device: bound, in: environment)
+            if json { return console.data(RunMorning.jsonLine(runs: digest.runs, ended: digest.ended, timeZone: environment.timeZone) + "\n") }
+            return console.show(RunMorning.page(runs: digest.runs, ended: digest.ended, none: "No run is active, and none ended in the last day.", now: environment.now(), timeZone: environment.timeZone))
+        }
+        let status = try RunRegistry.status(all: all, device: bound, in: environment)
         if json {
             return console.data(RunStatusEntry.jsonLine(runs: status.runs, ended: status.ended, timeZone: environment.timeZone) + "\n")
         }

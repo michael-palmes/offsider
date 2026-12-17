@@ -67,6 +67,29 @@ struct UntrustedReadTests {
         #expect(UntrustedRead.contents(atPath: "/nonexistent-\(UUID().uuidString)") == nil)
     }
 
+    @Test("a file read in an open folder keeps every refusal, reads the folder it was opened on after a swap, and can name its owner")
+    func inFolder() throws {
+        let folder = try Self.folder()
+        let moved = folder + "-moved"
+        defer { [folder, moved].forEach { try? FileManager.default.removeItem(atPath: $0) } }
+        try Data("mine".utf8).write(to: URL(fileURLWithPath: folder + "/manifest"))
+        try FileManager.default.createSymbolicLink(atPath: folder + "/link", withDestinationPath: folder + "/manifest")
+        #expect(mkfifo(folder + "/fifo", 0o600) == 0)
+        let descriptor = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        #expect(descriptor >= 0)
+        defer { close(descriptor) }
+        #expect(try UntrustedRead.data(named: "manifest", inFolder: descriptor, owner: getuid()) == Data("mine".utf8))
+        #expect(throws: UntrustedRead.Failure.notOwned) { try UntrustedRead.data(named: "manifest", inFolder: descriptor, owner: getuid() + 1) }
+        #expect(throws: UntrustedRead.Failure.symlink) { try UntrustedRead.data(named: "link", inFolder: descriptor) }
+        #expect(throws: UntrustedRead.Failure.notRegularFile) { try UntrustedRead.data(named: "fifo", inFolder: descriptor) }
+        #expect(throws: UntrustedRead.Failure.missing) { try UntrustedRead.data(named: "absent", inFolder: descriptor) }
+
+        try FileManager.default.moveItem(atPath: folder, toPath: moved)
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+        try Data("planted".utf8).write(to: URL(fileURLWithPath: folder + "/manifest"))
+        #expect(try UntrustedRead.data(named: "manifest", inFolder: descriptor) == Data("mine".utf8))
+    }
+
     @Test("an Info.plist reads as a dictionary, and a FIFO in its place gives nil at once")
     func propertyList() throws {
         let folder = try Self.folder()

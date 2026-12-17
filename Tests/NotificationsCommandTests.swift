@@ -59,10 +59,17 @@ struct NotificationsCommandTests {
         #expect(result.output.contains("Android only"))
     }
 
-    @Test("--timeout needs --wait and 1 to 600 s, and --wait needs text", arguments: ["--timeout 5", "--wait x --timeout 0", "--wait ' '"])
+    @Test("--timeout needs --wait and 1 to 3600 s, and --wait needs text", arguments: ["--timeout 5", "--wait x --timeout 0", "--wait x --timeout 3601", "--wait ' '"])
     func optionRules(_ options: String) async throws {
         let result = try await TestHelpers.runOffsiderCommandAllowFailure("notifications --app com.example.app \(options) --device 00000000-0000-0000-0000-000000000001")
         #expect(result.exitCode == 64)
+    }
+
+    @Test("an hour's wait is allowed, so a long run can wait for a slow push")
+    func hourLongWait() throws {
+        let command = try NotificationsCommand.parse(["--app", "com.example.app", "--wait", "Order filled", "--timeout", "3600", "--device", "emulator-5554"])
+        #expect(command.timeout == 3600)
+        #expect(throws: (any Error).self) { try NotificationsCommand.parse(["--app", "com.example.app", "--wait", "Order filled", "--timeout", "3600.5", "--device", "emulator-5554"]) }
     }
 
     static func snapshot(_ titles: String...) -> NotificationSnapshot {
