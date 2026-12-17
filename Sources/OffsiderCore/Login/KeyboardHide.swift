@@ -121,6 +121,31 @@ public enum KeyboardHide {
         return hit.normalizedID == nil || isScreenRoot(hit, in: viewport)
     }
 
+    /// `landsOnNothing` for a hit at `point` read against `tree`: a toolbar group answering between its bars draws nothing there, so what the tree holds beneath it is judged instead; a group the tree does not hold still refuses.
+    public static func landsOnNothing(_ hit: UINode?, at point: UIPoint, in tree: UITree) -> Bool {
+        guard let hit, let viewport = tree.viewport else { return landsOnNothing(hit, viewport: tree.viewport) }
+        let nodes = tree.roots.flatMap { $0.flattened() }
+        let placed = nodes.first { $0.isLoosely(hit) }
+            ?? hit.normalizedID.flatMap { id in
+                nodes.first { node in
+                    guard node.normalizedID == id, let mine = node.frame, let theirs = hit.frame else { return false }
+                    return mine.isWithinTolerance(of: theirs)
+                }
+            }
+        guard let group = placed, let strips = BarGroup.strips(of: group, viewport: viewport) else { return landsOnNothing(hit, viewport: viewport) }
+        guard !strips.contains(where: { $0.contains(point) }) else { return false }
+        let chain = KeyboardDismiss.chain(in: tree.roots.compactMap { without(group, in: $0) }, at: point, viewport: viewport)
+        guard let beneath = chain.last, beneath.role != .keyboard, !chain.contains(where: { $0.isActionable || $0.role.isTextInput }) else { return false }
+        return landsOnNothing(beneath, viewport: viewport)
+    }
+
+    private static func without(_ removed: UINode, in node: UINode) -> UINode? {
+        guard !node.isSameElement(as: removed) else { return nil }
+        var kept = node
+        kept.children = node.children.compactMap { without(removed, in: $0) }
+        return kept
+    }
+
     /// A screen's own root container, which apps give an id but no label: it spans the screen's width and a good part of its height, where a row or card with an id does not.
     static func isScreenRoot(_ node: UINode, in viewport: UIFrame?) -> Bool {
         guard let viewport, let frame = node.frame, viewport.width > 0, viewport.height > 0 else { return false }
