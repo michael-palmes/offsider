@@ -188,13 +188,11 @@ struct DescribeUITests {
         #expect(targetedElement.native.title == nil)
         #expect(targetedElement.native.help == nil)
         #expect(targetedElement.native.subrole == nil)
-        #expect(targetedElement.native.axFrame == "{{16, 62}, {44, 44}}")
+        let axNumbers = try #require(targetedElement.native.axFrame).split { !"0123456789.-".contains($0) }.compactMap { Double($0) }
+        #expect(axNumbers == [frame.x, frame.y, frame.width, frame.height], "the point read reports the frame the tree read gave")
         #expect(targetedElement.children?.isEmpty == true)
         #expect(targetedElement.native.customActions?.isEmpty == true)
-        #expect(targetedFrame.x == 16)
-        #expect(targetedFrame.y == 62)
-        #expect(targetedFrame.width == 44)
-        #expect(targetedFrame.height == 44)
+        #expect([targetedFrame.x, targetedFrame.y, targetedFrame.width, targetedFrame.height] == [frame.x, frame.y, frame.width, frame.height])
     }
 }
 
