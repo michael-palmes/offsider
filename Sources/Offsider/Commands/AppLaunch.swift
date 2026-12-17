@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import OffsiderCore
 
-struct AppLaunchCommand: AsyncParsableCommand {
+struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
     static let configuration = CommandConfiguration(
         commandName: "launch",
         abstract: "Launch an installed app, or bring it to the front.",
@@ -17,7 +17,8 @@ struct AppLaunchCommand: AsyncParsableCommand {
 
         --arg (iOS process arguments) and --extra key=value (Android string extras) choose a debug or fixture build's \
         test mode, and always start it cold. Refused on a phone in personal use and on a copy an app store installed. \
-        Their values are never printed or recorded: an evidence run shows <redacted>.
+        Their values are never printed or recorded: an evidence run shows <redacted>, and a test device's audit record \
+        reads `app launch arg` or `app launch extra`.
 
         Examples:
           offsider app launch --cold --json --app com.example.app --device DEVICE_ID
@@ -47,6 +48,12 @@ struct AppLaunchCommand: AsyncParsableCommand {
 
     @OptionGroup
     var deviceOption: DeviceOption
+
+    /// The test-mode options the launch carried, by name only: `--arg <redacted>` is recorded as `app launch arg`.
+    var auditedAction: String? {
+        let named = (arguments.isEmpty ? [] : ["arg"]) + (extras.isEmpty ? [] : ["extra"])
+        return named.isEmpty ? nil : named.joined(separator: " ")
+    }
 
     func validate() throws {
         do {

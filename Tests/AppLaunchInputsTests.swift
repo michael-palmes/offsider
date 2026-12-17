@@ -175,6 +175,25 @@ struct AppLaunchInputsTests {
         #expect(line.suffix(2) == ["--app", Self.app])
     }
 
+    @Test("a test device's audit record names --arg or --extra by option alone, never a key or value")
+    func auditedByName() throws {
+        let steered = try AppLaunchCommand.parse(["--arg", "-\(Self.secret)", "--arg", Self.secret, "--app", Self.app, "--device", "00008130-0000000000000ABC"])
+        let extra = try AppLaunchCommand.parse(["--extra", "fixtureKey=\(Self.secret)", "--app", Self.app, "--device", AppReinstallTests.phone.rawValue])
+        #expect(steered.auditedAction == "arg")
+        #expect(extra.auditedAction == "extra")
+        #expect(try AppLaunchCommand.parse(["--restart", "--app", Self.app, "--device", AppReinstallTests.phone.rawValue]).auditedAction == nil)
+        let home = try makePolicyHome()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        for (command, platform) in [(steered, DevicePlatform.ios), (extra, .android)] {
+            let trail = AuditFixtures.trail(home: home, command: AuditTrail.command("app launch", action: command.auditedAction))
+            trail.record([AuditEvent(.ran, platform: platform, key: PolicyFixtures.serial, app: Self.app, exit: 0, testDevice: true)])
+        }
+        #expect(try AuditFixtures.objects(home).map { $0["command"] as? String } == ["app launch arg", "app launch extra"])
+        let text = AuditFixtures.text(home)
+        #expect(!text.contains(Self.secret))
+        #expect(!text.contains("fixtureKey"))
+    }
+
     @Test("an iPhone launches its own build with the arguments after --")
     func iPhoneDeveloperBuild() async throws {
         let apps = IOSDeviceAppLifecycleTests.reply(#"{"apps":[{"bundleIdentifier":"\#(IOSDeviceAppLifecycleTests.app)","name":"Offsider Playground","builtByDeveloper":true}]}"#)
