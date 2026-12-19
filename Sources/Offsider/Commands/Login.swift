@@ -401,7 +401,7 @@ struct LoginCommand: AsyncParsableCommand {
         try await route.backend.prepare()
         onPrepared()
         let nothingPersonal = holdsNothingPersonal(route)
-        let tree: UITree
+        var tree: UITree
         var sheetDeclined = false
         do {
             tree = try await route.backend.accessibilityTree(for: route.device)
@@ -409,13 +409,29 @@ struct LoginCommand: AsyncParsableCommand {
             // On a test device held to the app, a saved-password sheet already up stops this read; it is declined as the flow would.
             guard nothingPersonal, error.isOtherAppInFront, route.device.isPhysicalAndroidDevice,
                   let held = (route.backend as? any AppTargetSelecting)?.selectedApp(on: route.device),
-                  let screen = await screenBehind(on: route), let sheet = SavePrompts.fillDialog(in: screen) else { throw error }
+                  let screen = await screenBehind(on: route), let sheet = await fillSheet(in: screen, over: held, on: route) else { throw error }
             try refuseDeniedApp(held, platform: route.device.platform)
             if let requiredApp, requiredApp != held { throw error }
             let early = services(on: route, app: nil, logger: logger, nothingPersonal: nothingPersonal, step: step, ask: ask, recordingLive: recordingLive)
             guard let past = try await LoginFlow.pastFillSheet((sheet, screen), services: early) else { throw error }
             tree = past
             sheetDeclined = true
+        }
+        // The sheet holds the focus, so the read walked it alone and the app in front reads as android.
+        if !sheetDeclined, nothingPersonal, SavePrompts.holdsFillDialog(tree), SavePrompts.fillDialog(in: tree) == nil,
+           let beneath = await appBeneathSheet(on: route), let sheet = SavePrompts.fillDialog(in: tree, beneath: beneath) {
+            try refuseDeniedApp(beneath, platform: route.device.platform)
+            if let requiredApp, requiredApp != beneath {
+                throw CLIError(
+                    errorDescription: "\(beneath) is in front, not \(requiredApp) (--app), so nothing was typed. Bring \(requiredApp) to the front, then run login again.",
+                    reason: .foregroundChanged
+                )
+            }
+            let early = services(on: route, app: beneath, logger: logger, nothingPersonal: nothingPersonal, step: step, ask: ask, recordingLive: recordingLive)
+            if let past = try await LoginFlow.pastFillSheet((sheet, tree), services: early) {
+                tree = past
+                sheetDeclined = true
+            }
         }
         let app = try ForegroundAppLookup.identifier(in: tree, forLogin: true)
         try refuseDeniedApp(app, platform: route.device.platform)
@@ -505,6 +521,7 @@ struct LoginCommand: AsyncParsableCommand {
             },
             declinesPrompts: nothingPersonal,
             readBehindSheet: { await Self.screenBehind(on: route) },
+            fillSheet: { tree in await Self.fillSheet(in: tree, over: app ?? (route.backend as? any AppTargetSelecting)?.selectedApp(on: route.device), on: route) },
             declineTap: { point, tree in
                 try await PhoneInput.$declinesSystemSheet.withValue(true) {
                     let physical = try await route.backend.deviceCoordinates(for: [(x: point.x, y: point.y)], tree: tree, on: route.device)[0]
@@ -527,6 +544,21 @@ struct LoginCommand: AsyncParsableCommand {
             guard error.isOtherAppInFront, route.device.isPhysicalAndroidDevice else { return nil }
             return try? await PhoneRead.$overSystemWindow.withValue(true, operation: { try await route.backend.accessibilityTree(for: route.device) })
         }
+    }
+
+    /// Android's saved-password sheet over the form: as the tree lists it with an app's window beneath; else, when the sheet holds the focus and the read walked it alone, over the app the window manager names beneath it, which must be `app` when one is known.
+    @MainActor
+    static func fillSheet(in tree: UITree, over app: String?, on route: DeviceRouter.Route) async -> SavePrompt? {
+        if let listed = SavePrompts.fillDialog(in: tree) { return listed }
+        guard SavePrompts.holdsFillDialog(tree), let beneath = await appBeneathSheet(on: route), app.map({ $0 == beneath }) ?? true else { return nil }
+        return SavePrompts.fillDialog(in: tree, beneath: beneath)
+    }
+
+    /// The one app the system says a focused system window sits over; nil where the backend cannot say.
+    @MainActor
+    static func appBeneathSheet(on route: DeviceRouter.Route) async -> String? {
+        guard route.device.platform == .android, let reader = route.backend as? any SystemWindowOwnerReading else { return nil }
+        return try? await reader.appBeneathSystemWindow(on: route.device)
     }
 
     /// Simulators, emulators and test devices hold nothing personal, so a saved login types there without asking unless it is marked always; any other phone or tablet asks.

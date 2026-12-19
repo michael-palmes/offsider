@@ -34,6 +34,8 @@ enum LoginFlow {
         var declinesPrompts = true
         /// The screen now; on a phone held to one app, a read that only looks behind the system window that stops an ordinary one. Nil when neither can read it.
         var readBehindSheet: () async -> UITree? = { nil }
+        /// Android's saved-password sheet over the app on the screen `tree` shows; nil when none is proved there.
+        var fillSheet: (_ tree: UITree) async -> SavePrompt? = { SavePrompts.fillDialog(in: $0) }
         /// The one tap that may reach a system window: a password prompt's own decline control; nil taps as `tap` does.
         var declineTap: ((_ point: UIPoint, _ tree: UITree) async throws -> Void)?
         /// What the login is doing now, for a run that is stopped from outside; `shown` when it is a wait worth a line.
@@ -637,7 +639,7 @@ enum LoginFlow {
         } catch let error where (error as? any OffsiderFailure)?.reason == .noFocusedField {
             // Android opens the sheet as a field takes focus, and the sheet keeps the focus.
             guard services.declinesPrompts, let screen = await services.readBehindSheet() else { throw error }
-            let found = SavePrompts.fillDialog(in: screen) ?? SavePrompts.playServicesSheet(in: screen)
+            let found = await services.fillSheet(screen) ?? SavePrompts.playServicesSheet(in: screen)
             guard try await pastFillSheet(found.map { ($0, screen) }, services: services) != nil else { throw error }
             try await services.typeText(text, field)
             return true
@@ -647,14 +649,17 @@ enum LoginFlow {
     /// The first read, past a saved-password sheet already over the form; true when one was declined.
     static func readPastSheet(services: Services) async throws -> (UITree, Bool) {
         let tree: UITree
+        let found: SavePrompt?
         do {
             tree = try await services.readTree()
+            found = services.declinesPrompts && SavePrompts.holdsFillDialog(tree) ? await services.fillSheet(tree) : nil
         } catch {
             // A sheet that opened after the gate's read stops this one on a test device held to the app.
-            guard services.declinesPrompts, let screen = await services.readBehindSheet(), SavePrompts.fillDialog(in: screen) != nil else { throw error }
+            guard services.declinesPrompts, let screen = await services.readBehindSheet(), let sheet = await services.fillSheet(screen) else { throw error }
             tree = screen
+            found = sheet
         }
-        guard let past = try await pastFillSheet(SavePrompts.fillDialog(in: tree).map { ($0, tree) }, services: services) else { return (tree, false) }
+        guard let past = try await pastFillSheet(found.map { ($0, tree) }, services: services) else { return (tree, false) }
         return (past, true)
     }
 
@@ -680,7 +685,11 @@ enum LoginFlow {
                     why = "Offsider could not read it again before the tap, so it tapped nothing."
                     break
                 }
-                guard let sheet = SavePrompts.fillDialog(in: screen) else { return try await services.readTree() }
+                guard SavePrompts.holdsFillDialog(screen) else { return try await services.readTree() }
+                guard let sheet = await services.fillSheet(screen) else {
+                    why = "Offsider could not tell it is still over the app, so it tapped nothing."
+                    break
+                }
                 settled = sheet == latest.sheet
                 latest = (sheet, screen)
             }
@@ -710,7 +719,7 @@ enum LoginFlow {
         let deadline = services.clock.now() + promptLeaves
         while true {
             try? await services.clock.sleep(afterSubmitInterval)
-            if let screen = await services.readBehindSheet(), SavePrompts.fillDialog(in: screen) == nil { return true }
+            if let screen = await services.readBehindSheet(), !SavePrompts.holdsFillDialog(screen) { return true }
             if services.clock.now() >= deadline { return false }
         }
     }
