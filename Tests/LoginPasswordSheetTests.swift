@@ -245,16 +245,133 @@ struct LoginPasswordSheetTests {
         #expect(found.title == Self.title)
     }
 
+    // MARK: The sheet a read walked alone
+
+    /// The sheet as a device's read gives it while it holds the focus: its window alone, none of the app's.
+    static func alone(_ sheet: UINode? = nil) -> UITree {
+        UITree(platform: .android, device: "emulator-5554", roots: [sheet ?? Self.sheet()])
+    }
+
+    @Test("a sheet walked alone is declined before typing once the window manager names the app beneath it")
+    func declinedWhenWalkedAlone() async throws {
+        let script = LoginScript(trees: [
+            Self.alone(),
+            Self.screen(),
+            Self.screen(emailValue: Self.username),
+            Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
+        ])
+        script.appBeneathSheet = Self.app
+        let report = try await run(script)
+        #expect(script.declineTaps == [Self.cancel])
+        #expect(script.typed == [Self.username, Self.password])
+        #expect(report.passwordSheet == .declined)
+    }
+
+    @Test("a sheet walked alone with no app named beneath it is never tapped")
+    func aloneWithoutOwnerUntouched() async throws {
+        let script = LoginScript(trees: [Self.alone(), Self.alone()])
+        await #expect(throws: (any Error).self) { _ = try await self.run(script) }
+        #expect(script.taps.isEmpty)
+        #expect(script.typed.isEmpty)
+    }
+
+    @Test("a sheet walked alone that is still there after its decline is not taken for closed")
+    func aloneStays() async throws {
+        let script = LoginScript(trees: [Self.alone(), Self.alone()])
+        script.appBeneathSheet = Self.app
+        let error = try #require(await #expect(throws: CLIError.self) { try await self.run(script) })
+        #expect(error.reason == .systemPromptInFront)
+        #expect(error.userFacingDescription.contains("tapped Cancel and the sheet stayed"))
+        #expect(script.typed.isEmpty)
+    }
+
+    @Test("login proves the app beneath a sheet walked alone from the window manager, only for the app it signs in to, and asks nothing when the read lists the app")
+    func loginProvesTheApp() async throws {
+        let device = DeviceID(rawValue: "emulator-5554", platform: .android)
+        let backend = SheetOwnerBackend(platform: .android, trees: [])
+        let route = DeviceRouter.Route(backend: backend, device: device)
+        backend.beneath = Self.app
+        #expect(await LoginCommand.fillSheet(in: Self.alone(), over: Self.app, on: route)?.decline == Self.cancel)
+        #expect(await LoginCommand.fillSheet(in: Self.alone(), over: nil, on: route) != nil)
+        #expect(await LoginCommand.fillSheet(in: Self.alone(), over: "com.example.other", on: route) == nil)
+        backend.beneath = nil
+        #expect(await LoginCommand.fillSheet(in: Self.alone(), over: Self.app, on: route) == nil)
+        let reads = backend.focusReads
+        #expect(await LoginCommand.fillSheet(in: Self.screen(over: Self.sheet()), over: Self.app, on: route) != nil)
+        #expect(await LoginCommand.fillSheet(in: Self.screen(), over: Self.app, on: route) == nil)
+        #expect(backend.focusReads == reads)
+    }
+
+    /// The gate a sign-in runs on an emulator showing `trees`, the window manager naming `beneath` under a focused system window.
+    func gate(_ trees: [UITree], beneath: String?, requiredApp: String? = nil, device: String = "emulator-5554") async throws -> (LoginCommand.Gated?, (any Error)?, SheetOwnerBackend) {
+        let store = MemoryLoginCredentialStore()
+        try store.save(try #require(LoginCredential(username: Self.username, password: Self.password)), app: Self.app, key: "dev", isDefault: true)
+        let backend = SheetOwnerBackend(platform: .android, trees: trees, advanceTreeOnInput: true)
+        backend.beneath = beneath
+        do {
+            let gated = try await LoginCommand.gate(
+                on: DeviceRouter.Route(backend: backend, device: DeviceID(rawValue: device, platform: .android)), profile: nil, key: "dev", where: [], waitTurnstile: nil,
+                logger: OffsiderLogger(), store: store, requiredApp: requiredApp, step: { _, _ in }, ask: { _ in }, onPrepared: {}, keychainWillRead: { _ in }, keychainDidRead: {},
+                recordingLive: { _ in false }
+            )
+            return (gated, nil, backend)
+        } catch {
+            return (nil, error, backend)
+        }
+    }
+
+    @Test("on an emulator the gate declines a sheet its read walked alone, then reads the app beneath, where it named android before")
+    func gateDeclinesSheetAlone() async throws {
+        let (gated, error, backend) = try await gate([Self.alone(), Self.screen()], beneath: Self.app)
+        #expect(error == nil, "\(error.map { "\($0)" } ?? "")")
+        #expect(gated?.app == Self.app)
+        #expect(gated?.sheetDeclined == true)
+        #expect(backend.session.calls == [.perform(.tapAt(x: Self.cancel.x, y: Self.cancel.y))])
+    }
+
+    @Test("the gate taps nothing on a sheet over another app than --app, or with no app named beneath it")
+    func gateLeavesOtherSheets() async throws {
+        let other = try await gate([Self.alone(), Self.screen()], beneath: Self.app, requiredApp: "com.example.other")
+        #expect((other.1 as? CLIError)?.reason == .foregroundChanged)
+        #expect(other.2.session.calls.isEmpty)
+        let unnamed = try await gate([Self.alone(), Self.screen()], beneath: nil)
+        #expect(unnamed.1 != nil)
+        #expect(unnamed.2.session.calls.isEmpty)
+    }
+
     @Test("no sheet without an app's window beneath it, none from an app's own ids, and no decline that lasts")
     func readerRefuses() throws {
-        let alone = UITree(platform: .android, device: "emulator-5554", roots: [Self.sheet()])
+        let alone = Self.alone()
         #expect(SavePrompts.fillDialog(in: alone) == nil)
+        #expect(SavePrompts.holdsFillDialog(alone))
+        #expect(SavePrompts.fillDialog(in: alone, beneath: Self.app)?.declineLabel == "Cancel")
+        let besideAnother = UITree(platform: .android, device: "emulator-5554", roots: [
+            Self.node(.application, frame: FakeUI.frame(0, 0, 402, 400), package: "com.example.other", children: [
+                Self.node(.button, id: "other", label: "Sign in", frame: FakeUI.frame(16, 100, 200, 44), package: "com.example.other"),
+            ]),
+            Self.sheet(),
+        ])
+        #expect(SavePrompts.fillDialog(in: besideAnother, beneath: Self.app) == nil)
         let imitation = Self.node(.window, id: "android:id/autofill_dialog_picker", frame: FakeUI.frame(0, 500, 402, 374), package: Self.app, children: [
             Self.node(.button, id: "android:id/autofill_dialog_no", label: "Cancel", frame: FakeUI.frame(16, 800, 170, 44), package: Self.app),
         ])
         #expect(SavePrompts.fillDialog(in: Self.screen(over: imitation)) == nil)
+        #expect(!SavePrompts.holdsFillDialog(Self.alone(imitation)))
+        #expect(SavePrompts.fillDialog(in: Self.alone(imitation), beneath: Self.app) == nil)
         let lasting = try #require(SavePrompts.fillDialog(in: Self.screen(over: Self.sheet(decline: "Never"))))
         #expect(lasting.decline == nil)
         #expect(SavePrompts.fillDialog(in: Self.screen()) == nil)
+    }
+}
+
+/// A scripted Android device whose window manager names `beneath` under a focused system window.
+@MainActor
+final class SheetOwnerBackend: FakeDeviceBackend, SystemWindowOwnerReading {
+    var beneath: String?
+    private(set) var focusReads = 0
+
+    func appBeneathSystemWindow(on id: DeviceID) async throws -> String? {
+        focusReads += 1
+        return beneath
     }
 }
