@@ -301,6 +301,28 @@ struct AlertCommandTests {
         #expect(result.sent.isEmpty)
     }
 
+    /// The prompt where a move began, as Android's tree holds a moving window there: every button `rows` rows below rest, called moving.
+    static func held(_ rows: Double) -> AppPrompt {
+        var held = sliding(rows)
+        held.moving = true
+        return held
+    }
+
+    @Test("a prompt the device calls moving is not tapped where its tree holds it, though reads agree: the tap lands on the button at rest")
+    func waitsForAMovingPrompt() async {
+        let result = await Self.run(.accept, on: Self.backend([.prompt(Self.held(2.5)), .prompt(Self.held(2.5)), .prompt(Self.held(2.5)), .prompt(Self.prompt)]))
+        #expect(result.failure == nil)
+        #expect(result.sent == [Self.centre("While using the app")])
+    }
+
+    @Test("frames the device calls moving that stay put for a second are taken as still and answered, never left to time out")
+    func heldFramesAreAnsweredInTheEnd() async throws {
+        let result = await Self.run(.accept, on: Self.backend([.prompt(Self.held(2.5))]))
+        #expect(result.failure == nil)
+        let frame = try #require(Self.held(2.5).buttons.first { $0.label == "While using the app" }).frame
+        #expect(result.sent == [.perform(.tapAt(x: frame.center.x, y: frame.center.y))])
+    }
+
     @Test("a prompt that shows a moment after the first read is still read; none at all is alert_not_shown after the second read")
     func latePrompt() async {
         let late = Self.backend([Self.gone, .prompt(Self.prompt)])

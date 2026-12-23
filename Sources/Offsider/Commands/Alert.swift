@@ -68,6 +68,8 @@ struct AlertCommand: AsyncParsableCommand {
     static let lateWait: TimeInterval = 0.6
     static let settleWait: TimeInterval = 3
     static let settlePoll: Duration = .milliseconds(200)
+    /// How long a prompt the device calls moving may keep the same frames before they count as still: a move ends well within it, and a tree that never lines up with its window must not block every answer.
+    static let heldWait: TimeInterval = 1
     /// How long after the answer an app's next prompt may take to show; a prompt gone for less is not yet "none follows".
     static let followWait: TimeInterval = 1
     static let leavePoll: Duration = .milliseconds(250)
@@ -360,17 +362,24 @@ struct AlertCommand: AsyncParsableCommand {
         }
     }
 
-    /// A prompt slides in, and a button read mid-slide is one row off: answers only a prompt that two reads `settlePoll` apart give the same text and frames, within `settleWait`.
+    /// A prompt slides in, and a button read mid-slide is one row off: answers only a prompt that two reads `settlePoll` apart give the same text and frames, neither moving, within `settleWait`. Frames still called moving after `heldWait` unchanged are taken as still.
     @MainActor
     static func settled(
         _ first: (prompt: AppPrompt, tree: UITree), choice: AppPrompt.Choice, on backend: any AppPromptReading, device: DeviceID, watchdog: DeviceWatchdog, clock: PollClock
     ) async throws -> (prompt: AppPrompt, tree: UITree) {
         var read = first
         let started = clock.now()
+        var unchangedSince = started
         while true {
             try await clock.sleep(settlePoll)
             let again = try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: first.prompt.app, on: device) }
-            if again.prompt == read.prompt { return again }
+            var held = again.prompt
+            held.moving = read.prompt.moving
+            if held != read.prompt {
+                unchangedSince = clock.now()
+            } else if !again.prompt.moving && !read.prompt.moving || clock.now() - unchangedSince >= heldWait {
+                return again
+            }
             read = again
             guard clock.now() - started < settleWait else { break }
         }

@@ -35,8 +35,10 @@ public struct AppPrompt: Equatable, Sendable {
     public var source: String?
     /// Changes when another window takes the prompt's place.
     public var token: String
+    /// The system is still moving the prompt's window, so the frames may be where the move began: Android's tree holds them there until it ends.
+    public var moving: Bool
 
-    public init(app: String, title: String, message: String? = nil, buttons: [Button], frame: UIFrame, source: String? = nil, token: String = "") {
+    public init(app: String, title: String, message: String? = nil, buttons: [Button], frame: UIFrame, source: String? = nil, token: String = "", moving: Bool = false) {
         self.app = app
         self.title = title
         self.message = message
@@ -44,6 +46,7 @@ public struct AppPrompt: Equatable, Sendable {
         self.frame = frame
         self.source = source
         self.token = token
+        self.moving = moving
     }
 
     /// What `alert` was asked to do with the prompt.
