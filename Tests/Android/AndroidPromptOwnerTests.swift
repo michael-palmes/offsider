@@ -125,6 +125,7 @@ struct AndroidPromptOwnerTests {
         #expect(!owner.isMoving(root: UIFrame(x: 10.67, y: 289.5, width: 390.1, height: 300), scale: scale))
         #expect(owner.isMoving(root: UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38), scale: scale))
         #expect(!owner.isMoving(root: nil, scale: scale))
+        #expect(!owner.isMoving(root: UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38), scale: nil))
         #expect(!AndroidPromptOwner(component: owner.component, token: owner.token).isMoving(root: UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38), scale: scale))
         var animating = owner
         animating.windowMoving = true

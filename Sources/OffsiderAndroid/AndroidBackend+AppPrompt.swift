@@ -14,7 +14,7 @@ extension AndroidBackend: AppPromptReading {
                 ? AppPromptRefusal.unreadable(why: "none of its buttons carries a permission button id")
                 : AppPromptRefusal.notShown(front: nil)
         }
-        let scale = owner.windowFrame == nil ? 1 : try await geometry(for: serial).scale
+        let scale = owner.windowFrame == nil ? nil : try? await geometry(for: serial).scale
         prompt.moving = owner.isMoving(root: tree.roots.first?.frame, scale: scale)
         return (prompt, tree)
     }

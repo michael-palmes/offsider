@@ -52,10 +52,10 @@ struct AndroidPromptOwner: Equatable, Sendable {
 
     private static let resumedPrefixes = ["topResumedActivity", "mResumedActivity", "ResumedActivity"]
 
-    /// Whether the tree may still show the window where a move began: an animation is in flight, or the tree's `root`, in points, sits off the laid-out frame. Size aside, as a move only shifts it.
-    func isMoving(root: UIFrame?, scale: Double) -> Bool {
+    /// Whether the tree may still show the window where a move began: an animation is in flight, or the tree's `root`, in points at `scale`, sits off the laid-out frame. Size aside, as a move only shifts it.
+    func isMoving(root: UIFrame?, scale: Double?) -> Bool {
         if windowMoving { return true }
-        guard let windowFrame, let root else { return false }
+        guard let windowFrame, let root, let scale else { return false }
         let laidOut = AndroidTreeMapping.dp(windowFrame, scale: scale)
         return abs(root.x - laidOut.x) > Self.layoutSlack || abs(root.y - laidOut.y) > Self.layoutSlack
     }
