@@ -3,7 +3,7 @@ import Foundation
 import OffsiderCore
 import Testing
 
-/// An evidence run on a real device: three captures numbered 001 to 003 with three manifest lines. Runs use an explicit
+/// An evidence run on a real device: three captures numbered 0001 to 0003 with three manifest lines. Runs use an explicit
 /// `OFFSIDER_RUN` folder, since a test's parent processes are not a stable session.
 enum RunE2E {
     struct Summary: Decodable {
@@ -49,8 +49,8 @@ enum RunE2E {
         #expect(summary.files == 3 && summary.failures == 0 && summary.unrecorded.isEmpty)
         let names = try FileManager.default.contentsOfDirectory(atPath: folder).filter { $0.first?.isNumber == true }.sorted()
         #expect(names.count == 3)
-        #expect(names.map { String($0.prefix(4)) } == ["001-", "002-", "003-"])
-        #expect(names.allSatisfy { $0.range(of: #"^\d{3}-(screenshot|logs)-\d{2}\.\d{2}\.\d{2}\.(png|log)$"#, options: .regularExpression) != nil }, "\(names)")
+        #expect(names.map { String($0.prefix(5)) } == ["0001-", "0002-", "0003-"])
+        #expect(names.allSatisfy { $0.range(of: #"^\d{4}-(screenshot|logs)-\d{2}\.\d{2}\.\d{2}\.(png|log)$"#, options: .regularExpression) != nil }, "\(names)")
         let manifest = try String(contentsOfFile: folder + "/manifest.ndjson", encoding: .utf8)
         #expect(manifest.split(separator: "\n").count == 3)
         try? FileManager.default.removeItem(atPath: folder)
