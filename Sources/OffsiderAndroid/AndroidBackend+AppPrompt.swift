@@ -6,14 +6,16 @@ extension AndroidBackend: AppPromptReading {
         let serial = id.rawValue
         try requirePromptDevice(serial)
         try await prepare()
-        let owner = try await promptOwner(of: app, on: serial)
+        let owner = try await promptOwner(of: app, on: serial, readingWindow: true)
         let tree = try await accessibilityTree(for: id)
-        guard let prompt = AndroidPermissionPrompt.read(tree, app: app, token: owner.token) else {
+        guard var prompt = AndroidPermissionPrompt.read(tree, app: app, token: owner.token) else {
             // The dialog left between the two reads, or this build lays it out with ids Offsider does not know.
             throw AndroidPermissionPrompt.isDialog(tree)
                 ? AppPromptRefusal.unreadable(why: "none of its buttons carries a permission button id")
                 : AppPromptRefusal.notShown(front: nil)
         }
+        let scale = owner.windowFrame == nil ? nil : try? await geometry(for: serial).scale
+        prompt.motion = owner.motion(root: tree.roots.first?.frame, scale: scale)
         return (prompt, tree)
     }
 
@@ -22,12 +24,13 @@ extension AndroidBackend: AppPromptReading {
         return (try? await promptOwner(of: prompt.app, on: id.rawValue))?.token == prompt.token
     }
 
-    /// The resumed activity when it is the permission dialog `app` raised; throws what is in front otherwise. The app's uid is read once per command.
-    private func promptOwner(of app: String, on serial: String) async throws -> AndroidPromptOwner {
+    /// The resumed activity when it is the permission dialog `app` raised; throws what is in front otherwise. The app's uid is read once per command; `readingWindow` adds its window's frame and animations in the same round trip.
+    private func promptOwner(of app: String, on serial: String, readingWindow: Bool = false) async throws -> AndroidPromptOwner {
         let package = try ExpoDevClient.validate(appID: app)
         let key = "\(serial) \(package)"
-        let script = appUIDs[key] == nil ? AndroidPromptOwner.readScript(app: package) : AndroidPromptOwner.ownerScript
-        let result = try await requireClient().shell(script, on: serial, timeout: .seconds(5), label: "dumpsys activity activities")
+        let owner = appUIDs[key] == nil ? AndroidPromptOwner.readScript(app: package) : AndroidPromptOwner.ownerScript
+        let script = readingWindow ? AndroidPromptOwner.windowScript + "; " + owner : owner
+        let result = try await requireClient().shell(script, on: serial, timeout: .seconds(5), label: readingWindow ? "dumpsys window visible-apps; dumpsys activity activities" : "dumpsys activity activities")
         let read = AndroidPromptOwner.parse(result.stdoutText)
         if let uid = read.appUID { appUIDs[key] = uid }
         guard let owner = read.owner else { throw AppPromptRefusal.notShown(front: nil) }
