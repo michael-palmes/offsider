@@ -112,7 +112,7 @@ struct ReactNativeStackCoverTests {
         let report = try #require(try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any], "\(output)")
         let skipped = try #require(report["skippedBeneath"] as? [String: Int], "\(output)")
 
-        #expect(skipped == ["id": platform == .android ? 1 : 0], "\(output)")
+        #expect(skipped == ["rules": platform == .android ? 1 : 0], "\(output)")
     }
 }
 
