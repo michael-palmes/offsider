@@ -28,6 +28,17 @@ struct GlobalOptionTests {
         #expect(split.rest == ["app", "launch", "--arg", "--timings", "--extra", "--lease", "--arg"])
     }
 
+    @Test("replacing a global option's value changes that value alone, in either form and wherever it stands", arguments: [
+        (["tap", "--session-idle", "900", "--id", "900"], ["tap", "--session-idle", "60", "--id", "900"]),
+        (["--session-idle=900", "--lease", "900", "devices"], ["--session-idle=60", "--lease", "900", "devices"]),
+        (["app", "launch", "--arg", "--session-idle", "--session-idle", "900"], ["app", "launch", "--arg", "--session-idle", "--session-idle", "60"]),
+        (["type", "--", "--session-idle", "900"], ["type", "--", "--session-idle", "900"]),
+        (["tap", "--session-idle", "--timings"], ["tap", "--session-idle", "--timings"]),
+    ] as [([String], [String])])
+    func replacing(line: [String], replaced: [String]) {
+        #expect(GlobalArguments.replacing("--session-idle", with: "60", in: line) == replaced)
+    }
+
     @Test("a valued option with no value keeps nothing that is not its own", arguments: [
         (["tap", "--lease"], ["--lease"], ["tap"]),
         (["tap", "--lease", "--deadline", "5"], ["--lease", "--deadline", "5"], ["tap"]),
