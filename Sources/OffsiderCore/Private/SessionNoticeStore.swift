@@ -63,8 +63,12 @@ public enum SessionNoticeAudience {
 }
 
 extension DeviceAllowance {
-    /// The physical device banner as `--json` carries it on every command, as `physicalDevice`: one compact object.
-    public func bannerJSON(managed: Bool, wholeDevice: Bool) -> String {
+    /// The physical device banner as `--json` carries it on every command, as `physicalDevice`; its name is the device's own.
+    public func bannerMember(managed: Bool, wholeDevice: Bool) -> JSONEnvelope.Member {
+        JSONEnvelope.Member("physicalDevice", json: bannerJSON(managed: managed, wholeDevice: wholeDevice), untrusted: name.isEmpty ? [] : ["physicalDevice.name"])
+    }
+
+    func bannerJSON(managed: Bool, wholeDevice: Bool) -> String {
         OrderedJSON.object([
             ("platform", .string(platform.rawValue)),
             ("name", .string(name)),
