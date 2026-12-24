@@ -318,7 +318,7 @@ struct BatchCompactTests {
         let line = try #require(fixture.manifest().first)
         #expect(fixture.manifest().count == 1)
         #expect(line.command == "batch" && line.step == 1 && line.reason == "device_unresponsive" && line.masked == 1 && line.args == nil)
-        #expect(line.line == "assert --id state --has-value <redacted> --screenshot-on-fail", "no read said the field is not a password's")
+        #expect(line.line == "assert --id state --has-value <redacted> --screenshot-on-fail")
         let picture = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: fixture.folder() + "/" + (line.file ?? ""))))
         #expect(ScreenshotMaskTests.point(picture, 100, 120) == ScreenshotMaskTests.black, "the email is readable")
     }
@@ -352,19 +352,6 @@ struct BatchCompactTests {
         #expect(!(captured.out + captured.err).contains("horse"))
         let written = try #require(FileManager.default.enumerator(atPath: fixture.root)).compactMap { FileManager.default.contents(atPath: fixture.root + "/\($0)") }
         #expect(written.count > 2 && written.allSatisfy { $0.range(of: Data("horse".utf8)) == nil })
-    }
-
-    @Test("a stopped step's line hides every form of its --has-value text", arguments: [
-        ("assert --id pin --has-value 'a b' --json", "assert --id pin --has-value <redacted> --json"),
-        ("assert --has-value=a --id pin", "assert --has-value=<redacted> --id pin"),
-        ("assert --has-value a b --id pin", "assert --has-value <redacted> --id pin"),
-        ("assert --has-value -a --id pin", "assert --has-value <redacted> --id pin"),
-        ("assert --id pin --has-value 'a b", "assert <unparsed>"),
-        ("wait --id  pin --gone", "wait --id  pin --gone"),
-    ])
-    func stoppedLine(line: String, shown: String) {
-        let tokens = try? ShellTokenizer.tokenize(line)
-        #expect(BatchStepRedaction.redactedLine(line, tokens: tokens, stopped: true) == shown)
     }
 
     @Test("with --json --compact, the failure screenshot is in the one object")

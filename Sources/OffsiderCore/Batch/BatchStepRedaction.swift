@@ -10,20 +10,18 @@ public enum BatchStepRedaction {
     public static let valueOptions: Set<String> = ["--file", "--verify-timeout", "--verify-id", "--retries", "--into-id", "--into-label", "--into-label-contains", "--require-focus-id", "--nth", "--app", "--device", "--wait-lock"]
 
     /// A `type` line with its text as `<N characters>` and every option kept; other lines with their mask and grep selectors as `<N characters>`.
-    /// With `stopped`, for a step that ended in an error, the `--has-value` text is the marker too: the field may hold a password.
-    public static func redactedLine(_ line: String, tokens: [String]?, stopped: Bool = false) -> String {
+    public static func redactedLine(_ line: String, tokens: [String]?) -> String {
         guard let tokens else {
             if isTypeLine(line) { return "type <unparsed>" }
             if isKeySequenceLine(line) { return "key-sequence <unparsed>" }
-            guard SelectorRedaction.mentionsSelector(line) || (stopped && line.contains(checkedOption)) else { return line }
+            guard SelectorRedaction.mentionsSelector(line) else { return line }
             let kind = line.prefix { !$0.isWhitespace }
             let named = !kind.isEmpty && kind.allSatisfy { $0.isASCII && ($0.isLetter || $0 == "-") }
             return (named ? "\(kind) " : "") + "<unparsed>"
         }
         if tokens.first == "key-sequence" { return redactedKeySequence(tokens).joined(separator: " ") }
         guard tokens.first == "type" else {
-            let selectors = SelectorRedaction.redacted(tokens)
-            let redacted = stopped ? hidingCheckedText(selectors) : selectors
+            let redacted = SelectorRedaction.redacted(tokens)
             return redacted == tokens ? line : redacted.joined(separator: " ")
         }
         var output = ["type"]
@@ -44,27 +42,6 @@ public enum BatchStepRedaction {
             output[countIndex] = characterCount(text.joined(separator: " "))
         }
         return output.joined(separator: " ")
-    }
-
-    private static let checkedOption = "--has-value"
-
-    /// The tokens with what follows `--has-value` as one marker, up to the next option, so words left unquoted go too.
-    private static func hidingCheckedText(_ tokens: [String]) -> [String] {
-        var output: [String] = []
-        var hidden: Int?
-        for token in tokens {
-            if let count = hidden, count == 0 || !token.hasPrefix("-") {
-                if count == 0 { output.append(marker) }
-                hidden = count + 1
-            } else if token.hasPrefix(checkedOption + "=") {
-                output.append(checkedOption + "=" + marker)
-                hidden = 1
-            } else {
-                output.append(token)
-                hidden = token == checkedOption ? 0 : nil
-            }
-        }
-        return output
     }
 
     /// The step with its keycodes as `<N keys>`, in `--keycodes 4,5` and `--keycodes=4,5` forms.
