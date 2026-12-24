@@ -312,7 +312,7 @@ struct AppManagementCommandTests {
     @Test("rules can allow each new command once, none of Offsider's own rules catches them, and --print-rules lists them")
     func allowOnceRules() {
         #expect(AgentPermissionRules.allowOnceClaude == [
-            "Bash(offsider app install*)", "Bash(offsider app uninstall*)", "Bash(offsider app prefs*)", "Bash(offsider app broadcast*)", "Bash(offsider airplane*)",
+            "Bash(offsider app install*)", "Bash(offsider app uninstall*)", "Bash(offsider app clear*)", "Bash(offsider app prefs*)", "Bash(offsider app broadcast*)", "Bash(offsider airplane*)",
         ])
         for rule in AgentPermissionRules.rules {
             #expect(!rule.claude.hasPrefix("offsider app") && !rule.claude.hasPrefix("offsider airplane"), "\(rule.claude)")
@@ -320,5 +320,15 @@ struct AppManagementCommandTests {
         let printed = AgentPermissionRules.printedJSON()
         #expect(printed.contains("allowOnce") && printed.contains("offsider app prefs*"))
         #expect(AgentPermissionRules.allowOnceCodex.allSatisfy { $0.contains(#"decision="allow""#) })
+    }
+
+    @Test("every app command is either one the rules can allow once or known to need none")
+    func everyAppCommandIsSorted() {
+        let needNone: Set<String> = ["info", "launch", "stop", "open"]
+        let names = AppCommand.configuration.subcommands.compactMap { $0.configuration.commandName }
+        let allowed = Set(names.filter { AgentPermissionRules.allowOnceClaude.contains("Bash(offsider app \($0)*)") })
+        #expect(names.count == AppCommand.configuration.subcommands.count)
+        #expect(allowed.isDisjoint(with: needNone))
+        #expect(Set(names) == allowed.union(needNone))
     }
 }

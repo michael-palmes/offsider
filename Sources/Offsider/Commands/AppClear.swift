@@ -8,11 +8,9 @@ struct AppClearCommand: AsyncParsableCommand {
         abstract: "Clear an Android app's data, so its next launch is a first launch.",
         discussion: """
         Deletes the app's data and caches and stops it (`pm clear`), keeping the app installed, so a run reaches a \
-        true first launch. Android emulators and test devices only: a phone in personal use is refused before anything \
-        is sent, and so is a copy an app store installed (Google Play, Galaxy Store, the Amazon Appstore or AppGallery), \
-        on any device. An app with app guard rules (`offsider guard status`) asks a person at the Mac first, and under \
-        OFFSIDER_UNATTENDED exits with person_required. Not on iOS: on a simulator, `app uninstall` then `app install` \
-        starts it fresh.
+        true first launch. Android emulators and test devices only, where it clears any app without asking, whatever \
+        installed it and whether or not it has app guard rules; a phone in personal use is refused before anything is \
+        sent. The device's sign-in record for the app goes too, so `credential status` shows nobody signed in. Not on iOS: on a simulator, `app uninstall` then `app install` starts it fresh.
 
         Example:
           offsider app clear --app com.example.app --device emulator-5554
@@ -44,17 +42,17 @@ struct AppClearCommand: AsyncParsableCommand {
     }
 }
 
-/// `app clear`: Android's `pm clear` on an emulator or a test device, never over an app store's copy.
+/// `app clear`: Android's `pm clear` on an emulator or a test device, for any app and without asking.
 enum AppDataClear {
     /// Before routing, so iOS is refused without starting its stack.
     static func requireAndroid(_ id: String, app: String?) throws {
-        let named = app ?? "<bundle-id>"
         switch DeviceIDClassifier.classify(id) {
         case .iosSimulator:
-            let uninstall = "offsider app uninstall --app \(named) --device \(id)"
+            let named = app.flatMap { try? ExpoDevClient.validate(appID: $0) }
+            let uninstall = "offsider app uninstall --app \(named ?? "<bundle-id>") --device \(id)"
             throw CLIError(
                 errorDescription: "app clear is Android only. Nothing was sent. On a simulator, `\(uninstall)`, then `offsider app install <App.app> --device \(id)`, starts the app fresh.",
-                reason: .notSupported, hint: uninstall
+                reason: .notSupported, hint: named == nil ? nil : uninstall
             )
         case .iosDevice:
             throw CLIError(errorDescription: "app clear is Android only, and never runs on an iPhone or iPad. Nothing was sent.", reason: .notSupported)
@@ -63,22 +61,16 @@ enum AppDataClear {
         }
     }
 
-    /// Reads who installed the copy first and clears only when no app store did; a device that cannot say is left as it was.
     @MainActor
-    static func clear(_ app: String, route: DeviceRouter.Route) async throws -> AppClear {
+    static func clear(_ app: String, route: DeviceRouter.Route, tracker: SignInTracker = .live()) async throws -> AppClear {
         guard let clearer = route.backend as? any AppDataClearing else {
             throw CLIError(errorDescription: "app clear is Android only, and \(route.device.rawValue) is not an Android device. Nothing was sent.", reason: .notSupported)
         }
         (route.backend as? any AppTargetSelecting)?.selectApp(app, on: route.device)
         try await route.backend.prepare()
         let id = try await route.backend.requireBootedDevice(route.device).id
-        if let store = try await AppReinstall.store(of: app, on: id, backend: route.backend) {
-            throw AppLifecycleError(
-                .failed,
-                "\(app) on \(id.rawValue) came from \(store), so its data may be someone's own, and Offsider will not clear it. Nothing was cleared. Install a debug or test build of \(app), then clear that."
-            )
-        }
-        try await AppGuard.checkClear(app, device: id)
-        return try await clearer.clearAppData(app, on: id)
+        let result = try await clearer.clearAppData(app, on: id)
+        tracker.dataCleared(app: result.app, deviceID: id.rawValue)
+        return result
     }
 }
