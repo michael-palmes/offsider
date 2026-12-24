@@ -51,7 +51,7 @@ extension AndroidBackend {
         do {
             try requireDrivableWindow(owner, title: focus.title, on: serial)
         } catch let error as AndroidError {
-            throw await namingShade(error, focus: focus, on: serial)
+            throw await namingWindow(error, focus: focus, on: serial)
         }
     }
 
@@ -60,12 +60,11 @@ extension AndroidBackend {
         !DeviceID(rawValue: serial, platform: .android).isPhysicalAndroidDevice || appScopes[serial]?.wholeDevice == true
     }
 
-    /// The shade's own refusal in place of `refusal` when System UI's panel has focus on an unlocked screen; the lock screen shares that window, so the keyguard is read too.
-    private func namingShade(_ refusal: AndroidError, focus known: AndroidWindowFocus? = nil, on serial: String) async -> AndroidError {
+    /// `refusal`, or the one naming the way past the window with focus: System UI's shade, or Android's saved-password sheet. The window's owner decides, so neither is read as the other; the lock screen shares the shade's window, so the keyguard is read too.
+    private func namingWindow(_ refusal: AndroidError, focus: AndroidWindowFocus?, tree: UITree? = nil, on serial: String) async -> AndroidError {
         guard refusal.kind == .otherAppInFront else { return refusal }
-        var focus = known
-        if focus == nil { focus = try? await windowFocus(serial) }
-        guard let focus, focus.isShade, let reading = try? await awakeState(on: DeviceID(rawValue: serial, platform: .android)), reading.isUsable else { return refusal }
+        guard let focus, focus.isShade else { return await passwordSheetRefusal(serial, focus: focus, tree: tree) ?? refusal }
+        guard let reading = try? await awakeState(on: DeviceID(rawValue: serial, platform: .android)), reading.isUsable else { return refusal }
         return .shadeOpen(serial, wakeCloses: closesShade(serial))
     }
 
@@ -94,7 +93,7 @@ extension AndroidBackend {
         do {
             try requireDrivableWindow(owner, title: focus.title, on: serial)
         } catch let error as AndroidError {
-            throw await namingShade(error, focus: focus, on: serial)
+            throw await namingWindow(error, focus: focus, on: serial)
         }
     }
 
@@ -162,8 +161,10 @@ extension AndroidBackend {
         } else {
             do {
                 try requireDrivableWindows(tree, on: serial)
-            } catch let error as AndroidError where packages.contains(AndroidWindowFocus.systemUI) {
-                throw await namingShade(error, on: serial)
+            } catch let error as AndroidError where error.kind == .otherAppInFront {
+                var focus: AndroidWindowFocus?
+                if packages.contains(AndroidWindowFocus.systemUI) { focus = try? await windowFocus(serial) }
+                throw await namingWindow(error, focus: focus, tree: tree, on: serial)
             }
             window = packages.lazy.compactMap { self.provenPrompt(serial, package: $0) }.first
         }
@@ -184,7 +185,7 @@ extension AndroidBackend {
                 do {
                     try requireDrivable(owner, on: serial)
                 } catch let error as AndroidError {
-                    throw await namingShade(error, focus: focus, on: serial)
+                    throw await namingWindow(error, focus: focus, on: serial)
                 }
                 window = provenPrompt(serial, package: owner)
             }
@@ -293,6 +294,38 @@ extension AndroidBackend {
         scope.target = package
         appScopes[serial] = scope
         return true
+    }
+}
+
+extension AndroidBackend: SystemWindowOwnerReading {
+    public func appBeneathSystemWindow(on id: DeviceID) async throws -> String? {
+        try await prepare()
+        guard let focus = try await windowFocus(id.rawValue) else { return nil }
+        return Self.appBeneath(focus)
+    }
+
+    /// The one focused app beneath a window system_server owns and focuses, such as the autofill sheet.
+    nonisolated static func appBeneath(_ focus: AndroidWindowFocus) -> String? {
+        let apps = Set(focus.focusedApps)
+        guard focus.owner == AndroidWindowFocus.systemOwner, apps.count == 1, let app = apps.first, app != AndroidWindowFocus.systemOwner else { return nil }
+        return app
+    }
+
+    /// On a test device held to one app, Android's saved-password sheet over that app, named with the command that declines it; nil for any other window. Read only on the way to a refusal, never shown.
+    func passwordSheetRefusal(_ serial: String, focus known: AndroidWindowFocus? = nil, tree: UITree? = nil) async -> AndroidError? {
+        guard let scope = appScopes[serial], scope.wholeDevice, let target = scope.target else { return nil }
+        let focus: AndroidWindowFocus?
+        if let known { focus = known } else { focus = try? await windowFocus(serial) }
+        guard let focus, Self.appBeneath(focus) == target else { return nil }
+        let screen: UITree?
+        if let tree { screen = tree } else { screen = try? await readTree(DeviceID(rawValue: serial, platform: .android), point: nil, recording: false) }
+        guard let screen, SavePrompts.fillDialog(in: screen, beneath: target) != nil else { return nil }
+        let deny = "offsider alert deny --app \(target) --device \(serial)"
+        return AndroidError(
+            .otherAppInFront,
+            "Android's saved-password sheet is over \(target) on \(serial) and holds the focus, so Offsider did nothing. Decline it with `\(deny)`, which taps its no button, never Continue or a saved login.",
+            hint: deny
+        )
     }
 }
 

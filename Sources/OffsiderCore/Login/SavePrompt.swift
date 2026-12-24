@@ -119,16 +119,15 @@ public enum SavePrompts {
     static let systemPackages: Set<String> = ["android", "com.android.systemui"]
 
     /// Android's autofill sheet offering a saved password over an app's window, its header drawn by the autofill service (Google's, say): the system's own ids in a window android owns. Its decline is the system's no button; a saved login, Continue and a decline that lasts are never offered.
-    public static func fillDialog(in tree: UITree) -> SavePrompt? {
+    /// The app beneath is a window the tree lists; or `beneath`, the one app the window manager says holds the focus under the sheet, as when the sheet takes the focus and a read walks it alone, and then the tree lists no other app.
+    public static func fillDialog(in tree: UITree, beneath app: String? = nil) -> SavePrompt? {
         guard tree.platform == .android else { return nil }
         for (index, root) in tree.roots.enumerated() {
             let all = root.flattened()
             guard all.contains(where: isFillDialogNode) else { continue }
-            let beneath = tree.roots.enumerated().contains { other in
-                other.offset != index && other.element.role != .keyboard
-                    && other.element.flattened().contains { package(of: $0).map { !systemPackages.contains($0) } ?? false }
-            }
-            guard beneath else { return nil }
+            let others = tree.roots.enumerated().filter { $0.offset != index && $0.element.role != .keyboard }
+            let apps = Set(others.flatMap { $0.element.flattened().compactMap(package(of:)) }).subtracting(systemPackages)
+            guard app.map({ apps.isSubset(of: [$0]) }) ?? !apps.isEmpty else { return nil }
             let no = all.first { resourceID(of: $0) == fillDeclineID && package(of: $0) == "android" }
             let decline = no.flatMap { node in node.enabled != false && node.normalizedLabel.map { !isLasting($0) } != false && node.frame != nil ? node : nil }
             let list = all.first { resourceID(of: $0) == fillListID }?.frame
@@ -148,6 +147,11 @@ public enum SavePrompts {
     /// One of the autofill sheet's own nodes: a system id in a window android owns.
     public static func isFillDialogNode(_ node: UINode) -> Bool {
         resourceID(of: node)?.hasPrefix(fillDialogPrefix) == true && package(of: node) == "android"
+    }
+
+    /// True while any of the autofill sheet's own nodes is on screen, whatever is beneath it.
+    public static func holdsFillDialog(_ tree: UITree) -> Bool {
+        tree.platform == .android && tree.roots.contains { $0.flattened().contains(where: isFillDialogNode) }
     }
 
     static let playServices = "com.google.android.gms"
