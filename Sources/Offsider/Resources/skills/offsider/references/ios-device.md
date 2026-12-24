@@ -107,7 +107,7 @@ A refusal only the user's hands can clear carries `error.ask` (an `Ask:` line wi
 | `usbmux_unavailable` | 9 | Ask the user to unplug and replug the cable |
 | `profile_expired` | 1 | The runner's profile expired and Xcode could not renew it here: the user signs in to Xcode (Settings > Accounts) and runs the hint's `runner build` in their own terminal; after `0xe8008011`, run it yourself first |
 | `runner_build_failed` | 1 | Read the build log the hint names; a hint of `runner build --register-device` or `devices add ... --runner-prefix` is for the user to run |
-| `runner_unavailable` | 1 | When the message says the input may have landed or the field may hold part of the text, check the screen before resending. Otherwise nothing was sent; a `screenshot` shows any system prompt to answer (on a test device, run the read the message names); else retry once, then run `doctor` |
+| `runner_unavailable` | 1 | When the message says the input may have landed or the field may hold part of the text, check the screen before resending. Otherwise that request sent nothing, though a `slider`, `wake` or `sleep` may already have worked and is safe to repeat; a `screenshot` shows any system prompt to answer (on a test device, run the read the message names); else retry once, then run `doctor` |
 | `hid_broker_failed` | 1 | Nothing was sent; retry once, then `session stop` and retry |
 | `input_outcome_unknown` | 1 | Check the screen before resending |
 
