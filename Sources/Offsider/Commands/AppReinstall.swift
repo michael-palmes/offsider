@@ -30,7 +30,7 @@ enum AppReinstall {
     @MainActor
     static func requireTestDevice(
         _ route: DeviceRouter.Route, action: String = "--reinstall", why: String = "deletes an app's data", otherwise: String = " Run the same command without --reinstall.",
-        gate: DevicePolicyGate = .current
+        hint: String = "offsider devices status", ask: String? = nil, gate: DevicePolicyGate = .current
     ) throws {
         guard let allowance = route.allowance else { return }
         let policy = gate.policy()
@@ -41,7 +41,7 @@ enum AppReinstall {
         }
         throw CLIError(
             errorDescription: "\(device) is in personal use, not a test device, and \(action) \(why), so it runs only on an emulator or a test device. Nothing was sent.\(otherwise)",
-            reason: .notSupported, hint: "offsider devices status"
+            reason: .notSupported, hint: hint, ask: ask
         )
     }
 

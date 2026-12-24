@@ -103,12 +103,13 @@ extension IOSBackend: ExpoDevClientOpening {
         _ = try await ProcessCapture.run(executable: "/usr/bin/xcrun", arguments: ExpoDevClient.iosTerminateArguments(udid: id.rawValue, bundleID: bundleID), timeout: 15)
     }
 
-    func openURL(_ url: String, appID: String, on id: DeviceID) async throws {
+    func openURL(_ url: String, appID: String, on id: DeviceID) async throws -> Bool? {
         let result = try await ProcessCapture.run(executable: "/usr/bin/xcrun", arguments: ExpoDevClient.iosOpenURLArguments(udid: id.rawValue, url: url), timeout: 30)
         guard result.status == 0 else {
             let line = result.stderr.split(whereSeparator: \.isNewline).first.map(String.init) ?? "exit status \(result.status)"
             throw ExpoDevClientError(.writeFailed, "Could not open the dev client link on simulator \(id.rawValue): \(line)")
         }
+        return nil
     }
 }
 

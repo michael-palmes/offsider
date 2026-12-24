@@ -13,7 +13,9 @@ public protocol ExpoDevClientOpening: DeviceBackend {
     func devClientSchemes(_ appID: String, on id: DeviceID) async throws -> [String]
     /// The host the device reaches Metro on: loopback, or the emulator's alias for the Mac.
     func metroHost(port: Int, on id: DeviceID) async throws -> String
-    func openURL(_ url: String, appID: String, on id: DeviceID) async throws
+    /// Returns, on Android, whether the screen was on with no lock screen over the app as the link was sent; nil where it was not read, as on iOS, or could not be.
+    @discardableResult
+    func openURL(_ url: String, appID: String, on id: DeviceID) async throws -> Bool?
     /// Stops the app, as `rn prepare` does, so the next link opens it fresh; an app that is not running is no error.
     func stopApp(_ appID: String, on id: DeviceID) async throws
 }

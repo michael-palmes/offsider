@@ -448,9 +448,11 @@ struct RNOpenCommandTests {
         var error: any Error = CLIError(errorDescription: "The tree read failed.", reason: .treeReadFailed)
         var failures = Int.max
         private(set) var failed = 0
+        var onFailure: (() -> Void)?
 
         override func accessibilityTree(for id: DeviceID, point: UIPoint?) async throws -> UITree {
             guard failed >= failures else {
+                onFailure?()
                 failed += 1
                 throw error
             }
@@ -513,12 +515,12 @@ struct RNOpenCommandTests {
         #expect(seconds <= 11)
     }
 
-    @Test("no window on a locked screen, or with the home screen in front, stays no_window")
+    @Test("no window on a screen that locked after the link, or with the home screen in front, stays no_window")
     func noWindowWithoutAHungApp() async throws {
         let locked = FailingReads(platform: .android, trees: [])
         locked.error = Self.noWindow
         locked.foregrounds = [Self.hung]
-        locked.awake = AwakeReading(screen: .on, lockScreen: .secure)
+        locked.onFailure = { [unowned locked] in locked.awake = AwakeReading(screen: .on, lockScreen: .swipe, credential: "none") }
         let (lockedResult, _) = try await Self.run(["--timeout", "600"], on: locked, device: Self.emulator)
         #expect(lockedResult.failure?.reason == .noWindow)
 

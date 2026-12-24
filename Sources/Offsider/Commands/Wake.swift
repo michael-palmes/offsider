@@ -44,12 +44,16 @@ struct Wake: AsyncParsableCommand {
     var deviceOption: DeviceOption
 
     func validate() throws {
-        guard unlock else { return }
-        switch DeviceIDClassifier.classify(deviceOption.id) {
+        if unlock { try Self.requireUnlockable(deviceOption.id) }
+    }
+
+    /// Refuses `--unlock` for a device Offsider types no code on.
+    static func requireUnlockable(_ id: String) throws {
+        switch DeviceIDClassifier.classify(id) {
         case .iosDevice:
             throw ValidationError("--unlock is Android only: Offsider never types an iPhone or iPad passcode. Unlock it by hand.")
         case .iosSimulator:
-            throw ValidationError("--unlock is Android only: a simulator has no passcode to type. Leave out --unlock: `offsider wake --device \(deviceOption.id)` clears its lock screen.")
+            throw ValidationError("--unlock is Android only: a simulator has no passcode to type. Leave out --unlock: `offsider wake --device \(id)` clears its lock screen.")
         default:
             break
         }
@@ -76,10 +80,9 @@ struct Wake: AsyncParsableCommand {
             guard let backend = route.backend as? any AwakeControlling else {
                 throw CLIError(errorDescription: "wake is not available for \(booted.id.rawValue).", reason: .notSupported)
             }
-            let whole = route.allowance.map { DevicePolicyGate.current.policy().drivesWhole($0) } ?? !route.device.isPhysicalAndroidDevice
             return try await Self.result(
                 unlock: unlock, json: json, booted: booted,
-                backend: backend, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger(), confirm: Self.unlockConsent(whole: whole)
+                backend: backend, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger(), confirm: Self.unlockConsent(whole: route.isWhole)
             )
         }
         DevicePersonView.emit(result.text, json: json, person: result.person, console: console)
@@ -179,7 +182,7 @@ struct Wake: AsyncParsableCommand {
         }
     }
 
-    /// The agent's text or JSON, and what a person sees.
+    /// The agent's text or JSON, what a person sees, and what was sent. `command` is the one running, for a refusal to name.
     @MainActor
     static func result(
         unlock: Bool,
@@ -188,9 +191,10 @@ struct Wake: AsyncParsableCommand {
         backend: any AwakeControlling,
         store: any UnlockCodeStoring,
         ledger: UnlockAttemptLedger,
+        command: String = "wake",
         confirm: (String) async throws -> Void = { _ in },
         recordingLive: (DeviceLockKey) -> Bool = { RecordingMarker.isLive($0) }
-    ) async throws -> (text: String, person: [Block]) {
+    ) async throws -> (text: String, person: [Block], sent: [String]) {
         let device = booted.id
         let serial = device.rawValue
         let outcome = try await backend.wake(on: device)
@@ -214,7 +218,7 @@ struct Wake: AsyncParsableCommand {
                 )
             }
             let attempt = try await enterSavedCode(
-                current, on: device, name: name, key: unlockKey, backend: backend, store: store, ledger: ledger, confirm: confirm, recordingLive: recordingLive
+                current, on: device, name: name, key: unlockKey, backend: backend, store: store, ledger: ledger, command: command, confirm: confirm, recordingLive: recordingLive
             )
             current = attempt.reading
             if attempt.typed { sent.append("code") }
@@ -230,9 +234,10 @@ struct Wake: AsyncParsableCommand {
             }
             throw CLIError(errorDescription: "The lock screen of \(name) stayed up after `wm dismiss-keyguard`. Swipe it away on the device.", reason: .deviceLocked)
         }
-        if let unlockKey { ledger.clearUnfinished(unlockKey) }
+        // A lock screen beneath an alarm or a call proves nothing about the code, so its marker stays.
+        if let unlockKey, current.coveredLock == .hidden { ledger.clearUnfinished(unlockKey) }
         let result = WakeOutcome(previous: outcome.previous, current: current, sent: sent)
-        return (json ? DeviceStateReport.wake(result, on: device) : line(result, name: name), DevicePersonView.wake(result))
+        return (json ? DeviceStateReport.wake(result, on: device) : line(result, name: name), DevicePersonView.wake(result), sent)
     }
 
     /// One attempt: marked `started` before the first key and `rejected` when the lock screen stays up, so no later command types it again; an untyped one is never marked.
@@ -245,13 +250,14 @@ struct Wake: AsyncParsableCommand {
         backend: any AwakeControlling,
         store: any UnlockCodeStoring,
         ledger: UnlockAttemptLedger,
+        command: String = "wake",
         confirm: (String) async throws -> Void = { _ in },
         recordingLive: (DeviceLockKey) -> Bool = { RecordingMarker.isLive($0) }
     ) async throws -> UnlockAttempt {
         func locked(_ message: String, hint: String? = nil, ask: String? = nil) -> CLIError {
             CLIError(errorDescription: message, reason: .deviceLocked, hint: hint, ask: ask)
         }
-        try RecordingMarker.refuseTyping("its unlock code", command: "wake", on: device, name: name, recordingLive: recordingLive)
+        try RecordingMarker.refuseTyping("its unlock code", command: command, on: device, name: name, recordingLive: recordingLive)
         guard let key else {
             throw locked("Offsider could not read the AVD name of \(name), which its saved code is kept under. Unlock it on the device.")
         }

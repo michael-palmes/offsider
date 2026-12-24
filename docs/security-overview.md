@@ -46,7 +46,7 @@ What goes on each path, and the file that enforces it: [SECURITY.md, Network](..
 | Let a saved login reach phones, or link it to another app | No | Yes | `offsider credential join --device <ID> < /dev/null` exits 1, `person_required` |
 | Turn off the password mask, read the raw tree, or read unredacted logs or unmasked video | No | Yes | `OFFSIDER_OUTPUT=agent offsider screenshot --device <ID> --no-mask-secure --output a.png < /dev/null` exits 1, `person_required` |
 | Save an Android unlock code | No | Yes | `offsider unlock-code set` needs a terminal |
-| Type a saved unlock code | On an emulator or a test device | On any other phone, Touch ID each time | `offsider wake --unlock --device <ID>` |
+| Type a saved unlock code | On an emulator or a test device | On any other phone, Touch ID each time | `offsider wake --unlock --device <ID>`, or `--unlock` on `app launch`, `app open` and `rn open` (refused on any other phone) |
 | Register a device with your Apple team | No | Yes, in `devices add` with a team chosen, or `runner build --register-device` | `offsider runner build --device <UDID> --register-device < /dev/null` exits 1, `person_required` |
 | Pair a device, tap Trust, type a passcode or connect over Wi-Fi | Never | Never | Offsider does none of these, for anyone |
 
