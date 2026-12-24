@@ -53,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The text given to `--has-value` or `--value`, which can be a password checked against a field, no longer shows in a batch step's line (its output, `--json` and an evidence run's manifest) or in the step a refusal leaves for a person: the line reads `<redacted>`, and the person's step is named in plain words. A `slider`'s `--value`, a percentage, still shows.
 - `screenshot` no longer warns that a simulator's display may be frozen after an app is stopped and launched again onto the same screen: the tree it compares now counts only the text on screen and where it sits, to the point, so ids, roles, containers and order a relaunch builds afresh are no change.
 - `biometric match` on an iOS simulator no longer reports success while the system's Face ID or Touch ID sheet stays up: it reads the screen once after sending and, only while the sheet is still up, once more at 2 s, and exits 5 `not_verified` naming `offsider app launch --restart --app <id> --device <udid>` for the app that asked.
 - No hint names `describe-ui --json`, which exits 64 without `--find`: the agent hook's answer to a raw `uiautomator dump` names `offsider describe-ui --compact --device <serial>`, and `describe-ui --raw-source`'s refusals name `offsider describe-ui --device <id>` with the device filled in. The hook's answer to a raw `input text` names `offsider type <text>`, not the `--text` option `type` never had. A unit test runs every command the hook suggests through the parser.

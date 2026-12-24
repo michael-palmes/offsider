@@ -74,7 +74,7 @@ final class EvidenceRecorder {
     }
 
     nonisolated static func recordedArguments(_ arguments: [String], of command: String) -> [String]? {
-        Unattended.typedTextCommands.contains(command) ? nil : SelectorRedaction.redacted(arguments).map { LogRedactor.redact($0).text }
+        Unattended.typedTextCommands.contains(command) ? nil : SelectorRedaction.redacted(arguments, of: command).map { LogRedactor.redact($0).text }
     }
 
     /// The run `device`'s captures record into, found once per device; a run that cannot be read is an error, never no run, so no capture drops its masks.

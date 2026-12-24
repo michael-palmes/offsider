@@ -74,6 +74,60 @@ struct FailureScreenshotTests {
         #expect(lines.last?.args == ["--id", "save", "--verify", "--screenshot-on-fail"])
     }
 
+    @Test("text checked against a password field is nowhere in the run, whether the check is refused or finds nothing", arguments: ["assert", "wait"], [["--id", "pin-field", "--has-value"], ["--value"]])
+    func checkedTextStaysOut(command: String, selector: [String]) async throws {
+        let secret = "fig-2468-heron"
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        let field = FakeUI.node(.secureTextField, id: "pin-field", label: "PIN", value: secret, frame: FakeUI.frame(16, 100, 200, 40))
+        let route = DeviceRouter.Route(backend: try RunTests.screenshotBackend([field]), device: RunTests.device)
+        let options = ["--screenshot-on-fail", "--device", RunTests.device.rawValue]
+        let arguments = selector + [secret] + options
+        FailureScreenshot.taken = false
+        defer {
+            FailureScreenshot.taken = false
+            ErrorReporter.failureScreenshot = nil
+        }
+
+        await #expect(throws: (any Error).self) {
+            try await fixture.command(EvidenceRecorder.bound(to: command, arguments: arguments, environment: fixture.environment())) {
+                let console = AgentOutputTests.agentConsole(ConsoleCapture())
+                if command == "assert" {
+                    let check = try Assert.parse(arguments)
+                    let outcome = try await FailureScreenshot.onThrow(true, on: route) { try await check.evaluate(on: route, logger: OffsiderLogger()) }
+                    try await check.show(outcome, on: route, console: console)
+                } else {
+                    let check = try Wait.parse(arguments + ["--timeout", "0"])
+                    let outcome = try await FailureScreenshot.onThrow(true, on: route) { try await check.evaluate(on: route, logger: OffsiderLogger()) }
+                    try await check.show(outcome, on: route, console: console)
+                }
+            }
+        }
+
+        let line = try #require(fixture.manifest().first)
+        #expect(fixture.manifest().count == 1 && line.file != nil && line.command == command)
+        #expect(line.reason == (selector.contains("--has-value") ? "secure_field_argument" : "condition_not_met"))
+        #expect(line.args == selector + ["<redacted>"] + options)
+        let files = try FileManager.default.subpathsOfDirectory(atPath: fixture.folder())
+        #expect(files.count > 1)
+        for file in files {
+            let data = FileManager.default.contents(atPath: fixture.folder() + "/" + file) ?? Data()
+            #expect(data.range(of: Data(secret.utf8)) == nil, "\(file) holds the text")
+        }
+    }
+
+    @Test("a manifest line, a batch line and a step for a person withhold checked text alike; a slider's percentage stays")
+    func checkedTextWithheldEverywhere() {
+        #expect(EvidenceRecorder.recordedArguments(["--id", "pin", "--has-value", "1234"], of: "assert") == ["--id", "pin", "--has-value", "<redacted>"])
+        #expect(EvidenceRecorder.recordedArguments(["--value=1234", "--verify"], of: "tap") == ["--value=<redacted>", "--verify"])
+        #expect(EvidenceRecorder.recordedArguments(["--id", "volume", "--value", "60"], of: "slider") == ["--id", "volume", "--value", "60"])
+        #expect(BatchStepRedaction.redactedLine("wait --id pin --has-value 1234", tokens: ["wait", "--id", "pin", "--has-value", "1234"]) == "wait --id pin --has-value <redacted>")
+        #expect(BatchStepRedaction.redactedLine("assert --id pin --has-value '1234", tokens: nil) == "assert <unparsed>")
+        #expect(BatchStepRedaction.redactedLine("slider --id volume --value 60", tokens: ["slider", "--id", "volume", "--value", "60"]) == "slider --id volume --value 60")
+        #expect(Unattended.$arguments.withValue({ ["assert", "--id", "pin", "--has-value", "1234"] }) { Unattended.currentCommand() } == nil)
+        #expect(Unattended.$arguments.withValue({ ["slider", "--id", "volume", "--value", "60"] }) { Unattended.currentCommand() } == "offsider slider --id volume --value 60")
+    }
+
     @Test("a run that cannot be read withholds the capture, never saving one without its masks")
     func unreadableRunWithholds() async throws {
         let fixture = try RunFixture()

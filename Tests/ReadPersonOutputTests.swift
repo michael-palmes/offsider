@@ -371,7 +371,7 @@ struct ReadPersonOutputTests {
 
           ✓ 1  tap --id open  <t>
           ✓ 2  wait --id open --timeout 0  <t>
-          ✗ 3  assert --id state --has-value Open  Assertion failed: --id 'state' has …
+          ✗ 3  assert --id state --has-value <redacted>  Assertion failed: --id 'state…
           - 4  describe-ui --summary  not run
 
         ❌  Batch stopped at step 3  2 of 4 steps passed · <t>
