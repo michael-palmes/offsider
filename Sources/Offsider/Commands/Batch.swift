@@ -359,7 +359,7 @@ struct Batch: AsyncParsableCommand {
                 payload = payload.scrubbed { BatchStepRedaction.scrub($0, removing: secrets) }
             }
             // The refused text may be the password, so it gets no capture and no manifest line.
-            if screenshotOnFail, payload.reason != .secureFieldArgument { payload.screenshot = await context.failureScreenshot() }
+            payload.screenshot = screenshotOnFail && payload.reason != .secureFieldArgument ? await context.failureScreenshot() : nil
             failure = .init(error: payload)
         }
         let shownLine = BatchStepRedaction.redactedLine(line, tokens: parsedTokens)
