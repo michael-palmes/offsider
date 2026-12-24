@@ -28,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `run stop --all`, with `--summary` or `--json`, lists every entry of the run.
 - `disk_full`: a screenshot or run file is refused when its disk has under 2 GB free, and a device lock on a full disk says so instead of a raw error.
 - `run status --morning` (and `--json`): one short screen per run for the person who comes back to it, with each step waiting for them in full, devices that left and came back, failures by reason and idle devices, then the command that lists every entry. No typed value or file name reaches it; an ask may name a control's label (masked as it was recorded), so the agent view quotes each ask and `--json` lists them in `untrusted`.
-- A run device that drops off (`device_not_found`, `device_not_wired`, or offline in adb) adds one `device_left` line to its run's manifest, and its next working command adds `device_back`. Nothing new runs in the background, and a command that works only looks for a marker.
+- A run device that drops off (`device_not_found`, `device_not_wired`, or offline in adb) adds one `device_left` line to its run's manifest, and the run's next command that works on it adds `device_back`, always after it, and tried again when it could not be written. Nothing new runs in the background, and a command that works only looks for a marker.
 
 ### Changed
 
