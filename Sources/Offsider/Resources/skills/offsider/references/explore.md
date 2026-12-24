@@ -36,7 +36,7 @@ Five to fifteen calls, then the next charter.
 1. Reach the area by the app's own link when it has one: `app open '<link>' --app <APP_ID> --device <DEVICE_ID>`. Otherwise tap through; for a row below the fold, `gesture scroll-up`, as a raw `swipe` flings past it.
 2. `describe-ui --summary --device <DEVICE_ID>` once, to see the screen.
 3. Act with selectors and `--verify` (`tap --id <id> --verify`, `type --into-id <id> --replace 'text' --verify`): `--verify` prints what changed. After input sent without it, read the change with `describe-ui --diff`.
-4. When a defect is on screen, capture it at once: `screenshot --json --device <DEVICE_ID>`. In a run, `path` is the numbered file, such as `004-screenshot-03.12.40.png`: the capture number is `004`.
+4. When a defect is on screen, capture it at once: `screenshot --json --device <DEVICE_ID>`. In a run, `path` is the numbered file, such as `0004-screenshot-03.12.40.png`: the capture number is `0004`.
 5. End with a note in `charters.md`: the charter's number, its outcome (`found`, `nothing`, `blocked`) and one line on why.
 
 Never send the same failed call more than twice, and never tap to pass time: `wait --id`, `wait --gone` or `wait --settled` (`guide verify`). Password fields refuse text in an argument: fill them with `login --fill password --device <DEVICE_ID>` from a saved test user (`guide login`). With none saved, put a made-up value in a file in a private temporary folder (never the run folder or the repository), use `type --file <path> --into-id <id>`, and delete the file when the hunt ends.
@@ -62,7 +62,7 @@ On `app_crashed` (exit 1 from `wait`, `assert` or `--verify`), record a severity
 Append one JSON object per line to `findings.jsonl` the moment the evidence is captured:
 
 ```json
-{"id":"F1","charter":2,"title":"Name field accepts 300 characters, then Save does nothing","severity":3,"expected":"Save stores the name or says it is too long","actual":"Save stays enabled and nothing changes","steps":["Open Settings","Type 300 characters into Name","Tap Save"],"captures":["004","005"],"proof":"pending"}
+{"id":"F1","charter":2,"title":"Name field accepts 300 characters, then Save does nothing","severity":3,"expected":"Save stores the name or says it is too long","actual":"Save stays enabled and nothing changes","steps":["Open Settings","Type 300 characters into Name","Tap Save"],"captures":["0004","0005"],"proof":"pending"}
 ```
 
 - `steps` start from a fresh launch, at most 20, in words a person can follow.

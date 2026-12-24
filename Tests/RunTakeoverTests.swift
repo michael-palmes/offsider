@@ -59,6 +59,7 @@ struct RunTakeoverTests {
         let started = try RunRegistry.start(fixture.folder(), label: nil, masks: .defaults, explicit: RunMasks(ids: ["iban"]), in: Self.newEnvironment(fixture))
         #expect(started.tookOver && started.continued && !started.unchanged)
         #expect(started.state.next == 2)
+        #expect(RunStart.tookOverLine(path: fixture.folder(), state: started.state).contains("numbering carries on from 0002, "), "the number the next file is named with")
         #expect(started.state.masks == RunMasks(secure: true, emails: true, ids: ["card", "iban"]))
         #expect(started.state.devices == [RunDevice(Self.emulator)])
         #expect(started.state.expires == expires)

@@ -68,7 +68,7 @@ public struct RunTimeline: Equatable, Sendable {
         "\(Self.count(entries.count, "entry", plural: "entries")), \(Self.count(files, "file")), \(Self.count(failures, "failure")), \(unrecorded.count) unrecorded"
     }
 
-    /// `001 14:03:22 screenshot emulator-5554 ok 001-screenshot-14.03.22.png (masked 2)`, or `--- … exit 1 mask_unproven` for a failure without a file.
+    /// `0001 14:03:22 screenshot emulator-5554 ok 0001-screenshot-14.03.22.png (masked 2)`, or `---- … exit 1 mask_unproven` for a failure without a file.
     func line(for entry: RunManifestLine, timeZone: TimeZone) -> String {
         var parts = [entry.n.map(RunFolder.numberText) ?? "----", RunClock.clock(entry.time, separator: ":", timeZone: timeZone)]
         parts.append(entry.step.map { "\(entry.command) step \($0)" } ?? entry.command)
