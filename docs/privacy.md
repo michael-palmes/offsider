@@ -54,11 +54,13 @@ Most of it lives in a private folder, `offsider-<uid>/` in your per-user temp fo
 | The checked copy of an iOS app `app install` is sending (a clone that takes no extra disk on the same APFS volume, else a full copy) | `installs/` | While the install runs; one a killed command left goes within the hour, at the next install | Nothing to do |
 | Leases | `leases/` | Until the lease expires | `offsider lease release --device <ID>` |
 | Which session booted a simulator or emulator with `offsider boot`, and which boot it was | `boots/` | Until the device is shut down with `offsider shutdown` or `session stop --shutdown`, or booted again; one shut down another way leaves its record until then | `offsider shutdown <name>` |
-| Evidence run records | `runs/` | While the run lasts | `offsider run stop` |
+| Evidence run records | `runs/` | While the run lasts, and a day more when its session went away, so a new session can take it over | `offsider run stop` |
 | Sign-in records, never a username or password | `signins/` | Until the next `login` | `offsider credential signed-out` |
 | An Android device's auto-rotate before Offsider turned it | `orientation/` | Until it is turned back | `offsider orientation portrait --device <ID>` |
 | A fold, Metro reverse, airplane mode or screen reader Offsider set on a device | `postures/`, `reverses/`, `airplane/`, `screen-reader/`, `screen-reader-android/` | Until it is undone | `offsider session stop` |
 | The pid of the adb server last found to be yours | `adb/` | Until another server answers | Delete the folder |
+| Which notices an agent session has read, as digests only | `notices/` | Until a later session's first notice, once that session ends | Nothing to do |
+| The simulator boot Offsider last suggested restarting | `reboots/` | Until that simulator reads well again | Delete the folder |
 | A foldable phone's active panel and size | `displays/` | While the phone's state matches | `OFFSIDER_DISPLAY_CACHE=off` stops it |
 | A failed unlock code marker, never the code | `unlock/` | Until the device is unlocked or the code saved again | `offsider unlock-code set` or `offsider unlock-code remove` |
 | Emulator boot logs | `logs/boot-<avd>.log` | Emptied past 5 MB | Delete the file |

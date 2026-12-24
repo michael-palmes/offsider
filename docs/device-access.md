@@ -72,8 +72,8 @@ Or choose "Test device: whole device" under "How will you use it?", then answer 
 
 What it changes:
 
-- Any app may be driven: Safari, Settings, the home screen and the rest. `--app` is optional, and without it commands read and drive what is in front, so a system alert or sheet shows in `describe-ui` and can be tapped. On an Android phone, `--app` and `login` still hold their command to that app, so a saved password never reaches what comes up over it; the one exception is `login` tapping the decline of a save-password prompt or sheet.
-- `app install --reinstall` may remove an app and its data when Android refuses the build, never over an app store's copy.
+- Any app may be driven: Safari, Settings, the home screen and the rest. `--app` is optional, and without it commands read and drive what is in front, so a system alert or sheet shows in `describe-ui` and can be tapped. On an Android phone, `--app` and `login` still hold their command to that app, so a saved password never reaches what comes up over it; the one exception is `login` tapping the decline of a save-password prompt or sheet. `alert` reads and answers only a prompt or sheet over the app it names.
+- `app install --reinstall` may remove an app and its data when Android refuses the build, never over an app store's copy, and `app clear` may delete any app's data.
 - There is no front-app check, so commands skip that round trip, and `logs` on an Android phone may read the whole log. On an iPhone or iPad a tap by coordinates, a swipe or keys reach whatever is in front, a system prompt included, even with `--app`, while a read or a tap by `--id` or `--label` naming `--app` refuses one ([iOS devices](ios-devices.md)).
 - On an iPhone or iPad the screen sleeps when the session goes idle or `session stop` ends it, and the next command wakes it ([Screen sleep and wake](ios-devices.md#screen-sleep-and-wake)).
 - `./test-runner.sh --ios-device` and `--android-phone` accept it in place of a pinned playground.
