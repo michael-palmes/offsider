@@ -23,10 +23,12 @@ final class HelperSession {
     nonisolated static let requestTimeout: Duration = .seconds(5)
     static let quitTimeout: Duration = .milliseconds(500)
     static let exitTimeout: Duration = .seconds(1)
-    /// A read sent once more to a fresh helper waits this long at most, so both tries end inside the 30 s an emulator's read gets.
+    /// A read sent once more to a fresh helper waits this long at most.
     static let resendTimeout: Duration = .seconds(10)
-    /// How long after its first send a read may still be sent once more.
-    static let resendWindow: Duration = .seconds(18)
+    /// Both tries of a read, and the replacement between them, end this long after its first send, inside the 30 s an emulator's read gets.
+    static let resendDeadline: Duration = .seconds(28)
+    /// The least time worth sending a read again for: the helper's 0.5 s wait for a still screen and its 6 s walk.
+    static let resendMinimum: Duration = .milliseconds(6500)
     /// How long a fresh start waits for Android to free the UiAutomation slot of the helper just ended.
     static let slotFreeWait: Duration = .seconds(2)
 
@@ -302,10 +304,16 @@ final class HelperSession {
             throw AndroidError.helperTimedOut(serial, op: request.op, seconds: seconds, mayHaveLanded: !request.isRepeatable)
         }
         try await restart()
-        guard ContinuousClock.now - began <= Self.resendWindow else {
+        guard let left = Self.resendTime(after: ContinuousClock.now - began, limit: timeout) else {
             throw AndroidError.helperTimedOut(serial, op: request.op, seconds: seconds, replaced: true)
         }
-        return min(timeout, Self.resendTimeout)
+        return left
+    }
+
+    /// How long a read first sent `elapsed` ago waits on its second try; nil when a healthy one might not end in time.
+    nonisolated static func resendTime(after elapsed: Duration, limit: Duration) -> Duration? {
+        let left = resendDeadline - elapsed
+        return left >= resendMinimum ? min(limit, resendTimeout, left) : nil
     }
 
     /// Closes a helper that stopped answering and ends its process; a warm one is its broker's to end, before the broker's socket goes.

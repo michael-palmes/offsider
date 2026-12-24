@@ -376,6 +376,21 @@ struct HelperSessionTests {
         await session.close()
     }
 
+    @Test("a slow replacement shortens the second try rather than giving the read up, and both tries still end within 28 s")
+    func resendTime() {
+        #expect(HelperSession.resendTime(after: .milliseconds(15_200), limit: .seconds(15)) == .seconds(10))
+        #expect(HelperSession.resendTime(after: .milliseconds(18_500), limit: .seconds(15)) == .milliseconds(9_500))
+        #expect(HelperSession.resendTime(after: .seconds(21), limit: .seconds(15)) == .seconds(7))
+        #expect(HelperSession.resendTime(after: .seconds(22), limit: .seconds(15)) == nil)
+        #expect(HelperSession.resendTime(after: .seconds(6), limit: .seconds(5)) == .seconds(5))
+    }
+
+    @Test("a read that times out is sent again even when ending its helper and freeing the slot take all the time they may")
+    func replacementLimitsLeaveTimeToResend() {
+        let slowest = HelperSession.dumpTimeout + HelperProcess.timeout + HelperSession.slotFreeWait
+        #expect(HelperSession.resendTime(after: slowest, limit: HelperSession.dumpTimeout) != nil)
+    }
+
     @Test("a pid that no longer runs the helper is never ended, and the read still goes to a fresh helper")
     func reusedPidIsLeftAlone() async throws {
         let device = FakeHelperDevice()
