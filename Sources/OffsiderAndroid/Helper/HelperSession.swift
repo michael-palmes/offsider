@@ -25,7 +25,7 @@ final class HelperSession {
     static let exitTimeout: Duration = .seconds(1)
     /// A read sent once more to a fresh helper waits this long at most.
     static let resendTimeout: Duration = .seconds(10)
-    /// Both tries of a read, and the replacement between them, end this long after its first send, inside the 30 s an emulator's read gets.
+    /// A read's second try ends at most this long after its first send, inside the 30 s `describe-ui` gets on an emulator; nothing here cuts a slow replacement before it.
     static let resendDeadline: Duration = .seconds(28)
     /// The least time worth sending a read again for: the helper's 0.5 s wait for a still screen and its 6 s walk.
     static let resendMinimum: Duration = .milliseconds(6500)
