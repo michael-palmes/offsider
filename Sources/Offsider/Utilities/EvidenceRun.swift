@@ -463,7 +463,8 @@ enum RunRegistry {
             try refuseDevices(device.map { [$0] } ?? [], under: path)
             let folder = RunFolder(path: path)
             guard dir.map({ $0 == path }) ?? true, try folderState(folder) != nil else { return [] }
-            return [try timeline(ending: folder, at: environment.now())]
+            defer { forgetDrops(in: path, environment: environment) }
+            return [try timeline(ending: folder, at: environment.now(), again: "offsider run stop --summary")]
         case .none:
             let records = try sessionRecords(of: environment).filter { record in
                 (dir.map { record.dir == $0 } ?? true) && (device.map { record.deviceList.contains($0) } ?? true)
@@ -481,10 +482,14 @@ enum RunRegistry {
         }
     }
 
-    private static func timeline(ending folder: RunFolder, at now: Date) throws -> RunTimeline {
+    /// Ends the run, then reads its manifest and files through the folder's own descriptor, only when the folder is this user's alone; `again` reads it once fixed.
+    private static func timeline(ending folder: RunFolder, at now: Date, again: String? = nil) throws -> RunTimeline {
         let state = try end(folder, by: "run-stop", at: now)
-        let read = folder.manifestRead()
-        return RunTimeline(dir: folder.path, state: state, entries: read.lines, unrecorded: read.truncated ? [] : folder.unrecorded(given: read.lines), manifestTruncated: read.truncated)
+        let read = folder.privateTimelineRead()
+        return RunTimeline(
+            dir: folder.path, state: state, entries: read.lines, unrecorded: read.unrecorded, manifestTruncated: read.truncated,
+            unreadNote: unreadNote(read.refusal, dir: folder.path, then: again)
+        )
     }
 
     /// `OFFSIDER_RUN` records every device into its folder, so no device can have a run of its own beside it.
@@ -719,13 +724,13 @@ enum RunRegistry {
         )
     }
 
-    /// Why `--morning` read none of a run's manifest, with the fix when there is one, so no one else's file passes for this user's steps.
-    static func unreadNote(_ refusal: RunFolder.ManifestRefusal?, dir: String) -> String? {
+    /// Why `--morning` or `run stop` read none of a run's manifest, with the fix when there is one (and `then`, the command that reads it after), so no one else's file passes for this user's steps.
+    static func unreadNote(_ refusal: RunFolder.ManifestRefusal?, dir: String, then: String? = nil) -> String? {
         switch refusal {
         case nil: return nil
-        case .writableByOthers: return "Other users can write to this folder, so its manifest was not read: run `chmod go-w \(VerifyOutput.shellWord(dir))`."
-        case .link: return "This folder or its manifest is a link, so its manifest was not read: start the run in the real folder."
-        case .notYours: return "This folder or its manifest is not yours alone, so its manifest was not read."
+        case .writableByOthers: return "Other users can write to this folder, so its manifest was not read: run `chmod go-w \(VerifyOutput.shellWord(dir))`\(then.map { ", then `\($0)`" } ?? "")."
+        case .link: return "This folder or its manifest is a link, so its manifest was not read: use the real folder."
+        case .notYours: return "This folder or its manifest is not yours alone, so its manifest was not read: use a folder of your own."
         }
     }
 
