@@ -15,6 +15,13 @@ public protocol AppPromptAnswering: AppPromptReading {
     func answer(_ prompt: AppPrompt, with button: AppPrompt.Button, on id: DeviceID) async throws
 }
 
+/// A backend that can name the app beneath a system window that holds the focus, from the system's own focus records, for a read that walked that window alone.
+@MainActor
+public protocol SystemWindowOwnerReading: AnyObject {
+    /// The one app the window manager counts as focused while a window the system itself owns has input focus; nil when an app's own window has it, or not exactly one app is focused.
+    func appBeneathSystemWindow(on id: DeviceID) async throws -> String?
+}
+
 /// A backend that holds a device's reads to one named app, and can prove a permission prompt in front belongs to that app.
 @MainActor
 public protocol AppPromptCapturing: AnyObject {

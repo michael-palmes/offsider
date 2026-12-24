@@ -10,17 +10,22 @@ public struct RunTimeline: Equatable, Sendable {
     public let manifestTruncated: Bool
     /// How many of the latest entries and unrecorded files to list; nil lists them all (`--all`).
     public var recent: Int?
+    /// Why the folder was not read, as it is not this user's alone, with the fix; nil when it was.
+    public let unreadNote: String?
 
     /// `run stop --summary` lists this many of the latest entries unless `--all`, so a night's run does not flood an agent's context.
     public static let recentDefault = 20
 
-    public init(dir: String, state: RunState, entries: [RunManifestLine], unrecorded: [String], manifestTruncated: Bool = false, recent: Int? = nil) {
+    public init(
+        dir: String, state: RunState, entries: [RunManifestLine], unrecorded: [String], manifestTruncated: Bool = false, recent: Int? = nil, unreadNote: String? = nil
+    ) {
         self.dir = dir
         self.state = state
-        self.entries = entries
-        self.unrecorded = unrecorded
-        self.manifestTruncated = manifestTruncated
+        self.entries = unreadNote == nil ? entries : []
+        self.unrecorded = unreadNote == nil ? unrecorded : []
+        self.manifestTruncated = unreadNote == nil && manifestTruncated
         self.recent = recent
+        self.unreadNote = unreadNote
     }
 
     public var files: Int { entries.filter { $0.file != nil }.count }
@@ -50,6 +55,7 @@ public struct RunTimeline: Equatable, Sendable {
         let name = state.label.map { "Run \"\($0)\"" } ?? "Run"
         var lines = ["\(name) in \(dir)\(RunDevice.phrase(state.devices)), \(RunClock.clock(state.startedAt, separator: ":", timeZone: timeZone)) to \(RunClock.clock(end, separator: ":", timeZone: timeZone)) (\(RunClock.duration(from: state.startedAt, to: end)))"]
         lines.append(countsLine)
+        if let unreadNote { lines.append(unreadNote) }
         if let omitted { lines.append(omitted) }
         lines += shownEntries.map { line(for: $0, timeZone: timeZone) }
         lines += shownUnrecorded.map { "\(RunFolder.numberPart(of: $0)) unrecorded \($0)" }
@@ -111,9 +117,12 @@ public struct RunTimeline: Equatable, Sendable {
         }
     }
 
-    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated"}`; `entries` and `unrecorded` hold the latest `recent`.
+    /// An entry's batch line and arguments may name a control from the screen, and an alert's prompt and button and a person step's ask are the device's words.
+    static let untrustedPaths = UntrustedPaths.under("entries[]", ["line", "args[]", "prompt", "button", "ask"])
+
+    /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated","sharedFolder","untrusted":[…]}`; `entries` and `unrecorded` hold the latest `recent`.
     public func jsonLine(timeZone: TimeZone = .current) -> String {
-        OrderedJSON.object([
+        UntrustedPaths.marked(.object([
             ("version", .integer(1)),
             ("dir", .string(dir)),
             ("label", .optional(state.label, OrderedJSON.string)),
@@ -127,7 +136,8 @@ public struct RunTimeline: Equatable, Sendable {
             ("unrecorded", .array(shownUnrecorded.map(OrderedJSON.string))),
             ("unrecordedTotal", .integer(unrecorded.count)),
             ("manifestTruncated", .bool(manifestTruncated)),
-        ]).rendered(compact: true)
+            ("sharedFolder", .bool(unreadNote != nil)),
+        ]), Self.untrustedPaths).rendered(compact: true)
     }
 
     public static func count(_ value: Int, _ singular: String, plural: String? = nil) -> String {

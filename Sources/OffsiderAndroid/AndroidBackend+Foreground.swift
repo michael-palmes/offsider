@@ -48,7 +48,11 @@ extension AndroidBackend {
     private func requireInputFocus(_ serial: String) async throws {
         let focus = try await host.timing.measure(.foregroundRecheck) { try await windowFocus(serial) }
         guard let focus, let owner = focus.owner, try await !isKeyboard(focus, on: serial) else { return }
-        try requireDrivableWindow(owner, title: focus.title, on: serial)
+        do {
+            try requireDrivableWindow(owner, title: focus.title, on: serial)
+        } catch let error as AndroidError where error.kind == .otherAppInFront {
+            throw await passwordSheetRefusal(serial, focus: focus) ?? error
+        }
     }
 
     /// The permission dialog's refusal, naming what the app requests and lacks from its own state, never the dialog's words; one `dumpsys package`, only on this path.
@@ -73,7 +77,11 @@ extension AndroidBackend {
         systemWindowChecks[serial] = nil
         let focus = try await host.timing.measure(.foregroundRecheck) { try await windowFocus(serial) }
         guard let focus, let owner = focus.owner, !focus.focusedApps.contains(owner), try await !isKeyboard(focus, on: serial) else { return }
-        try requireDrivableWindow(owner, title: focus.title, on: serial)
+        do {
+            try requireDrivableWindow(owner, title: focus.title, on: serial)
+        } catch let error as AndroidError where error.kind == .otherAppInFront {
+            throw await passwordSheetRefusal(serial, focus: focus) ?? error
+        }
     }
 
     /// `dumpsys window`'s focus; nil when no window has it.
@@ -138,7 +146,11 @@ extension AndroidBackend {
             try requireSystemWindowPermitted(on: serial)
             window = try readableSystemWindow(try await windowFocus(serial), alongside: packages.filter { $0 != AndroidWindowFocus.systemOwner }, title: title, on: serial)
         } else {
-            try requireDrivableWindows(tree, on: serial)
+            do {
+                try requireDrivableWindows(tree, on: serial)
+            } catch let error as AndroidError where error.kind == .otherAppInFront {
+                throw await passwordSheetRefusal(serial, tree: tree) ?? error
+            }
             window = packages.lazy.compactMap { self.provenPrompt(serial, package: $0) }.first
         }
         systemWindowChecks[serial] = (ContinuousClock.now, window)
@@ -263,6 +275,38 @@ extension AndroidBackend {
         scope.target = package
         appScopes[serial] = scope
         return true
+    }
+}
+
+extension AndroidBackend: SystemWindowOwnerReading {
+    public func appBeneathSystemWindow(on id: DeviceID) async throws -> String? {
+        try await prepare()
+        guard let focus = try await windowFocus(id.rawValue) else { return nil }
+        return Self.appBeneath(focus)
+    }
+
+    /// The one focused app beneath a window system_server owns and focuses, such as the autofill sheet.
+    nonisolated static func appBeneath(_ focus: AndroidWindowFocus) -> String? {
+        let apps = Set(focus.focusedApps)
+        guard focus.owner == AndroidWindowFocus.systemOwner, apps.count == 1, let app = apps.first, app != AndroidWindowFocus.systemOwner else { return nil }
+        return app
+    }
+
+    /// On a test device held to one app, Android's saved-password sheet over that app, named with the command that declines it; nil for any other window. Read only on the way to a refusal, never shown.
+    func passwordSheetRefusal(_ serial: String, focus known: AndroidWindowFocus? = nil, tree: UITree? = nil) async -> AndroidError? {
+        guard let scope = appScopes[serial], scope.wholeDevice, let target = scope.target else { return nil }
+        let focus: AndroidWindowFocus?
+        if let known { focus = known } else { focus = try? await windowFocus(serial) }
+        guard let focus, Self.appBeneath(focus) == target else { return nil }
+        let screen: UITree?
+        if let tree { screen = tree } else { screen = try? await readTree(DeviceID(rawValue: serial, platform: .android), point: nil, recording: false) }
+        guard let screen, SavePrompts.fillDialog(in: screen, beneath: target) != nil else { return nil }
+        let deny = "offsider alert deny --app \(target) --device \(serial)"
+        return AndroidError(
+            .otherAppInFront,
+            "Android's saved-password sheet is over \(target) on \(serial) and holds the focus, so Offsider did nothing. Decline it with `\(deny)`, which taps its no button, never Continue or a saved login.",
+            hint: deny
+        )
     }
 }
 

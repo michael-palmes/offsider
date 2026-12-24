@@ -21,7 +21,10 @@ struct WaitCommandTests {
     }
 
     private static func evaluate(_ command: Wait, on backend: FakeDeviceBackend) async throws -> WaitOutcome {
-        try await command.evaluate(on: DeviceRouter.Route(backend: backend, device: device), logger: OffsiderLogger(), clock: ScriptedClock().poll)
+        let fixture = try TreeCacheFixture()
+        return try await fixture.run {
+            try await command.evaluate(on: DeviceRouter.Route(backend: backend, device: device), logger: OffsiderLogger(), clock: ScriptedClock().poll)
+        }
     }
 
     private static func validationMessage(_ arguments: [String]) -> String? {
@@ -442,7 +445,10 @@ struct WaitAnyTests {
 
     static func evaluate(_ arguments: [String], trees: [UITree]) async throws -> (Wait, WaitOutcome) {
         let wait = try Wait.parse(arguments + ["--device", device.rawValue, "--poll-interval", "0.05"])
-        let outcome = try await wait.evaluate(on: DeviceRouter.Route(backend: FakeDeviceBackend(trees: trees), device: device), logger: OffsiderLogger(), clock: ScriptedClock().poll)
+        let fixture = try TreeCacheFixture()
+        let outcome = try await fixture.run {
+            try await wait.evaluate(on: DeviceRouter.Route(backend: FakeDeviceBackend(trees: trees), device: device), logger: OffsiderLogger(), clock: ScriptedClock().poll)
+        }
         return (wait, outcome)
     }
 

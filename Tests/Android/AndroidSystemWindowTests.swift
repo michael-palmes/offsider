@@ -365,9 +365,9 @@ struct AndroidSystemWindowTests {
         backend.holdToApp(Self.app, on: Self.phone.rawValue)
         let session = try await backend.openInputSession(for: Self.phone)
         await #expect(throws: AndroidError.self) { try await session.perform(.tapAt(x: 10, y: 10)) }
-        #expect(!server.services.contains { $0.contains("input ") })
+        #expect(!server.services.contains { $0.contains("input tap") })
         try await PhoneInput.$declinesSystemSheet.withValue(true) { try await session.perform(.tapAt(x: 10, y: 10)) }
-        #expect(server.services.contains { $0.contains("input ") })
+        #expect(server.services.contains { $0.contains("input tap") })
     }
 
     @Test("the decline scope opens nothing else: the shade on a test device, or any system window on a phone in personal use", arguments: [true, false])

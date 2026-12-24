@@ -1234,6 +1234,8 @@ final class LoginScript {
     var declineTaps: [UIPoint] = []
     /// Thrown once by the next ordinary read, as a system window refuses it on a phone held to one app; a read behind the window still sees the screen.
     var nextReadError: (any Error)?
+    /// The app the window manager names beneath a sheet a read walked alone; nil names none.
+    var appBeneathSheet: String?
 
     init(trees: [UITree]) {
         self.trees = trees
@@ -1315,6 +1317,7 @@ final class LoginScript {
             promptBehind: { _ in self.promptUp ? self.prompt : nil },
             declinesPrompts: declinesPrompts,
             readBehindSheet: { self.read() },
+            fillSheet: { tree in SavePrompts.fillDialog(in: tree) ?? self.appBeneathSheet.flatMap { SavePrompts.fillDialog(in: tree, beneath: $0) } },
             declineTap: { point, _ in
                 if self.promptUp, let error = self.tapError { throw error }
                 self.declineTaps.append(point)

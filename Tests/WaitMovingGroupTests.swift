@@ -27,7 +27,10 @@ struct WaitMovingGroupTests {
 
     private static func timedOut(_ trees: [UITree], _ arguments: [String] = []) async throws -> (Wait, WaitOutcome) {
         let wait = try Wait.parse(["--settled", "--ignore-values", "--timeout", "1", "--device", device.rawValue, "--poll-interval", "0.05"] + arguments)
-        let outcome = try await wait.evaluate(on: DeviceRouter.Route(backend: FakeDeviceBackend(trees: trees), device: device), logger: OffsiderLogger(), clock: ScriptedClock().poll)
+        let fixture = try TreeCacheFixture()
+        let outcome = try await fixture.run {
+            try await wait.evaluate(on: DeviceRouter.Route(backend: FakeDeviceBackend(trees: trees), device: device), logger: OffsiderLogger(), clock: ScriptedClock().poll)
+        }
         return (wait, outcome)
     }
 
