@@ -212,6 +212,7 @@ struct Screenshot: AsyncParsableCommand {
     ) async throws -> ScreenshotReport {
         var report = try await capture(request, on: route, masks: masks, plain: plain, tree: treeSource)
         report.captureSource = (route.backend as? any CaptureSourceReporting)?.captureSource(for: route.device)
+        report.unnamed = output == nil && report.path != nil
         return report
     }
 
@@ -356,11 +357,13 @@ struct Screenshot: AsyncParsableCommand {
         let rendered = try ScreenCapture.render(capture, request: request)
 
         var path: String?
+        var keptOneDay = false
         if output != nil || (compare == nil && token == nil) {
             let moved = output == nil ? try Self.unnamedFolder() : nil
             let target = try ScreenCapture.outputURL(path: output ?? moved, prefix: ScreenCapture.defaultPrefix(for: booted.id), deviceName: booted.name, format: request.format)
             let url = try ScreenCapture.write(try rendered.encoded(as: request.format), to: target)
             path = url.path
+            keptOneDay = moved != nil
             Self.saved(url.path, width: rendered.image.width, height: rendered.image.height)
             if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
@@ -382,6 +385,7 @@ struct Screenshot: AsyncParsableCommand {
         guard let compare, let baseline else {
             var report = rendered.report(path: path, format: request.format, capture: capture, masks: masked)
             report.runFile = runFile
+            report.keptOneDay = keptOneDay
             report.treeReadMs = treeReadMs
             report.captureMs = captureMs
             report.systemWindow = systemWindow
@@ -459,11 +463,13 @@ struct Screenshot: AsyncParsableCommand {
         token: EvidenceRecorder.Token?, recorder: EvidenceRecorder
     ) throws -> ScreenshotReport {
         var path: String?
+        var keptOneDay = false
         if output != nil || token == nil {
             let moved = output == nil ? try Self.unnamedFolder() : nil
             let target = try ScreenCapture.outputURL(path: output ?? moved, prefix: ScreenCapture.defaultPrefix(for: booted.id), deviceName: booted.name, format: .png)
             let url = try ScreenCapture.write(png, to: target)
             path = url.path
+            keptOneDay = moved != nil
             Self.saved(url.path, width: size.width, height: size.height)
             if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
@@ -478,6 +484,7 @@ struct Screenshot: AsyncParsableCommand {
         }
         var report = ScreenshotReport(path: path, width: size.width, height: size.height, pixelsPerPoint: nil, region: nil, orientation: nil, upright: true, format: .png)
         report.runFile = runFile
+        report.keptOneDay = keptOneDay
         return report
     }
 

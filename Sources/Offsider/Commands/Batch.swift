@@ -39,9 +39,10 @@ struct Batch: AsyncParsableCommand {
         Human text goes to stderr.
 
         With --compact, a batch that passes prints one line (ok 6 steps, changed, saved shot.png; changed when \
-        every checked selector tap changed the screen, saved naming the last screenshot step's file), and one that \
-        fails prints only the step that stopped it: its number, reason, message, hint and any --screenshot-on-fail \
-        capture, and whether input was sent. With --json too that is one object: \
+        every checked selector tap changed the screen, saved naming the last screenshot step's file, with (kept 1 day) \
+        when it is in Offsider's private folder), and one that fails prints only the step that stopped it: its number, \
+        reason, message, hint, the last capture no --output named and any --screenshot-on-fail capture, and whether \
+        input was sent. With --json too that is one object: \
         {"ok":true,"steps":6,"changed":true,"path":...} or {"ok":false,"steps":6,"step":3,"exitCode":2,"dispatched":...,"error":{...}}. \
         Read steps print nothing, so --compact takes no describe-ui step and no --continue-on-error.
 
@@ -288,6 +289,12 @@ struct Batch: AsyncParsableCommand {
         if output.json, !output.compact {
             output.write(BatchStepRecord.summaryLine(ok: failed.isEmpty, elapsed: elapsed, steps: stepLines.count, failed: failed.count, dispatched: dispatched) + "\n")
         }
+        if output.compact, let stopped = failed.first, let failure = stopped.failure {
+            throw compactFailure(BatchCompactReport.Failure(
+                step: stopped.step, steps: stepLines.count, error: failure.error, dispatched: dispatched,
+                saved: .last(in: records, unnamed: true), screenshotKeptOneDay: context.failureScreenshotKeptOneDay
+            ), output: output)
+        }
         try finish(failed, continueOnError: continueOnError, dispatched: dispatched, output: output, steps: stepLines.count, ran: records.count, elapsed: elapsed)
         if output.compact {
             let report = BatchCompactReport(steps: stepLines.count, records: records)
@@ -366,23 +373,25 @@ struct Batch: AsyncParsableCommand {
         return (record, sendsInput ? DispatchTracker.current.state : .no, readResult)
     }
 
+    /// Writes `--json --compact`'s one object, and returns the error whose line and exit code end the command.
+    @MainActor
+    private static func compactFailure(_ report: BatchCompactReport.Failure, output: BatchOutput) -> ReportedFailure {
+        if output.json { output.write(report.jsonLine + "\n") }
+        let error = report.error
+        let message = output.json ? "step \(report.step) of \(report.steps) failed" : report.message
+        return ReportedFailure(
+            underlying: CLIError(errorDescription: message, reason: error.reason, hint: error.hint, ask: error.ask, asksPerson: error.ask != nil),
+            exitCode: error.exitCode
+        )
+    }
+
     /// The code of the first step that failed to run; else exit 5 when only conditions were not met.
     @MainActor
     private static func finish(
         _ failed: [BatchStepRecord], continueOnError: Bool, dispatched: DispatchState, output: BatchOutput, steps: Int, ran: Int, elapsed: TimeInterval
     ) throws {
         let failures = failed.compactMap { record in record.failure.map { (record, $0) } }
-        guard let (first, firstFailure) = failures.first else { return }
-        if output.compact {
-            let report = BatchCompactReport.Failure(step: first.step, steps: steps, error: firstFailure.error, dispatched: dispatched)
-            if output.json { output.write(report.jsonLine + "\n") }
-            let error = firstFailure.error
-            let message = output.json ? "step \(first.step) of \(steps) failed" : report.message
-            throw ReportedFailure(
-                underlying: CLIError(errorDescription: message, reason: error.reason, hint: error.hint, ask: error.ask, asksPerson: error.ask != nil),
-                exitCode: error.exitCode
-            )
-        }
+        guard !failures.isEmpty else { return }
 
         let text: String
         if continueOnError {

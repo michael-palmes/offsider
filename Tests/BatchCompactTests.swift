@@ -242,7 +242,7 @@ struct BatchCompactTests {
         #expect(!captured.err.contains("Screenshot saved to"))
     }
 
-    @Test("in a git checkout, compact output leaves out the note on where a capture went, passing or failing")
+    @Test("in a git checkout, compact output says in a few words that the capture lasts a day, not the long note, passing or failing")
     func destinationNoteLeftOut() async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -254,6 +254,7 @@ struct BatchCompactTests {
             try await Self.run(["tap --id open", "screenshot"], on: backend, captured: passing)
         }
         #expect(passing.out.hasPrefix("ok 2 steps, changed, saved \(directory.path)/"))
+        #expect(passing.out.hasSuffix(".png (kept 1 day)\n"))
         #expect(passing.err.isEmpty)
 
         let failing = Captured()
@@ -263,9 +264,36 @@ struct BatchCompactTests {
                 try await Self.run(["screenshot", "assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: failing)
             }
         }
-        let payload = try #require(try failing.object()["error"] as? [String: Any])
-        #expect((payload["screenshot"] as? String)?.hasPrefix(directory.path) == true)
+        let object = try failing.object()
+        let payload = try #require(object["error"] as? [String: Any])
+        let screenshot = try #require(payload["screenshot"] as? String)
+        let earlier = try #require(object["path"] as? String)
+        #expect(screenshot.hasPrefix(directory.path) && earlier.hasPrefix(directory.path) && earlier != screenshot)
+        #expect(object["kept"] as? String == "1 day")
         #expect(failing.err.isEmpty)
+    }
+
+    @Test("a batch that fails names the last capture it chose the file for, never one --output named")
+    func failureNamesUnnamedCapture() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let image = try Self.png()
+        let named = directory.appendingPathComponent("named.png").path
+        let failure = { (steps: [String]) async throws -> String in
+            let backend = FakeDeviceBackend(trees: [Self.closed], screenshots: [image, image], screen: Self.screen)
+            let error = await #expect(throws: ReportedFailure.self) {
+                try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                    try await Self.run(steps + ["tap --id Missing"], on: backend, captured: Captured())
+                }
+            }
+            return try #require(error).userFacingDescription
+        }
+
+        let both = try await failure(["screenshot", "screenshot --output '\(named)'"])
+        let saved = try #require(both.split(separator: "\n").first { $0.hasPrefix("Saved: ") })
+        #expect(saved.hasPrefix("Saved: \(directory.path)/") && saved.hasSuffix(".png (kept 1 day)") && !saved.contains("named.png"))
+        #expect(FileManager.default.fileExists(atPath: String(saved.dropFirst("Saved: ".count).dropLast(" (kept 1 day)".count))))
+        #expect(try await !failure(["screenshot --output '\(named)'"]).contains("Saved: "))
     }
 
     @Test("compact output keeps every other note, such as a mask that painted nothing, passing or failing")
@@ -373,8 +401,23 @@ struct BatchCompactReportTests {
         }
         let records = [Self.record(1, kind: "screenshot", detail: .screenshot(report("a.png"))), Self.record(2, kind: "screenshot", detail: .screenshot(report("b\u{1B}[2J.png")))]
         let compact = BatchCompactReport(steps: 2, records: records)
-        #expect(compact.path == "b\u{1B}[2J.png")
-        #expect(!compact.line.contains("\u{1B}"))
+        #expect(compact.saved == .init(path: "b\u{1B}[2J.png", keptOneDay: false))
+        #expect(!compact.line.contains("\u{1B}") && !compact.line.contains("kept"))
+        #expect(!compact.jsonLine.contains("kept"))
+    }
+
+    @Test("a capture that lasts a day says so in the object too, and a failure's covers its screenshot alone")
+    func keptOneDay() {
+        var report = ScreenshotReport(path: "a.png", width: 1, height: 1, pixelsPerPoint: nil, region: nil, orientation: nil, upright: true, format: nil)
+        report.unnamed = true
+        report.keptOneDay = true
+        #expect(BatchCompactReport(steps: 1, records: [Self.record(1, kind: "screenshot", detail: .screenshot(report))]).jsonLine
+            == #"{"ok":true,"steps":1,"path":"a.png","kept":"1 day"}"#)
+        var payload = ErrorPayload(reason: .conditionNotMet, message: "Timed out")
+        payload.screenshot = "fail.png"
+        let failure = BatchCompactReport.Failure(step: 1, steps: 2, error: payload, dispatched: .no, screenshotKeptOneDay: true)
+        #expect(failure.jsonLine.contains(#""dispatched":"no","kept":"1 day","error":{"#))
+        #expect(failure.message.hasSuffix("\nScreenshot: fail.png (kept 1 day)"))
     }
 
     @Test("a failure names an ask and a screenshot when it has them, and lists the app's text as untrusted")

@@ -82,6 +82,10 @@ public struct ScreenshotReport: Equatable, Sendable {
     public var path: String?
     /// The copy in the evidence run's folder, when a run is active.
     public var runFile: String?
+    /// True when no `--output` named the file at `path`, so only a report can say where it is.
+    public var unnamed = false
+    /// True when `path` is in the private `captures/` folder, which deletes files over a day old.
+    public var keptOneDay = false
     public var width: Int
     public var height: Int
     public var pixelsPerPoint: Double?

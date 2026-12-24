@@ -107,6 +107,7 @@ extension BatchContext {
             guard case .screenshot(let report) = shot.detail, let path = report.path else { return result }
             CommandScope.current.audit.noteFailureScreenshot()
             result.screenshot = path
+            failureScreenshotKeptOneDay = report.keptOneDay
         } catch {
             let reason = TerminalText.line(OffsiderCommand.message(for: error), cap: TerminalText.maxErrorCharacters)
             Console.current.notice(.warning("No failure screenshot: \(reason)", agent: "No failure screenshot was saved: \(reason)"))
