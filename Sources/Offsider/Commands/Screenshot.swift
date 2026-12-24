@@ -156,7 +156,7 @@ struct Screenshot: AsyncParsableCommand {
             // The bound also covers a --wait-lock wait, since an Android mask's tree read takes the device's lock.
             return try await watchdog.guardingRead(of: route.device, extra: DeviceClaims.current.longestWait) {
                 try await PhoneRead.$overSystemWindow.withValue(true) {
-                    try await shot.take(request, on: route, masks: masks, plain: !json)
+                    try await shot.take(request, on: route, masks: masks, plain: !json, recover: true)
                 }
             }
         }
@@ -182,8 +182,8 @@ struct Screenshot: AsyncParsableCommand {
 
     /// Standalone: a tree mask reads one fresh tree; without one, no tree is read. `plain` allows writing the device's PNG as it came.
     @MainActor
-    func take(_ request: ScreenshotRequest, on route: DeviceRouter.Route, masks: MaskPlan, plain: Bool = false) async throws -> ScreenshotReport {
-        try await take(request, on: route, masks: masks, plain: plain) {
+    func take(_ request: ScreenshotRequest, on route: DeviceRouter.Route, masks: MaskPlan, plain: Bool = false, recover: Bool = false) async throws -> ScreenshotReport {
+        try await take(request, on: route, masks: masks, plain: plain, recover: recover) {
             guard let reader = route.backend as? any MaskTreeReading else {
                 return try await route.backend.readingWithGaps(on: route.device) { try await route.backend.accessibilityTree(for: route.device) }
             }
@@ -209,9 +209,10 @@ struct Screenshot: AsyncParsableCommand {
         on route: DeviceRouter.Route,
         masks: MaskPlan,
         plain: Bool = false,
+        recover: Bool = false,
         tree treeSource: @MainActor () async throws -> UITree
     ) async throws -> ScreenshotReport {
-        var report = try await capture(request, on: route, masks: masks, plain: plain, tree: treeSource)
+        var report = try await capture(request, on: route, masks: masks, plain: plain, recover: recover, tree: treeSource)
         report.captureSource = (route.backend as? any CaptureSourceReporting)?.captureSource(for: route.device)
         report.unnamed = output == nil && report.path != nil
         return report
@@ -223,6 +224,7 @@ struct Screenshot: AsyncParsableCommand {
         on route: DeviceRouter.Route,
         masks requested: MaskPlan,
         plain: Bool,
+        recover: Bool,
         tree treeSource: @MainActor () async throws -> UITree
     ) async throws -> ScreenshotReport {
         let backend = route.backend
@@ -292,7 +294,17 @@ struct Screenshot: AsyncParsableCommand {
             capture = try await ScreenCapture.capture(backend, device: booted.id)
         }
         let captureMs = Self.milliseconds(since: captureStarted)
-        if let tree, selected == nil { FrozenDisplay.check(capture, tree: tree, device: booted.id) }
+        var recovered: String?
+        if let read = tree, selected == nil, shownWidget == nil {
+            let fresh = await FrozenDisplay.screen(capture, tree: read, device: booted.id, restart: recover ? FrozenDisplay.restart(on: backend, device: booted.id) : nil) {
+                let tree = try await treeSource()
+                return FrozenDisplay.Recovered(capture: try await ScreenCapture.capture(backend, device: booted.id), tree: tree)
+            }
+            if let fresh {
+                (capture, tree, recovered) = (fresh.capture, fresh.tree, "display")
+                recorder.update(token) { $0.recovered = "display" }
+            }
+        }
         let systemWindow = shownWidget == nil ? Self.namedSystemWindow(on: backend, device: booted.id, quiet: prompt != nil) : nil
         var masked: ScreenCapture.MaskResult?
         if !masks.isEmpty {
@@ -391,6 +403,7 @@ struct Screenshot: AsyncParsableCommand {
             report.captureMs = captureMs
             report.systemWindow = systemWindow
             report.widget = shownWidget?.report
+            report.recovered = recovered
             return report
         }
 
@@ -410,6 +423,7 @@ struct Screenshot: AsyncParsableCommand {
         report.captureMs = captureMs
         report.systemWindow = systemWindow
         report.widget = shownWidget?.report
+        report.recovered = recovered
         recorder.update(token) { entry in
             entry.changed = result.outcome == .changed
             entry.expect = result.expected.rawValue

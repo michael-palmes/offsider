@@ -87,6 +87,7 @@ public enum StartPersonView {
         let agent = summary
             ? timeline.text(now: now, timeZone: timeZone) + "\n"
             : "Stopped the run in \(timeline.dir)\(RunDevice.phrase(timeline.state.devices)): \(RunTimeline.count(timeline.files, "file")), \(RunTimeline.count(timeline.failures, "failure")).\n"
+                + (timeline.unreadNote.map { $0 + "\n" } ?? "")
         let counts = [RunTimeline.count(timeline.files, "file"), RunTimeline.count(timeline.failures, "failure"), "\(timeline.unrecorded.count) unrecorded"]
         var person: [Block] = []
         if summary {
@@ -98,6 +99,7 @@ public enum StartPersonView {
             if !timeline.entries.isEmpty || !timeline.unrecorded.isEmpty { person.append(.table(runTable(timeline, timeZone: timeZone))) }
             if let note = timeline.truncationNote { person.append(.prose(note)) }
         }
+        if let note = timeline.unreadNote { person.append(.prose(note)) }
         let devices = timeline.state.devices.map { $0.isEmpty ? [] : [TerminalText.field("for " + RunDevice.names($0), profile: .person)] } ?? []
         person.append(.outcome(.done("Run stopped", details: [TerminalText.homePath(timeline.dir, home: home)] + devices + [counts.joined(separator: ", ")])))
         return Page([.person(person), .agent(agent)])

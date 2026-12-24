@@ -120,6 +120,8 @@ public struct ScreenshotReport: Equatable, Sendable {
     public var systemWindow: UITreeContext.Window?
     /// The widget a `--widget` capture holds to.
     public var widget: Widget?
+    /// `display` when this capture came after Offsider pressed Lock, then Home, on a simulator whose display looked frozen; nil otherwise.
+    public var recovered: String?
 
     /// One widget of the named app, cropped out of the home screen.
     public struct Widget: Equatable, Sendable {
@@ -209,6 +211,9 @@ public struct ScreenshotReport: Equatable, Sendable {
                 ])
             }),
         ]
+        if let recovered {
+            members.append(("recovered", .string(recovered)))
+        }
         if let systemWindow {
             members.append(("systemWindow", .object([
                 ("title", .optional(systemWindow.title, OrderedJSON.string)),
