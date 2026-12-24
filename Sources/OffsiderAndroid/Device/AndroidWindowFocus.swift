@@ -11,6 +11,14 @@ struct AndroidWindowFocus: Equatable, Sendable {
 
     static let keyboardScript = "settings get secure default_input_method"
 
+    static let systemUI = "com.android.systemui"
+    /// System UI's panel window since Android 11, which takes focus while the shade, quick settings or the lock screen shows; earlier releases name it otherwise and are left as they were.
+    static let shadeTitle = "NotificationShade"
+    static let collapseShade = "cmd statusbar collapse"
+
+    /// True for the notification shade and quick settings, and for the lock screen, which the caller tells apart by the keyguard.
+    var isShade: Bool { owner == Self.systemUI && title == Self.shadeTitle }
+
     /// The focused window's title as the window manager lists it.
     var title: String
     /// The package the window manager says owns it; nil when it does not list that window.

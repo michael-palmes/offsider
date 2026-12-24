@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import OffsiderAndroid
 import OffsiderCore
 
 struct Slider: AsyncParsableCommand {
@@ -240,11 +241,11 @@ struct Slider: AsyncParsableCommand {
             if let frame = initialMatch.element.frame {
                 try await AppGuard.check([.press(frame.center)], inputSpace: false, backend: target.backend, device: target.device)
             }
-            var outcome = try await actions.setRangeValue(targetNormalized, of: initialMatch.element, on: target.device)
+            var outcome = try await Self.sendRange(targetNormalized, of: initialMatch.element, through: actions, on: target.device)
             if outcome == .stale {
                 logger.info().log("Slider \(initialMatch.selectorDescription) changed before it could be set; finding it again")
                 (initialMatch, initialTree) = try await resolveSliderElementAndTree(query: query, on: target)
-                outcome = try await actions.setRangeValue(targetNormalized, of: initialMatch.element, on: target.device)
+                outcome = try await Self.sendRange(targetNormalized, of: initialMatch.element, through: actions, on: target.device)
             }
             switch outcome {
             case .performed(let reachable):
@@ -281,6 +282,23 @@ struct Slider: AsyncParsableCommand {
             )
         }
         return SliderResult(observed: observedValue.rawValue ?? formatNormalized(observedValue.normalizedValue), nearestStep: nil)
+    }
+
+    /// The device's own range action, recorded as sent unless the slider refused it or nothing could send it.
+    @MainActor
+    private static func sendRange(
+        _ fraction: Double, of slider: UINode, through actions: any AccessibilityActionPerforming, on device: DeviceID
+    ) async throws -> RangeActionOutcome {
+        let tracker = DispatchTracker.current
+        do {
+            let outcome = try await tracker.sending { try await actions.setRangeValue(fraction, of: slider, on: device) }
+            if case .performed = outcome { return outcome }
+            tracker.reset()
+            return outcome
+        } catch let error as AndroidError where error.kind == .helperUnavailable || error.kind == .helperBusy {
+            tracker.reset()
+            throw error
+        }
     }
 
     /// After the device's own range action: verify against the step it can show, which may differ from the request.

@@ -602,6 +602,18 @@ struct WakeCommandTests {
         }
     }
 
+    @Test("wake says when it closed the notification shade, in its line and in the JSON's sent list")
+    func wakeSaysShadeClosed() {
+        let asleep = AwakeReading(screen: .off, lockScreen: .swipe, credential: "none")
+        let closed = WakeOutcome(previous: Self.usable, current: Self.usable, sent: [WakeOutcome.shadeCollapse])
+        let woken = WakeOutcome(previous: asleep, current: Self.usable, sent: ["KEYCODE_WAKEUP", "dismiss-keyguard", WakeOutcome.shadeCollapse])
+
+        #expect(Wake.line(closed, name: "moto g") == "moto g: screen already on and unlocked; notification shade closed")
+        #expect(Wake.line(woken, name: "moto g").hasSuffix("(was off, swipe lock screen showing); notification shade closed"))
+        #expect(Wake.line(WakeOutcome(previous: Self.usable, current: Self.usable, sent: []), name: "moto g") == "moto g: screen already on and unlocked")
+        #expect(DeviceStateReport.wake(closed, on: Self.phone).contains(#""sent":["statusbar collapse"]"#))
+    }
+
     @Test("an emulator's code is kept under its AVD name, and an unnamed emulator has no key")
     func unlockKeys() {
         let emulator = DeviceID(rawValue: "emulator-5556", platform: .android)

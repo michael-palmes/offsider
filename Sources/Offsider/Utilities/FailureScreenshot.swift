@@ -13,6 +13,7 @@ enum FailureScreenshot {
     static func take(on route: DeviceRouter.Route? = nil, scope: CommandScope = .current) async -> String? {
         guard !taken, let route = route ?? scope.routes.last else { return nil }
         taken = true
+        EvidenceRecorder.current.recordFailureScreenshot()
         do {
             let shot = try Screenshot.parse(["--device", route.device.rawValue, "--mask-secure"])
             let masks = try shot.masksWithRunDefaults(try shot.maskPlan(), device: route.device)

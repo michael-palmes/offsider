@@ -36,11 +36,11 @@ final class BrokerFixture {
 
     init(
         device: FakeHelperDevice = FakeHelperDevice(), idle: Duration = .seconds(30), dexSha256: String = FakeHelperDevice.dex.sha256, maxClients: Int = 8,
-        startDelay: Duration = .zero, pingTimeout: Duration = HelperSession.requestTimeout
+        startDelay: Duration = .zero, pingTimeout: Duration = HelperSession.requestTimeout, replacing earlier: BrokerFixture? = nil
     ) {
         self.idle = idle
         self.device = device
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("ob-\(UUID().uuidString.prefix(8))")
+        root = earlier?.root ?? FileManager.default.temporaryDirectory.appendingPathComponent("ob-\(UUID().uuidString.prefix(8))")
         directory = root.appendingPathComponent("s").path
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let socket = HelperBrokerPaths(serial: FakeHelperDevice.serial, directory: directory).socket
@@ -95,16 +95,16 @@ final class BrokerFixture {
         }
     }
 
-    /// A command's client; it never spawns a broker, so a test sees when one would have been started.
-    func client(idleSeconds: Int? = nil) throws -> HelperBrokerClient {
+    /// A command's client; it spawns no broker unless `next` stands in for the one it would start, so a test sees when one would have been.
+    func client(idleSeconds: Int? = nil, spawning next: BrokerFixture? = nil) throws -> HelperBrokerClient {
         try HelperBrokerClient(
             serial: FakeHelperDevice.serial, dexSha256: FakeHelperDevice.dex.sha256, idleSeconds: idleSeconds ?? Int(idle.components.seconds),
-            host: try brokerHost(), log: { _, _ in }
+            host: try brokerHost(spawning: next), log: { _, _ in }
         )
     }
 
-    /// What a command's host needs to reach this broker; it never spawns one.
-    func brokerHost() throws -> HelperBrokerHost {
+    /// What a command's host needs to reach this broker; its spawn starts `next` on the same socket, or fails without one.
+    func brokerHost(spawning next: BrokerFixture? = nil) throws -> HelperBrokerHost {
         let lockRoot = root.appendingPathComponent("l").path
         try FileManager.default.createDirectory(atPath: lockRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let directory = self.directory
@@ -112,7 +112,9 @@ final class BrokerFixture {
             directory: { directory },
             spawn: { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.spawns += 1 }
-                throw HelperBrokerUnavailable(detail: "no spawning in tests")
+                guard let next else { throw HelperBrokerUnavailable(detail: "no spawning in tests") }
+                Task { @MainActor in try? await next.start() }
+                return 4242
             },
             exitStatus: { _ in nil },
             lockRoot: lockRoot
@@ -315,7 +317,7 @@ struct HelperBrokerTests {
         }
     }
 
-    @Test("a warm helper that never answers is a timeout, never a loss to start again from, and it is killed so the UiAutomation slot is free before the socket goes")
+    @Test("a warm helper that never answers is ended by its broker before the socket goes, and a command whose fresh broker cannot start names session stop")
     func wedgedHelperIsKilled() async {
         await #expect(processExitsWith: .success) { @MainActor in
             await recordingErrors {
@@ -328,12 +330,64 @@ struct HelperBrokerTests {
                 let error = await #expect(throws: AndroidError.self) {
                     _ = try await session.request(.dump(HelperDumpOptions()), as: HelperDump.self, timeout: .seconds(1))
                 }
-                #expect(error?.kind == .helperTimedOut)
+                #expect(error?.kind == .helperCrashed)
+                #expect(error?.hint == "offsider session stop --device emulator-5556")
                 #expect(try await fixture.finished())
                 #expect(device.kills == [4001])
                 #expect(device.ops.filter { $0 == "dump" }.count == 1)
+                #expect(fixture.spawns == 1)
+                await session.close()
+            }
+        }
+    }
+
+    @Test("text whose warm helper is lost before it replies is not sent to a fresh broker's helper")
+    func lostWarmTextIsNotResent() async {
+        await #expect(processExitsWith: .success) { @MainActor in
+            await recordingErrors {
+                let device = FakeHelperDevice()
+                device.answer = { process, op, _ in op == "setText" && process == 1 ? .hangUp : nil }
+                let fixture = BrokerFixture(device: device)
+                try await fixture.start()
+                let session = try await HelperSession.attach(try fixture.client(), log: { _, _ in })
+
+                let error = await #expect(throws: AndroidError.self) { _ = try await session.setText("hi") }
+
+                #expect(error?.message.hasSuffix(HelperSessionTests.checkFirst) == true, "\(error?.message ?? "")")
+                #expect(device.ops.filter { $0 == "setText" }.count == 1)
+                #expect(try await fixture.finished())
                 #expect(fixture.spawns == 0)
                 await session.close()
+            }
+        }
+    }
+
+    @Test("a warm helper that never answers a read is replaced once: its broker ends it, a fresh broker's helper answers, and the command says helper_restarted")
+    func wedgedWarmReadIsReplaced() async {
+        await #expect(processExitsWith: .success) { @MainActor in
+            await recordingErrors {
+                let device = FakeHelperDevice()
+                device.answer = { process, op, _ in op == "dump" && process == 1 ? .silence : nil }
+                let fixture = BrokerFixture(device: device)
+                let next = BrokerFixture(device: device, replacing: fixture)
+                try await fixture.start()
+                let notes = HelperSessionTests.Notes()
+                let session = try await HelperSession.attach(try fixture.client(spawning: next), log: notes.log)
+
+                let dump = try await session.request(.dump(HelperDumpOptions()), as: HelperDump.self, timeout: .seconds(1))
+
+                #expect(dump.generation == 1)
+                #expect(device.kills == [4001])
+                #expect(device.frames.filter { $0.op == "dump" }.map(\.process) == [1, 2])
+                let timeline = device.timeline
+                let killed = try #require(timeline.firstIndex(of: "kill 4001"))
+                let started = try #require(timeline.firstIndex(of: "start 2"))
+                #expect(killed < started)
+                #expect(notes.said.count == 1)
+                #expect(notes.said.first?.hasPrefix("helper_restarted: ") == true)
+                #expect(fixture.spawns == 1)
+                await session.close()
+                try await next.stop()
             }
         }
     }
