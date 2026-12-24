@@ -165,8 +165,16 @@ public struct UnlockAttempt: Equatable, Sendable {
 public struct WakeOutcome: Equatable, Sendable {
     public let previous: AwakeReading
     public let current: AwakeReading
-    /// `KEYCODE_WAKEUP`, `dismiss-keyguard` and `code` (never the code itself), in the order sent.
+    /// `KEYCODE_WAKEUP`, `dismiss-keyguard`, `code` (never the code itself) and `statusbar collapse`, in the order sent.
     public let sent: [String]
+
+    public static let shadeCollapse = "statusbar collapse"
+
+    /// An open notification shade or quick settings panel was closed.
+    public var closedShade: Bool { sent.contains(Self.shadeCollapse) }
+
+    /// Something was sent to turn the screen on or unlock it.
+    public var wokeScreen: Bool { sent.contains { $0 != Self.shadeCollapse } }
 
     public init(previous: AwakeReading, current: AwakeReading, sent: [String]) {
         self.previous = previous

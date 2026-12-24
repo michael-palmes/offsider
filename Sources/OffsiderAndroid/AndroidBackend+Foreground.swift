@@ -50,9 +50,22 @@ extension AndroidBackend {
         guard let focus, let owner = focus.owner, try await !isKeyboard(focus, on: serial) else { return }
         do {
             try requireDrivableWindow(owner, title: focus.title, on: serial)
-        } catch let error as AndroidError where error.kind == .otherAppInFront {
-            throw await passwordSheetRefusal(serial, focus: focus) ?? error
+        } catch let error as AndroidError {
+            throw await namingWindow(error, focus: focus, on: serial)
         }
+    }
+
+    /// Whether `wake` may close System UI's shade here: an emulator or a test device, never a phone in personal use.
+    func closesShade(_ serial: String) -> Bool {
+        !DeviceID(rawValue: serial, platform: .android).isPhysicalAndroidDevice || appScopes[serial]?.wholeDevice == true
+    }
+
+    /// `refusal`, or the one naming the way past the window with focus: System UI's shade, or Android's saved-password sheet. The window's owner decides, so neither is read as the other; the lock screen shares the shade's window, so the keyguard is read too.
+    private func namingWindow(_ refusal: AndroidError, focus: AndroidWindowFocus?, tree: UITree? = nil, on serial: String) async -> AndroidError {
+        guard refusal.kind == .otherAppInFront else { return refusal }
+        guard let focus, focus.isShade else { return await passwordSheetRefusal(serial, focus: focus, tree: tree) ?? refusal }
+        guard let reading = try? await awakeState(on: DeviceID(rawValue: serial, platform: .android)), reading.isUsable else { return refusal }
+        return .shadeOpen(serial, wakeCloses: closesShade(serial))
     }
 
     /// The permission dialog's refusal, naming what the app requests and lacks from its own state, never the dialog's words; one `dumpsys package`, only on this path.
@@ -79,8 +92,8 @@ extension AndroidBackend {
         guard let focus, let owner = focus.owner, !focus.focusedApps.contains(owner), try await !isKeyboard(focus, on: serial) else { return }
         do {
             try requireDrivableWindow(owner, title: focus.title, on: serial)
-        } catch let error as AndroidError where error.kind == .otherAppInFront {
-            throw await passwordSheetRefusal(serial, focus: focus) ?? error
+        } catch let error as AndroidError {
+            throw await namingWindow(error, focus: focus, on: serial)
         }
     }
 
@@ -149,7 +162,9 @@ extension AndroidBackend {
             do {
                 try requireDrivableWindows(tree, on: serial)
             } catch let error as AndroidError where error.kind == .otherAppInFront {
-                throw await passwordSheetRefusal(serial, tree: tree) ?? error
+                var focus: AndroidWindowFocus?
+                if packages.contains(AndroidWindowFocus.systemUI) { focus = try? await windowFocus(serial) }
+                throw await namingWindow(error, focus: focus, tree: tree, on: serial)
             }
             window = packages.lazy.compactMap { self.provenPrompt(serial, package: $0) }.first
         }
@@ -167,7 +182,11 @@ extension AndroidBackend {
                 try requireSystemWindowPermitted(on: serial)
                 window = try readableSystemWindow(focus, alongside: [], title: focus.title, on: serial)
             } else {
-                try requireDrivable(owner, on: serial)
+                do {
+                    try requireDrivable(owner, on: serial)
+                } catch let error as AndroidError {
+                    throw await namingWindow(error, focus: focus, on: serial)
+                }
                 window = provenPrompt(serial, package: owner)
             }
         }

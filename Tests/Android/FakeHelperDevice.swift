@@ -53,6 +53,8 @@ final class FakeHelperDevice: @unchecked Sendable {
         let number: Int
         let pid: Int32
         var exitStatus: UInt8?
+        /// It left a request unanswered: a helper that stopped answering does not exit when its streams close.
+        var stuck = false
         var exitSent = false
         var pending: [Data] = []
 
@@ -71,6 +73,9 @@ final class FakeHelperDevice: @unchecked Sendable {
     private var recordedFrames: [Received] = []
     private var recordedTimeline: [String] = []
     private var recordedKills: [Int32] = []
+    private var recordedEndChecks: [Int32] = []
+    /// Pids that now run something other than the helper, as a reused pid does: the end check must leave them alone.
+    var foreignPids: Set<Int32> = []
     private var pidofCount = 0
     private var syncs: [FakeSyncSession] = []
     private var recordedScripts: [String] = []
@@ -98,7 +103,10 @@ final class FakeHelperDevice: @unchecked Sendable {
     var ops: [String] { frames.map(\.op) }
     /// Starts, pushes, frames, closes, kills, exits and exit packets Offsider read, in the order they happened.
     var timeline: [String] { lock.withLock { recordedTimeline } }
+    /// Helpers the end check found still running and killed.
     var kills: [Int32] { lock.withLock { recordedKills } }
+    /// Every pid Offsider asked the device to check and end.
+    var endChecks: [Int32] { lock.withLock { recordedEndChecks } }
     var pidofCalls: Int { lock.withLock { pidofCount } }
     var syncSessions: [FakeSyncSession] { lock.withLock { syncs } }
     var startScripts: [String] { lock.withLock { recordedScripts } }
@@ -118,7 +126,7 @@ final class FakeHelperDevice: @unchecked Sendable {
     }
 
     private func handle(_ service: String) -> FakeAdbServer.Reply {
-        if service.hasPrefix("shell,v2,raw:"), service.contains("app_process") {
+        if service.hasPrefix("shell,v2,raw:"), service.contains("app_process"), !service.contains(HelperProcess.marker) {
             return .session(startShell(String(service.dropFirst("shell,v2,raw:".count))))
         }
         if service == "shell,v2,raw:pidof offsider-helper" {
@@ -127,15 +135,21 @@ final class FakeHelperDevice: @unchecked Sendable {
             return FakeAdbServer.shell(stdout: output, status: output.isEmpty ? 1 : 0)
         }
         if service.hasPrefix("shell,v2,raw:kill ") {
-            let pid = Int32(service.dropFirst("shell,v2,raw:kill ".count)) ?? -1
-            lock.withLock {
+            note("unchecked \(service.dropFirst("shell,v2,raw:".count))")
+            return FakeAdbServer.shell()
+        }
+        if service.hasPrefix("shell,v2,raw:p="), service.contains(HelperProcess.marker) {
+            let pid = Int32(service.dropFirst("shell,v2,raw:p=".count).prefix { $0.isNumber }) ?? -1
+            let outcome = lock.withLock { () -> HelperProcess.End in
+                recordedEndChecks.append(pid)
+                guard !foreignPids.contains(pid) else { return .foreign }
+                guard let process = processes.first(where: { $0.pid == pid }), process.exitStatus == nil else { return .gone }
                 recordedKills.append(pid)
                 recordedTimeline.append("kill \(pid)")
-                if let process = processes.first(where: { $0.pid == pid }), process.exitStatus == nil {
-                    process.exitStatus = 143
-                }
+                process.exitStatus = 137
+                return .ended
             }
-            return FakeAdbServer.shell()
+            return FakeAdbServer.shell(stdout: HelperProcess.marker + outcome.rawValue + "\n")
         }
         if service.hasPrefix("shell,v2,raw:rm -rf '/data/local/tmp/offsider-push-"), service.contains("&& mkdir -m 700 ") {
             note("mkdir \(service.split(separator: "'")[1])")
@@ -226,7 +240,7 @@ final class FakeHelperDevice: @unchecked Sendable {
     fileprivate func shellClosed(_ process: Process) {
         lock.withLock {
             recordedTimeline.append("shell closed \(process.number)")
-            if process.exitStatus == nil {
+            if process.exitStatus == nil, !process.stuck {
                 process.exitStatus = 0
             }
         }
@@ -239,6 +253,15 @@ final class FakeHelperDevice: @unchecked Sendable {
                 recordedTimeline.append("exit \(process.number) \(status)")
             }
         }
+    }
+
+    fileprivate func socketClosed(_ process: Process) {
+        guard !lock.withLock({ process.stuck }) else { return }
+        exit(process, status: 0)
+    }
+
+    fileprivate func leftUnanswered(_ process: Process) {
+        lock.withLock { process.stuck = true }
     }
 
     fileprivate func record(_ received: Received) {
@@ -407,6 +430,7 @@ final class FakeHelperSocket: FakeServiceSession, @unchecked Sendable {
                 device.exit(process, status: 6)
                 return (out, true)
             case .silence:
+                device.leftUnanswered(process)
                 continue
             case .okAfter(let fields, let delay):
                 let reply = Self.frame(Self.ok(id: id, fields: fields))
@@ -432,7 +456,7 @@ final class FakeHelperSocket: FakeServiceSession, @unchecked Sendable {
 
     func closed() {
         device.note("socket closed \(process.number)")
-        device.exit(process, status: 0)
+        device.socketClosed(process)
     }
 
     /// Whole frames from `bytes` and what came before; call with the lock held.

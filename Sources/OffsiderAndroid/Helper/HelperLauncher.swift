@@ -51,8 +51,8 @@ struct HelperLauncher {
     static let readyTimeout: Duration = .seconds(30)
     static let pushTimeout: Duration = .seconds(10)
     static let missingStatus: Int32 = 90
-    static let processName = "offsider-helper"
-    static let mainClass = "com.mpalmes.offsider.helper.OffsiderHelper"
+    nonisolated static let processName = "offsider-helper"
+    nonisolated static let mainClass = "com.mpalmes.offsider.helper.OffsiderHelper"
     static let startLabel = "offsider-helper serve"
 
     let client: AdbClient

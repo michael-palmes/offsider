@@ -5,6 +5,8 @@ import OffsiderCore
 public enum AndroidLogLevel: Sendable {
     case debug
     case info
+    /// Something Offsider put right by itself, said once on stderr and in `--json` `notes`.
+    case note
     case warning
 }
 
