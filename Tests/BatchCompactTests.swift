@@ -224,6 +224,136 @@ struct BatchCompactTests {
         #expect((lines.dropFirst().first??["error"] as? [String: Any])?["screenshot"] == nil)
     }
 
+    /// A device whose tree read throws once, after `answered` reads; one that is `lost` answers none.
+    private final class FailingReads: FakeDeviceBackend {
+        var answered = 0
+        var lost = false
+        private var reads = 0
+
+        override func accessibilityTree(for id: DeviceID, point: UIPoint?) async throws -> UITree {
+            reads += 1
+            guard reads != answered + 1, !lost else {
+                throw CLIError(errorDescription: "The device did not answer.", reason: .deviceUnresponsive)
+            }
+            return try await super.accessibilityTree(for: id, point: point)
+        }
+    }
+
+    @Test("a check that stops with an error saves its capture too, and only with --screenshot-on-fail", arguments: [
+        "assert --id state --has-value Open", "wait --id sheet-title --timeout 0",
+    ])
+    func thrownCheckScreenshot(step: String) async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let errors = { (step: String) async throws -> [String: Any] in
+            let backend = FailingReads(trees: [Self.closed], screenshots: [try Self.png()], screen: Self.screen)
+            let captured = Captured()
+            await #expect(throws: ReportedFailure.self) {
+                try await Screenshot.$unnamedFolder.withValue({ directory.path }) { try await Self.run([step], on: backend, json: true, captured: captured) }
+            }
+            #expect(backend.session.calls.isEmpty)
+            return try #require(try captured.object()["error"] as? [String: Any])
+        }
+
+        let with = try await errors(step + " --screenshot-on-fail")
+        #expect(with["reason"] as? String == "device_unresponsive")
+        let path = try #require(with["screenshot"] as? String)
+        #expect(path.hasPrefix(directory.path) && FileManager.default.fileExists(atPath: path))
+        #expect(try await errors(step)["screenshot"] == nil)
+    }
+
+    @Test("a check that stops after an earlier read masks its capture from a fresh one, so a password field that moved since stays painted")
+    func thrownCheckMasksFreshTree() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let screens = [200.0, 600].map { top in
+            FakeUI.tree([UINode(role: .secureTextField, value: "hunter2", frame: FakeUI.frame(100, top, 100, 40), native: .ios(IOSNativeAttributes()))])
+        }
+        let backend = FailingReads(
+            trees: screens, screenshots: [try Self.png(width: 1206, height: 2622)], screen: UIScreenInfo(width: 402, height: 874, scale: 3, rotation: .portrait)
+        )
+        backend.answered = 1
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                try await Self.run(["wait --id done --timeout 5 --screenshot-on-fail"], on: backend, json: true, captured: captured)
+            }
+        }
+
+        let error = try #require(try captured.object()["error"] as? [String: Any])
+        #expect(error["reason"] as? String == "device_unresponsive")
+        let shot = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: try #require(error["screenshot"] as? String))))
+        #expect(ScreenshotMaskTests.pixel(shot, 450, 1860) == [0, 0, 0], "the password field is readable where it is now")
+    }
+
+    @Test("a check that loses the device keeps its own error, and says no failure screenshot was saved")
+    func lostDeviceSavesNothing() async throws {
+        let backend = FailingReads(trees: [Self.closed], screenshots: [try Self.png()], screen: Self.screen)
+        backend.lost = true
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await Self.run(["assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: captured)
+        }
+
+        let error = try #require(try captured.object()["error"] as? [String: Any])
+        #expect(error["reason"] as? String == "device_unresponsive" && error["screenshot"] == nil)
+        #expect(captured.err.contains("No failure screenshot was saved: The device did not answer."))
+    }
+
+    @Test("while a run records, a stopped check's capture goes into it with the run's masks and the step's own reason")
+    func thrownCheckRecordsIntoRun() async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        let email = try RunTests.emailBackend()
+        let backend = FailingReads(trees: email.trees, screenshots: email.screenshots, screen: email.screen)
+
+        await #expect(throws: ReportedFailure.self) {
+            try await fixture.command(fixture.recorder("batch")) {
+                try await Self.run(["assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: Captured())
+            }
+        }
+
+        let line = try #require(fixture.manifest().first)
+        #expect(fixture.manifest().count == 1)
+        #expect(line.command == "batch" && line.step == 1 && line.reason == "device_unresponsive" && line.masked == 1 && line.args == nil)
+        #expect(line.line == "assert --id state --has-value <redacted> --screenshot-on-fail")
+        let picture = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: fixture.folder() + "/" + (line.file ?? ""))))
+        #expect(ScreenshotMaskTests.point(picture, 100, 120) == ScreenshotMaskTests.black, "the email is readable")
+    }
+
+    @Test("a check refused on a password field takes no capture and leaves its text in no record, and a later check still takes the batch's one", arguments: [
+        "assert --id pin --has-value 'correct horse 9'", "assert --id pin --has-value='correct horse 9'", "wait --id pin --has-value 'correct horse 9' --timeout 0",
+    ])
+    func refusedCheckLeavesNoText(step: String) async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        let pin = UINode(role: .secureTextField, id: "pin", value: "correct horse 9", frame: FakeUI.frame(20, 100, 200, 30), native: .ios(IOSNativeAttributes()))
+        let state = FakeUI.node(.text, id: "state", label: "State", value: "Closed", frame: FakeUI.frame(20, 200, 200, 30))
+        let backend = FakeDeviceBackend(trees: [FakeUI.tree([pin, state])], screenshots: [try Self.png(width: 402, height: 874)], screen: Self.screen)
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await fixture.command(fixture.recorder("batch")) {
+                try await Self.run(
+                    [step + " --screenshot-on-fail", "assert --id state --has-value Open --screenshot-on-fail"],
+                    on: backend, json: true, compact: false, continueOnError: true, captured: captured
+                )
+            }
+        }
+
+        let records = try captured.out.split(separator: "\n").map { try #require(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }
+        let refused = try #require(records.first)
+        let error = try #require(refused["error"] as? [String: Any])
+        #expect(error["reason"] as? String == "secure_field_argument" && error["screenshot"] == nil)
+        #expect((refused["line"] as? String)?.contains("--id pin --has-value") == true && (refused["line"] as? String)?.contains("<redacted>") == true)
+        #expect(fixture.manifest().map(\.step) == [2])
+        #expect(!(captured.out + captured.err).contains("horse"))
+        let written = try #require(FileManager.default.enumerator(atPath: fixture.root)).compactMap { FileManager.default.contents(atPath: fixture.root + "/\($0)") }
+        #expect(written.count > 2 && written.allSatisfy { $0.range(of: Data("horse".utf8)) == nil })
+    }
+
     @Test("with --json --compact, the failure screenshot is in the one object")
     func compactFailureScreenshot() async throws {
         let directory = try Self.temporaryDirectory()
@@ -242,7 +372,7 @@ struct BatchCompactTests {
         #expect(!captured.err.contains("Screenshot saved to"))
     }
 
-    @Test("in a git checkout, compact output leaves out the note on where a capture went, passing or failing")
+    @Test("in a git checkout, compact output says in a few words that the capture lasts a day, not the long note, passing or failing")
     func destinationNoteLeftOut() async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -254,6 +384,7 @@ struct BatchCompactTests {
             try await Self.run(["tap --id open", "screenshot"], on: backend, captured: passing)
         }
         #expect(passing.out.hasPrefix("ok 2 steps, changed, saved \(directory.path)/"))
+        #expect(passing.out.hasSuffix(".png (kept 1 day)\n"))
         #expect(passing.err.isEmpty)
 
         let failing = Captured()
@@ -263,9 +394,36 @@ struct BatchCompactTests {
                 try await Self.run(["screenshot", "assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: failing)
             }
         }
-        let payload = try #require(try failing.object()["error"] as? [String: Any])
-        #expect((payload["screenshot"] as? String)?.hasPrefix(directory.path) == true)
+        let object = try failing.object()
+        let payload = try #require(object["error"] as? [String: Any])
+        let screenshot = try #require(payload["screenshot"] as? String)
+        let earlier = try #require(object["path"] as? String)
+        #expect(screenshot.hasPrefix(directory.path) && earlier.hasPrefix(directory.path) && earlier != screenshot)
+        #expect(object["kept"] as? String == "1 day")
         #expect(failing.err.isEmpty)
+    }
+
+    @Test("a batch that fails names the last capture it chose the file for, never one --output named")
+    func failureNamesUnnamedCapture() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let image = try Self.png()
+        let named = directory.appendingPathComponent("named.png").path
+        let failure = { (steps: [String]) async throws -> String in
+            let backend = FakeDeviceBackend(trees: [Self.closed], screenshots: [image, image], screen: Self.screen)
+            let error = await #expect(throws: ReportedFailure.self) {
+                try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                    try await Self.run(steps + ["tap --id Missing"], on: backend, captured: Captured())
+                }
+            }
+            return try #require(error).userFacingDescription
+        }
+
+        let both = try await failure(["screenshot", "screenshot --output '\(named)'"])
+        let saved = try #require(both.split(separator: "\n").first { $0.hasPrefix("Saved: ") })
+        #expect(saved.hasPrefix("Saved: \(directory.path)/") && saved.hasSuffix(".png (kept 1 day)") && !saved.contains("named.png"))
+        #expect(FileManager.default.fileExists(atPath: String(saved.dropFirst("Saved: ".count).dropLast(" (kept 1 day)".count))))
+        #expect(try await !failure(["screenshot --output '\(named)'"]).contains("Saved: "))
     }
 
     @Test("compact output keeps every other note, such as a mask that painted nothing, passing or failing")
@@ -373,8 +531,23 @@ struct BatchCompactReportTests {
         }
         let records = [Self.record(1, kind: "screenshot", detail: .screenshot(report("a.png"))), Self.record(2, kind: "screenshot", detail: .screenshot(report("b\u{1B}[2J.png")))]
         let compact = BatchCompactReport(steps: 2, records: records)
-        #expect(compact.path == "b\u{1B}[2J.png")
-        #expect(!compact.line.contains("\u{1B}"))
+        #expect(compact.saved == .init(path: "b\u{1B}[2J.png", keptOneDay: false))
+        #expect(!compact.line.contains("\u{1B}") && !compact.line.contains("kept"))
+        #expect(!compact.jsonLine.contains("kept"))
+    }
+
+    @Test("a capture that lasts a day says so in the object too, and a failure's covers its screenshot alone")
+    func keptOneDay() {
+        var report = ScreenshotReport(path: "a.png", width: 1, height: 1, pixelsPerPoint: nil, region: nil, orientation: nil, upright: true, format: nil)
+        report.unnamed = true
+        report.keptOneDay = true
+        #expect(BatchCompactReport(steps: 1, records: [Self.record(1, kind: "screenshot", detail: .screenshot(report))]).jsonLine
+            == #"{"ok":true,"steps":1,"path":"a.png","kept":"1 day"}"#)
+        var payload = ErrorPayload(reason: .conditionNotMet, message: "Timed out")
+        payload.screenshot = "fail.png"
+        let failure = BatchCompactReport.Failure(step: 1, steps: 2, error: payload, dispatched: .no, screenshotKeptOneDay: true)
+        #expect(failure.jsonLine.contains(#""dispatched":"no","kept":"1 day","error":{"#))
+        #expect(failure.message.hasSuffix("\nScreenshot: fail.png (kept 1 day)"))
     }
 
     @Test("a failure names an ask and a screenshot when it has them, and lists the app's text as untrusted")

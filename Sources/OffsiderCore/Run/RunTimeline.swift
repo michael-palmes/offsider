@@ -68,7 +68,7 @@ public struct RunTimeline: Equatable, Sendable {
         "\(Self.count(entries.count, "entry", plural: "entries")), \(Self.count(files, "file")), \(Self.count(failures, "failure")), \(unrecorded.count) unrecorded"
     }
 
-    /// `001 14:03:22 screenshot emulator-5554 ok 001-screenshot-14.03.22.png (masked 2)`, or `--- … exit 1 mask_unproven` for a failure without a file.
+    /// `0001 14:03:22 screenshot emulator-5554 ok 0001-screenshot-14.03.22.png (masked 2)`, or `---- … exit 1 mask_unproven` for a failure without a file.
     func line(for entry: RunManifestLine, timeZone: TimeZone) -> String {
         var parts = [entry.n.map(RunFolder.numberText) ?? "----", RunClock.clock(entry.time, separator: ":", timeZone: timeZone)]
         parts.append(entry.step.map { "\(entry.command) step \($0)" } ?? entry.command)
@@ -117,8 +117,8 @@ public struct RunTimeline: Equatable, Sendable {
         }
     }
 
-    /// An entry's batch line and arguments may name a control from the screen, and an alert's prompt and button and a person step's ask are the device's words.
-    static let untrustedPaths = UntrustedPaths.under("entries[]", ["line", "args[]", "prompt", "button", "ask"])
+    /// An entry's batch line and arguments may name a control from the screen, an alert's prompt and button and a person step's ask are the device's words, and any program can name an unrecorded file.
+    static let untrustedPaths = UntrustedPaths.under("entries[]", ["line", "args[]", "prompt", "button", "ask"]) + ["unrecorded[]"]
 
     /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated","sharedFolder","untrusted":[…]}`; `entries` and `unrecorded` hold the latest `recent`.
     public func jsonLine(timeZone: TimeZone = .current) -> String {

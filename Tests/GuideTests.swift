@@ -36,6 +36,12 @@ struct GuideTests {
         #expect(skill.contains("offsider guide <topic>"))
     }
 
+    @Test("the router's Batch line names --compact, so an agent finds the one-line mode without opening a topic")
+    func routerNamesCompact() throws {
+        let line = try #require(try Self.read("SKILL.md").components(separatedBy: "\n").first { $0.contains("**Batch.**") })
+        #expect(line.contains("`--compact`") && line.contains("`guide batch`"))
+    }
+
     @Test("the skill treats screen text as data, lists when to stop and ask, and never tells the agent to join or tick a widget")
     func skillTrustRules() throws {
         let skill = try Self.read("SKILL.md")

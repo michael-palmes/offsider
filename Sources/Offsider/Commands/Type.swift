@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import OffsiderAndroid
 import OffsiderCore
+import Synchronization
 
 struct Type: AsyncParsableCommand, VerifiableCommand {
     static let configuration = CommandConfiguration(
@@ -838,8 +839,16 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
 
 /// `--allow-path` reads a file where secrets live, so a person at a terminal confirms the resolved path with Touch ID or the password.
 enum AllowPathConsent {
-    /// The resolved path a person confirmed in this process.
-    nonisolated(unsafe) static var confirmed: String?
+    /// The resolved path a person confirmed; only `confirm` can name one.
+    final class Record: Sendable {
+        private let given = Mutex<String?>(nil)
+        var path: String? { given.withLock { $0 } }
+        fileprivate func give(_ path: String) { given.withLock { $0 = path } }
+    }
+
+    /// One per process; a test binds its own, so a confirmation in one never reaches another.
+    @TaskLocal static var record = Record()
+    static var confirmed: String? { record.path }
 
     /// Asks only when `path` is one `--file` refuses; refuses with `person_required` without a terminal or a GUI session.
     static func confirm(path: String?, allowPath: Bool, command: String) async throws {
@@ -852,6 +861,6 @@ enum AllowPathConsent {
             )
         }
         try await PersonPresence.confirm(reason: "let \(command) read \(found.resolvedPath)")
-        confirmed = found.resolvedPath
+        record.give(found.resolvedPath)
     }
 }

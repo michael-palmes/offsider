@@ -182,7 +182,7 @@ struct RunStart: AsyncParsableCommand {
 
     /// What `run start` says when it took over a run whose session exited.
     static func tookOverLine(path: String, state: RunState) -> String {
-        "Took over the run in \(path)\(RunDevice.phrase(state.devices)) from the session that started it; numbering carries on from \(String(format: "%03d", state.next)), masks in force: \(state.masks.summary)."
+        "Took over the run in \(path)\(RunDevice.phrase(state.devices)) from the session that started it; numbering carries on from \(RunFolder.numberText(state.next)), masks in force: \(state.masks.summary)."
     }
 
     /// What `run start` says when this session's run already writes to the folder.

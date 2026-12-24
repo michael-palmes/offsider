@@ -925,7 +925,7 @@ enum LoginFlow {
 }
 
 /// A login that stopped after it began typing: `report` says how far it got, and the message names the filled fields.
-struct LoginFailure: LocalizedError, UserFacingError, OffsiderFailure {
+struct LoginFailure: LocalizedError, UserFacingError, OffsiderFailure, WrappedFailure {
     var report: LoginReport
     let underlying: any Error
 

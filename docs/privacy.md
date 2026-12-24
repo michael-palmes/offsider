@@ -48,7 +48,7 @@ Most of it lives in a private folder, `offsider-<uid>/` in your per-user temp fo
 | What | Where | Lasts | Clear it |
 | --- | --- | --- | --- |
 | The last screen tree from each device, masked | `trees/` in the private folder | 10 minutes | The next command deletes it; `OFFSIDER_TREE_CACHE=off` stops it |
-| Screenshots taken with no `--output` inside a git checkout | `captures/` | Until you delete them | Delete them |
+| Screenshots taken with no `--output` inside a git checkout | `captures/` | About a day: a later capture there deletes files over a day old | Delete them |
 | The last Cloudflare Turnstile state per device, never page content | `turnstile/` | A day | It sweeps itself |
 | Device locks | `locks/` | While a command runs | Nothing to do |
 | The checked copy of an iOS app `app install` is sending (a clone that takes no extra disk on the same APFS volume, else a full copy) | `installs/` | While the install runs; one a killed command left goes within the hour, at the next install | Nothing to do |

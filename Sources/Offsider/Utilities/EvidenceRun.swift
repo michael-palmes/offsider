@@ -280,14 +280,21 @@ enum RunRegistry {
         guard case .none = environment.override else {
             return try startLocked(path, label: label, masks: masks, explicit: explicit, lasting: lasting, devices: devices, in: environment)
         }
-        let lock = Darwin.open(try environment.runsDirectory(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        return try withRecordsLocked(try environment.runsDirectory()) {
+            try startLocked(path, label: label, masks: masks, explicit: explicit, lasting: lasting, devices: devices, in: environment)
+        }
+    }
+
+    /// Holds the lock on this user's run records in `directory` for `body`; not reentrant.
+    private static func withRecordsLocked<T>(_ directory: String, _ body: () throws -> T) throws -> T {
+        let lock = Darwin.open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard lock >= 0 else { throw unavailable("Could not lock this user's run records (open failed, errno \(errno)).") }
         defer { Darwin.close(lock) }
         while flock(lock, LOCK_EX) != 0 {
             guard errno == EINTR else { throw unavailable("Could not lock this user's run records (flock failed).") }
         }
         defer { flock(lock, LOCK_UN) }
-        return try startLocked(path, label: label, masks: masks, explicit: explicit, lasting: lasting, devices: devices, in: environment)
+        return try body()
     }
 
     private static func startLocked(
@@ -739,25 +746,46 @@ enum RunRegistry {
         guard let run = try? active(in: environment, device: device) else { return }
         guard run.record?.deviceList.contains(device) == true || counts(in: run.folder).seen.contains(where: { $0.device == device }) else { return }
         guard let directory = try? environment.runsDirectory() else { return }
-        if let marker = RunDeviceDropMarker.read(device, in: directory) {
-            guard marker.dir != run.folder.path else { return }
-            _ = RunDeviceDropMarker.release(device, in: directory)
+        try? withRecordsLocked(directory) {
+            if let marker = RunDeviceDropMarker.read(device, in: directory) {
+                guard marker.dir != run.folder.path else { return }
+                _ = RunDeviceDropMarker.release(device, in: directory)
+            }
+            let now = environment.now()
+            guard (try? RunDeviceDropMarker(dir: run.folder.path, leftAt: now).claim(device, in: directory)) == true else { return }
+            let line = RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: now, ms: 0, exit: 0, reason: reason, event: RunManifestLine.deviceLeftEvent)
+            if !appendEvent(line, to: run.folder) { _ = RunDeviceDropMarker.release(device, in: directory) }
         }
-        let now = environment.now()
-        guard (try? RunDeviceDropMarker(dir: run.folder.path, leftAt: now).claim(device, in: directory)) == true else { return }
-        let line = RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: now, ms: 0, exit: 0, reason: reason, event: RunManifestLine.deviceLeftEvent)
-        if !appendEvent(line, to: run.folder) { _ = RunDeviceDropMarker.release(device, in: directory) }
     }
 
     /// After a command worked: one `device_back` line for each of `devices` whose marker names the run it records into; a device with no marker costs one `open`.
+    /// The marker goes only once the line is written, or once its run can record no more.
     static func noteDevicesBack(_ devices: [RunDevice], command: String, in environment: EvidenceRunEnvironment) {
         guard !devices.isEmpty else { return }
         if case .off = environment.override { return }
         guard let directory = environment.existingRunsDirectory() else { return }
         for device in devices {
-            guard let marker = RunDeviceDropMarker.read(device, in: directory), RunDeviceDropMarker.release(device, in: directory) else { continue }
-            guard let run = try? active(in: environment, device: device), run.folder.path == marker.dir else { continue }
-            _ = appendEvent(RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: environment.now(), ms: 0, exit: 0, event: RunManifestLine.deviceBackEvent), to: run.folder)
+            guard let marker = RunDeviceDropMarker.read(device, in: directory) else { continue }
+            let run: RunFolder?
+            do { run = try active(in: environment, device: device)?.folder } catch { continue }
+            let recording = run?.path == marker.dir ? run : nil
+            guard recording != nil || isOver(marker.dir, in: environment) else { continue }
+            try? withRecordsLocked(directory) {
+                guard RunDeviceDropMarker.read(device, in: directory) == marker else { return }
+                let line = RunManifestLine(command: command, device: device.id, platform: device.platform.rawValue, time: environment.now(), ms: 0, exit: 0, event: RunManifestLine.deviceBackEvent)
+                if let recording, !appendEvent(line, to: recording) { return }
+                _ = RunDeviceDropMarker.release(device, in: directory)
+            }
+        }
+    }
+
+    /// Whether the run in `dir` can record no more: its folder is gone, or it was stopped and no new session can take it over.
+    private static func isOver(_ dir: String, in environment: EvidenceRunEnvironment) -> Bool {
+        do {
+            guard let state = try RunFolder(path: dir).readState() else { return !FileManager.default.fileExists(atPath: dir) }
+            return state.stoppedAt != nil && takeoverCandidate(of: dir, in: environment) == nil
+        } catch {
+            return false
         }
     }
 
