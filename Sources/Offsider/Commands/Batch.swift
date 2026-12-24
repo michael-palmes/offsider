@@ -321,6 +321,7 @@ struct Batch: AsyncParsableCommand {
         var readResult: BatchReadResult?
         var sendsInput = true
         var screenshotOnFail = false
+        var stopped = false
         var changed: Bool?
         DispatchTracker.current.reset()
         do {
@@ -353,15 +354,17 @@ struct Batch: AsyncParsableCommand {
                 }
             }
         } catch {
+            stopped = true
             var payload = ErrorReporter.payload(for: error, dispatched: sendsInput ? DispatchTracker.current.state : nil)
             if BatchStepRedaction.isTypeLine(line) || BatchStepRedaction.isKeySequenceLine(line) {
                 let secrets = [line] + BatchStepRedaction.textTokens(parsedTokens ?? [])
                 payload = payload.scrubbed { BatchStepRedaction.scrub($0, removing: secrets) }
             }
-            if screenshotOnFail { payload.screenshot = await context.failureScreenshot() }
+            // The refused text may be the password, so it gets no capture and no manifest line.
+            if screenshotOnFail, payload.reason != .secureFieldArgument { payload.screenshot = await context.failureScreenshot() }
             failure = .init(error: payload)
         }
-        let shownLine = BatchStepRedaction.redactedLine(line, tokens: parsedTokens)
+        let shownLine = BatchStepRedaction.redactedLine(line, tokens: parsedTokens, stopped: stopped)
         if let check = context.takeTapCheck() {
             changed = check.changed
             let missed = context.misses.note(step: number, line: shownLine, check: check)

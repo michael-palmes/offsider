@@ -318,8 +318,53 @@ struct BatchCompactTests {
         let line = try #require(fixture.manifest().first)
         #expect(fixture.manifest().count == 1)
         #expect(line.command == "batch" && line.step == 1 && line.reason == "device_unresponsive" && line.masked == 1 && line.args == nil)
+        #expect(line.line == "assert --id state --has-value <redacted> --screenshot-on-fail", "no read said the field is not a password's")
         let picture = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: fixture.folder() + "/" + (line.file ?? ""))))
         #expect(ScreenshotMaskTests.point(picture, 100, 120) == ScreenshotMaskTests.black, "the email is readable")
+    }
+
+    @Test("a check refused on a password field takes no capture and leaves its text in no record, and a later check still takes the batch's one", arguments: [
+        "assert --id pin --has-value 'correct horse 9'", "assert --id pin --has-value='correct horse 9'", "wait --id pin --has-value 'correct horse 9' --timeout 0",
+    ])
+    func refusedCheckLeavesNoText(step: String) async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        let pin = UINode(role: .secureTextField, id: "pin", value: "correct horse 9", frame: FakeUI.frame(20, 100, 200, 30), native: .ios(IOSNativeAttributes()))
+        let state = FakeUI.node(.text, id: "state", label: "State", value: "Closed", frame: FakeUI.frame(20, 200, 200, 30))
+        let backend = FakeDeviceBackend(trees: [FakeUI.tree([pin, state])], screenshots: [try Self.png(width: 402, height: 874)], screen: Self.screen)
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await fixture.command(fixture.recorder("batch")) {
+                try await Self.run(
+                    [step + " --screenshot-on-fail", "assert --id state --has-value Open --screenshot-on-fail"],
+                    on: backend, json: true, compact: false, continueOnError: true, captured: captured
+                )
+            }
+        }
+
+        let records = try captured.out.split(separator: "\n").map { try #require(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }
+        let refused = try #require(records.first)
+        let error = try #require(refused["error"] as? [String: Any])
+        #expect(error["reason"] as? String == "secure_field_argument" && error["screenshot"] == nil)
+        #expect((refused["line"] as? String)?.contains("--id pin --has-value") == true && (refused["line"] as? String)?.contains("<redacted>") == true)
+        #expect(fixture.manifest().map(\.step) == [2])
+        #expect(!(captured.out + captured.err).contains("horse"))
+        let written = try #require(FileManager.default.enumerator(atPath: fixture.root)).compactMap { FileManager.default.contents(atPath: fixture.root + "/\($0)") }
+        #expect(written.count > 2 && written.allSatisfy { $0.range(of: Data("horse".utf8)) == nil })
+    }
+
+    @Test("a stopped step's line hides every form of its --has-value text", arguments: [
+        ("assert --id pin --has-value 'a b' --json", "assert --id pin --has-value <redacted> --json"),
+        ("assert --has-value=a --id pin", "assert --has-value=<redacted> --id pin"),
+        ("assert --has-value a b --id pin", "assert --has-value <redacted> --id pin"),
+        ("assert --has-value -a --id pin", "assert --has-value <redacted> --id pin"),
+        ("assert --id pin --has-value 'a b", "assert <unparsed>"),
+        ("wait --id  pin --gone", "wait --id  pin --gone"),
+    ])
+    func stoppedLine(line: String, shown: String) {
+        let tokens = try? ShellTokenizer.tokenize(line)
+        #expect(BatchStepRedaction.redactedLine(line, tokens: tokens, stopped: true) == shown)
     }
 
     @Test("with --json --compact, the failure screenshot is in the one object")
