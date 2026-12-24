@@ -540,24 +540,34 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func helperLostInput(_ serial: String, detail: String) -> AndroidError {
         AndroidError(
             .helperCrashed,
-            "The UiAutomation helper on \(serial) stopped while sending input (\(detail)). The input may have reached the device, so Offsider did not send it again; check the screen with `offsider describe-ui --device \(serial)` before retrying."
+            "The UiAutomation helper on \(serial) stopped while sending input (\(detail)). \(checkBeforeRetrying(serial))"
         )
     }
 
-    /// `replaced`: a fresh helper already runs in its place, too late for this request to go again.
-    static func helperTimedOut(_ serial: String, op: String, seconds: Int, replaced: Bool = false) -> AndroidError {
-        AndroidError(
-            .helperTimedOut,
-            "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s"
-                + (replaced ? ", so Offsider ended it and started a fresh one. Retry." : ". The emulator may be overloaded; retry when it responds.")
-        )
+    private static func checkBeforeRetrying(_ serial: String) -> String {
+        "The input may have reached the device, so Offsider did not send it again; check the screen with `offsider describe-ui --device \(serial)` before retrying."
+    }
+
+    /// `replaced`: a fresh helper already runs in its place, too late for this request to go again; `mayHaveLanded`: it was input or text.
+    static func helperTimedOut(_ serial: String, op: String, seconds: Int, replaced: Bool = false, mayHaveLanded: Bool = false) -> AndroidError {
+        let advice = if mayHaveLanded {
+            ". \(checkBeforeRetrying(serial))"
+        } else if replaced {
+            ", so Offsider ended it and started a fresh one. Retry."
+        } else {
+            ". The emulator may be overloaded; retry when it responds."
+        }
+        return AndroidError(.helperTimedOut, "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s\(advice)")
     }
 
     /// The second helper of one command to stop answering: Offsider replaces one, never two.
-    static func helperTimedOutAgain(_ serial: String, op: String, seconds: Int) -> AndroidError {
-        AndroidError(
+    static func helperTimedOutAgain(_ serial: String, op: String, seconds: Int, mayHaveLanded: Bool = false) -> AndroidError {
+        let advice = mayHaveLanded
+            ? "Run `offsider session stop --device \(serial)` first. \(checkBeforeRetrying(serial))"
+            : "The device may be overloaded: run `offsider session stop --device \(serial)`, then retry when it responds."
+        return AndroidError(
             .helperTimedOut,
-            "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s, after Offsider had already replaced one that stopped answering in this command. The device may be overloaded: run `offsider session stop --device \(serial)`, then retry when it responds.",
+            "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s, after Offsider had already replaced one that stopped answering in this command. \(advice)",
             hint: "offsider session stop --device \(serial)"
         )
     }

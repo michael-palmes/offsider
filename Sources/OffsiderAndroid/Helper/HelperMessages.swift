@@ -22,6 +22,8 @@ struct HelperRequest: Equatable, Sendable {
 
     /// Only looks at the screen, so it may be sent once more after a helper that never answered; any other op may have taken effect.
     var isScreenRead: Bool { ["dump", "display", "screenshot"].contains(op) }
+    /// Changes nothing on the device, so a fresh helper may take it after one that went before it replied; any other op may have landed.
+    var isRepeatable: Bool { isScreenRead || ["ping", "events"].contains(op) }
 
     static func hello(token: String) -> HelperRequest {
         HelperRequest(op: "hello", fields: ["token": .string(token), "protocol": .int(HelperDex.protocolVersion)])

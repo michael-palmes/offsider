@@ -341,6 +341,27 @@ struct HelperBrokerTests {
         }
     }
 
+    @Test("text whose warm helper is lost before it replies is not sent to a fresh broker's helper")
+    func lostWarmTextIsNotResent() async {
+        await #expect(processExitsWith: .success) { @MainActor in
+            await recordingErrors {
+                let device = FakeHelperDevice()
+                device.answer = { process, op, _ in op == "setText" && process == 1 ? .hangUp : nil }
+                let fixture = BrokerFixture(device: device)
+                try await fixture.start()
+                let session = try await HelperSession.attach(try fixture.client(), log: { _, _ in })
+
+                let error = await #expect(throws: AndroidError.self) { _ = try await session.setText("hi") }
+
+                #expect(error?.message.hasSuffix(HelperSessionTests.checkFirst) == true, "\(error?.message ?? "")")
+                #expect(device.ops.filter { $0 == "setText" }.count == 1)
+                #expect(try await fixture.finished())
+                #expect(fixture.spawns == 0)
+                await session.close()
+            }
+        }
+    }
+
     @Test("a warm helper that never answers a read is replaced once: its broker ends it, a fresh broker's helper answers, and the command says helper_restarted")
     func wedgedWarmReadIsReplaced() async {
         await #expect(processExitsWith: .success) { @MainActor in

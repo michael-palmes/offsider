@@ -217,6 +217,63 @@ struct HelperSessionTests {
         await session.close()
     }
 
+    /// How a helper goes before it replies: its socket closes, or it says why.
+    enum Loss: CaseIterable, Sendable {
+        case hangUp, crash
+
+        var answer: FakeHelperDevice.Answer { self == .hangUp ? .hangUp : .bye("crash") }
+    }
+
+    static let checkFirst = "The input may have reached the device, so Offsider did not send it again; check the screen with `offsider describe-ui --device emulator-5556` before retrying."
+
+    @Test(
+        "a tap, text, a paste or a slider move whose helper is lost before it replies is never sent again, and the error says to check the screen",
+        arguments: ["inject", "setText", "paste", "setProgress"], Loss.allCases
+    )
+    func lostInputIsNotResent(op: String, loss: Loss) async throws {
+        let device = FakeHelperDevice()
+        device.answer = { process, asked, _ in asked == op && process == 1 ? loss.answer : nil }
+        let session = try await Self.start(device)
+
+        let error = await #expect(throws: AndroidError.self) {
+            _ = try await session.request(HelperRequest(op: op, fields: [:]), as: HelperEmpty.self, timeout: .seconds(1))
+        }
+
+        #expect(error?.kind == .helperCrashed)
+        #expect(error?.message.hasSuffix(Self.checkFirst) == true, "\(error?.message ?? "")")
+        #expect(device.ops == ["hello", op])
+        _ = try await Self.read(session)
+        #expect(device.ops == ["hello", op, "hello", "dump"])
+        await session.close()
+    }
+
+    @Test(
+        "a request that changes nothing goes once more to a fresh helper when its own is lost before it replies",
+        arguments: ["dump", "display", "screenshot", "ping", "events"], Loss.allCases
+    )
+    func lostReadIsSentAgain(op: String, loss: Loss) async throws {
+        let device = FakeHelperDevice()
+        device.answer = { process, asked, _ in asked == op ? (process == 1 ? loss.answer : .ok("{}")) : nil }
+        let session = try await Self.start(device)
+
+        _ = try await session.request(HelperRequest(op: op, fields: [:]), as: HelperEmpty.self, timeout: .seconds(1))
+
+        #expect(device.ops == ["hello", op, "hello", op])
+        await session.close()
+    }
+
+    @Test("text a helper never read, as it had already left for idleness, goes to a fresh one")
+    func idleHelperNeverReadTheText() async throws {
+        let device = FakeHelperDevice()
+        device.answer = { process, op, _ in op == "setText" ? (process == 1 ? .bye("idle") : .ok(#"{"length":2}"#)) : nil }
+        let session = try await Self.start(device)
+
+        #expect(try await session.setText("hi").length == 2)
+
+        #expect(device.ops == ["hello", "setText", "hello", "setText"])
+        await session.close()
+    }
+
     @Test("a helper that never answers a read is ended by its pid, and a fresh one takes the read once more, with one helper_restarted note")
     func wedgedReadIsReplaced() async throws {
         let device = FakeHelperDevice()
@@ -271,7 +328,7 @@ struct HelperSessionTests {
             _ = try await session.request(.inject([tap], sync: true), as: HelperInjectReply.self, timeout: .seconds(1))
         }
 
-        #expect(error?.message == "The UiAutomation helper on emulator-5556 did not answer `inject` within 1 s. The emulator may be overloaded; retry when it responds.")
+        #expect(error?.message == "The UiAutomation helper on emulator-5556 did not answer `inject` within 1 s. \(Self.checkFirst)")
         #expect(device.ops == ["hello", "inject"])
         #expect(device.kills == [4001])
         #expect(notes.said.isEmpty)
@@ -294,10 +351,28 @@ struct HelperSessionTests {
         }
 
         #expect(error?.kind == .helperTimedOut)
+        #expect(error?.message.hasSuffix(Self.checkFirst) == (op != "events"), "\(error?.message ?? "")")
         #expect(device.ops == ["hello", op])
         #expect(device.kills == [4001])
         _ = try await Self.read(session)
         #expect(device.ops == ["hello", op, "hello", "dump"])
+        await session.close()
+    }
+
+    @Test("text the second silent helper of a command never answers still says to check the screen, after session stop")
+    func secondWedgeOnText() async throws {
+        let device = FakeHelperDevice()
+        device.answer = { process, op, _ in (op == "dump" && process == 1) || op == "setText" ? .silence : nil }
+        let session = try await Self.start(device)
+        _ = try await Self.read(session)
+
+        let error = await #expect(throws: AndroidError.self) {
+            _ = try await session.request(.setText("hi"), as: HelperTextResult.self, timeout: .seconds(1))
+        }
+
+        #expect(error?.message.hasSuffix("Run `offsider session stop --device emulator-5556` first. \(Self.checkFirst)") == true, "\(error?.message ?? "")")
+        #expect(error?.hint == "offsider session stop --device emulator-5556")
+        #expect(device.ops == ["hello", "dump", "hello", "dump", "setText"])
         await session.close()
     }
 

@@ -237,7 +237,7 @@ final class HelperSession {
         }
     }
 
-    /// An error reply throws `HelperErrorBody`; an idle `bye` restarts and resends each time; a lost helper is replaced once, except under `inject`; a silent one is, only under a screen read.
+    /// An error reply throws `HelperErrorBody`; an idle `bye` restarts and resends each time; a lost helper is replaced once, only under a request that changes nothing; a silent one is, only under a screen read.
     func request<Reply: Decodable>(_ request: HelperRequest, as type: Reply.Type, timeout: Duration) async throws -> Reply {
         try Self.decodeReply(try await send(request, timeout: timeout, expectingPayload: false).reply, as: type)
     }
@@ -295,11 +295,11 @@ final class HelperSession {
         let seconds = Int(timeout.components.seconds)
         await end(wedged)
         guard wedge == nil, !replacedAfterWedge else {
-            throw AndroidError.helperTimedOutAgain(serial, op: request.op, seconds: seconds)
+            throw AndroidError.helperTimedOutAgain(serial, op: request.op, seconds: seconds, mayHaveLanded: !request.isRepeatable)
         }
         wedge = (request.op, seconds)
         guard request.isScreenRead else {
-            throw AndroidError.helperTimedOut(serial, op: request.op, seconds: seconds)
+            throw AndroidError.helperTimedOut(serial, op: request.op, seconds: seconds, mayHaveLanded: !request.isRepeatable)
         }
         try await restart()
         guard ContinuousClock.now - began <= Self.resendWindow else {
@@ -341,10 +341,10 @@ final class HelperSession {
         return outcome
     }
 
-    /// An `inject` may have reached the device before the helper went, so it is never sent again; a later request restarts the helper.
+    /// Input or text may have reached the device before the helper went, so it is never sent again; a later request restarts the helper.
     private func recover(_ lost: HelperConnection, from detail: String, resending request: HelperRequest) async throws {
         await drop(lost)
-        guard request.op != "inject" else {
+        guard request.isRepeatable else {
             throw AndroidError.helperLostInput(serial, detail: detail)
         }
         guard !restartedAfterLoss else {

@@ -53,6 +53,18 @@ struct AndroidReplaceTextTests {
         await rig.backend.close()
     }
 
+    @Test("when the helper is lost before it answers, the text is sent no other way either: no second set, no keys")
+    func lostSetTextSendsNothingElse() async throws {
+        let rig = try Self.rig(setText: .hangUp)
+        let error = await #expect(throws: AndroidError.self) { try await Self.replace("bye\n", on: rig) }
+
+        #expect(error?.message.hasSuffix(HelperSessionTests.checkFirst) == true, "\(error?.message ?? "")")
+        #expect(rig.device.ops.filter { $0 == "setText" }.count == 1)
+        #expect(rig.device.injected.isEmpty)
+        #expect(Self.inputScripts(rig).isEmpty)
+        await rig.backend.close()
+    }
+
     @Test("a trailing newline is set without it, then pressed as Return; other newlines are set literally")
     func trailingNewline() async throws {
         let rig = try Self.rig()
