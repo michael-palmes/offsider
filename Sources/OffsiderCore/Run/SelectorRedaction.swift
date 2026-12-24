@@ -4,8 +4,8 @@ import Foundation
 public enum SelectorRedaction {
     /// Options whose values become `<N characters>`. `--mask-id` values are the app's own element ids and `--mask-region` values are coordinates, so both stay.
     public static let options: Set<String> = ["--mask-text", "--mask-label", "--mask-label-contains", "--grep", "--exclude"]
-    /// Options whose one value becomes `<redacted>`, keeping not even its length: `login --identity` is a test account's email, and `--has-value` or `--value` can be a password someone checks a field for.
-    public static let withheld: Set<String> = ["--identity", "--has-value", "--value"]
+    /// Options whose one value becomes `<redacted>`, keeping not even its length: `login --identity` is a test account's email, `--has-value` or `--value` can be a password someone checks a field for, and `app launch --arg` and `--extra` may carry a token.
+    public static let withheld: Set<String> = ["--identity", "--has-value", "--value", "--arg", "--extra"]
 
     /// The tokens with each selector value as `<N characters>` and each withheld value as `<redacted>`, in `--option value ...` and `--option=value` forms. `command` is the first token unless given; `slider --value` is a percentage and stays.
     public static func redacted(_ tokens: [String], of command: String? = nil) -> [String] {

@@ -16,6 +16,8 @@ public enum DeviceSetting: String, CaseIterable, Sendable {
     case colourCorrectionMode
     case stayAwake
     case screen
+    case autoRotate
+    case userRotation
 
     public enum Kind: String, Sendable {
         case bool, number
@@ -25,8 +27,8 @@ public enum DeviceSetting: String, CaseIterable, Sendable {
     public var kind: Kind {
         switch self {
         case .appearance, .contentSize, .colourCorrectionMode, .screen: return .text
-        case .fontScale, .windowAnimationScale, .transitionAnimationScale, .animatorDurationScale: return .number
-        case .reduceMotion, .increaseContrast, .highTextContrast, .colourInversion, .colourCorrection, .stayAwake: return .bool
+        case .fontScale, .windowAnimationScale, .transitionAnimationScale, .animatorDurationScale, .userRotation: return .number
+        case .reduceMotion, .increaseContrast, .highTextContrast, .colourInversion, .colourCorrection, .stayAwake, .autoRotate: return .bool
         }
     }
 
@@ -46,6 +48,8 @@ public enum DeviceSetting: String, CaseIterable, Sendable {
         case .colourCorrectionMode: return "Correction mode"
         case .stayAwake: return "Stay awake"
         case .screen: return "Screen"
+        case .autoRotate: return "Auto-rotate"
+        case .userRotation: return "User rotation"
         }
     }
 }

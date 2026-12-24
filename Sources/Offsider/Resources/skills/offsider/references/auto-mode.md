@@ -46,6 +46,7 @@ It stops the device's sessions, shuts it down only if this session booted it wit
 | `OFFSIDER_WAIT_LOCK` | `--wait-lock <seconds>` on input commands, setters and `batch` |
 | `timeout` or a `perl` alarm | `--deadline <seconds>`, which every command takes: exit 124 (`deadline_exceeded`) after the same clean-up as Ctrl+C |
 | `OFFSIDER_TIMINGS=1` | `--timings`, which every command takes |
+| `OFFSIDER_SIMULATOR_SESSION_IDLE`, `OFFSIDER_ANDROID_SESSION_IDLE` or `OFFSIDER_IOS_SESSION_IDLE` | `--session-idle <seconds>` (1 to 3600), which every command takes and which beats them; a phone in personal use takes at most its default (60 Android, 300 iOS), from either |
 | `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>` once (Apple-signed, 26 or later); every later command uses it; `offsider xcode` shows which Xcode is in use and why |
 | a variable that holds the booted ID | `offsider boot <name>` prints the ID: pass it as `--device` |
 | a pipe that picks fields | `--json`, read in the tool result |
@@ -61,10 +62,14 @@ It stops the device's sessions, shuts it down only if this session booted it wit
 | list phones and their models | `offsider devices --json` (`name` is an Android phone's model, `deviceType` an iPhone's) |
 | boot or stop a simulator or emulator | `offsider boot <name>`; at the end of a check `offsider session stop --device <ID> --shutdown --release-lease` |
 | install, launch or link to an app | `offsider app install <path>`, `offsider app launch --app <id>`, `offsider app open <link> --app <id>` |
+| clear an app's data for a first launch (Android) | `offsider app clear --app <id>` |
+| launch a debug build with arguments or extras | `offsider app launch --app <id> --arg <value>` (iOS) or `--extra <key>=<value>` (Android) |
 | stop or relaunch an app | `offsider app stop --app <id>`, `offsider app launch --app <id> --restart` |
 | read an installed app's version and install time | `offsider app info --app <id> --json` (install and update times on Android) |
+| read a running app's memory | `offsider app info --memory --app <id> --json` |
 | tap, type, swipe or press | `offsider tap`, `offsider type`, `offsider swipe`, `offsider key`, `offsider button` |
 | capture the screen or read logs | `offsider screenshot`, `offsider logs --app <id>` |
 | crop a screenshot to a named file | `offsider screenshot --output <path> --region x,y,w,h` (points, as `describe-ui` prints them) |
+| read animation scales, text size, auto-rotate or `user_rotation` | `offsider device-settings --device <ID> --json` |
 | set permissions, appearance or the status bar | `offsider permission`, `offsider appearance`, `offsider status-bar` |
 | check the setup | `offsider doctor --device <DEVICE_ID> --json` |

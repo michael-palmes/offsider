@@ -86,6 +86,13 @@ struct SignInTracker {
         return ledger.record(platform: device.platform, device: device.key, app: app)
     }
 
+    /// Forgets who was signed in to `app` on the device, once its data is gone.
+    @discardableResult
+    func dataCleared(app: String, deviceID: String) -> [SignInRecord] {
+        guard let device = key(of: deviceID) else { return [] }
+        return ledger.clear(platform: device.platform, device: device.key, foreground: app)
+    }
+
     /// Clears the device's record for the app; a device with no stable key is named by its id, and had nothing recorded.
     func signOut(app: String, deviceID: String) throws -> (platform: DevicePlatform, device: String, cleared: SignInRecord?) {
         let id = deviceID.trimmingCharacters(in: .whitespacesAndNewlines)

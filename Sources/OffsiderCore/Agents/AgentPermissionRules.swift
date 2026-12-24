@@ -60,6 +60,7 @@ public enum AgentPermissionRules {
     public static let allowOnce: [(command: [String], reason: String)] = [
         (["offsider", "app", "install"], "Installs a build checked against the allowed app."),
         (["offsider", "app", "uninstall"], "Removes an allowed app and its data."),
+        (["offsider", "app", "clear"], "Clears an app's data on an emulator or a test device, never on a phone in personal use."),
         (["offsider", "app", "prefs"], "Lists an allowed app's preference names, never values."),
         (["offsider", "app", "broadcast"], "Sends a broadcast to an allowed app's own receivers."),
         (["offsider", "airplane"], "Turns airplane mode on or off; session stop resets it."),

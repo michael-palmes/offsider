@@ -13,8 +13,16 @@ enum Unattended {
 
     /// This command as a person would type it, or nil when its arguments hold a selector a run manifest would hide or text typed into the device.
     static func currentCommand() -> String? {
-        let arguments = arguments()
-        guard let first = arguments.first, !typedTextCommands.contains(first), SelectorRedaction.redacted(arguments) == arguments, arguments.allSatisfy({ LogRedactor.redact($0).text == $0 }) else { return nil }
+        command(arguments())
+    }
+
+    /// This command with the global `option`'s value replaced, as a hint that runs as written; nil when `currentCommand` is.
+    static func currentCommand(_ option: String, _ value: String) -> String? {
+        command(GlobalArguments.replacing(option, with: value, in: arguments()))
+    }
+
+    private static func command(_ arguments: [String]) -> String? {
+        guard let first = GlobalArguments.split(arguments).rest.first, !typedTextCommands.contains(first), SelectorRedaction.redacted(arguments) == arguments, arguments.allSatisfy({ LogRedactor.redact($0).text == $0 }) else { return nil }
         return (["offsider"] + arguments.map(VerifyOutput.shellWord)).joined(separator: " ")
     }
 

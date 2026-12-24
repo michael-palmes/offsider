@@ -170,6 +170,32 @@ struct HungReadTests {
         #expect(armed == [false, false])
     }
 
+    /// Notes whether the watchdog was armed as a batch opened its input session.
+    private final class OpeningBackend: FakeDeviceBackend {
+        var watchdog: DeviceWatchdog?
+        var armed: [Bool] = []
+        override func openInputSession(for id: DeviceID) async throws -> any InputSession {
+            armed.append(watchdog?.isArmed == true)
+            return try await super.openInputSession(for: id)
+        }
+    }
+
+    @Test("a batch opens a phone's input session unarmed, as that can start or replace an iPhone's runner, and a simulator's armed", arguments: [
+        (DeviceID(rawValue: "00008110-000000000000001E", platform: .ios), false),
+        (DeviceID(rawValue: "R58M123ABC", platform: .android), false),
+        (HungReadTests.simulator, true),
+    ])
+    func batchSessionOnAPhoneIsUnarmed(device: DeviceID, armed: Bool) async throws {
+        let backend = OpeningBackend(trees: [])
+        let watchdog = DeviceWatchdog(grace: 600, fire: { _ in Issue.record("the watchdog fired") })
+        backend.watchdog = watchdog
+        let batch = try Batch.parse(["--no-settle", "--step", "key 40", "--device", device.rawValue])
+
+        try await batch.run(on: DeviceRouter.Route(backend: backend, device: device), logger: OffsiderLogger(), watchdog: watchdog)
+
+        #expect(backend.armed == [armed])
+    }
+
     @Test("a simulator's setup then its wait stay armed, for the bound once ready")
     func simulatorRunsSetupThenArmed() async {
         let watchdog = DeviceWatchdog(grace: 600, fire: { _ in Issue.record("the watchdog fired") })

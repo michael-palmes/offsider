@@ -1,7 +1,7 @@
 import Foundation
 import OffsiderCore
 
-extension AndroidBackend: AppLifecycleControlling {
+extension AndroidBackend: AppLaunchingWithInputs {
     public func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         let package = try ExpoDevClient.validate(appID: app)
         try await prepare()
@@ -13,8 +13,17 @@ extension AndroidBackend: AppLifecycleControlling {
     }
 
     public func launchApp(_ app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch {
+        try await launch(app, restart: restart, extras: [], on: id)
+    }
+
+    public func launchApp(_ app: String, inputs: AppLaunchInputs, on id: DeviceID) async throws -> AppLaunch {
+        guard inputs.arguments.isEmpty else { throw AppLaunchInputError("--arg is iOS only; on Android pass --extra key=value.") }
+        return try await launch(app, restart: true, extras: inputs.extras, on: id)
+    }
+
+    private func launch(_ app: String, restart: Bool, extras: [AppLaunchInputs.Extra], on id: DeviceID) async throws -> AppLaunch {
         let package = try ExpoDevClient.validate(appID: app)
-        let output = try await lifecycleShell(AndroidAppPackage.launchScript(package: package, restart: restart), package: package, on: id, label: "am start")
+        let output = try await lifecycleShell(AndroidAppPackage.launchScript(package: package, restart: restart, extras: extras), package: package, on: id, label: "am start")
         let running = try requireInstalled(output, package: package, on: id)
         if AndroidAppPackage.hasNoLauncher(output) {
             throw AppLifecycleError(.noLauncher, "\(package) on \(id.rawValue) has no launcher activity, so it cannot be launched by itself. Open it with `offsider app open <link> --app \(package)`.")

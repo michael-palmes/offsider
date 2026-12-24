@@ -18,9 +18,12 @@ public struct WarmHelperStatus: Equatable, Sendable {
 @MainActor
 public final class WarmHelperBroker {
     private let broker: HelperBroker
+    /// How long it stays after the last command.
+    public let idleSeconds: Int
 
-    init(_ broker: HelperBroker) {
+    init(_ broker: HelperBroker, idleSeconds: Int) {
         self.broker = broker
+        self.idleSeconds = idleSeconds
     }
 
     public func requestStop() {
@@ -49,7 +52,8 @@ extension AndroidBackend {
         }
         let client = try requireClient()
         let paths = HelperBrokerPaths(serial: serial, directory: try brokerHost.directory())
-        let limits = HelperBroker.Limits(idle: .seconds(HelperBrokerSettings.idleSeconds(host.environment)))
+        let idleSeconds = warmIdleSeconds(serial)
+        let limits = HelperBroker.Limits(idle: .seconds(idleSeconds))
         let log = self.log
         let timing = host.timing
         let broker = HelperBroker(
@@ -62,7 +66,7 @@ extension AndroidBackend {
             admits: admits,
             log: log
         )
-        return WarmHelperBroker(broker)
+        return WarmHelperBroker(broker, idleSeconds: idleSeconds)
     }
 
     /// Every answering warm helper, or `serial`'s alone; never starts one and never counts as use.
