@@ -34,8 +34,7 @@ enum FrozenDisplay {
         return Frozen(record: current, name: name, directory: directory)
     }
 
-    /// The whole step for one screenshot: on a frozen display, `restart` (Lock, then wake) and `recapture` once per device per `recoveryInterval`.
-    /// Returns the new capture when the picture moved; nil keeps the first, with a warning when it looked frozen.
+    /// On a frozen display, runs `restart` (Lock, then wake) and `recapture` once per device per `recoveryInterval`; nil keeps the first capture, with a warning when it looked frozen.
     static func screen(
         _ capture: CapturedScreen,
         tree: UITree,
