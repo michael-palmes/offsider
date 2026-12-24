@@ -71,6 +71,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `keyboard hide` on an iOS simulator now taps empty space between the bars of such a `Toolbar` group: a hit-test that answers with the group there is judged by what lies beneath it in the tree, so it taps only where the screen's root or an empty layer lies, never text, a row, a field or a bar.
 - `wait`, `assert`, and `app launch` and `app open` with `--wait-for`, with `--json`, list `error.hint` in `untrusted` when it names the nearest element on screen.
 - A phone that shows no window says to unlock the phone, not the emulator.
+- `batch` on a USB phone no longer ends with `the device did not answer within 60 s` while it opens its input session, which on an iPhone or iPad driven through the runner can build, start or replace that runner. A phone keeps the limits of its own there, as its reads already did; simulators and emulators are unchanged.
 
 ## [0.19.0] - 2026-12-03
 
