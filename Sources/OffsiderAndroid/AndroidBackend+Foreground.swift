@@ -64,7 +64,7 @@ extension AndroidBackend {
     private func namingWindow(_ refusal: AndroidError, focus: AndroidWindowFocus?, tree: UITree? = nil, on serial: String) async -> AndroidError {
         guard refusal.kind == .otherAppInFront else { return refusal }
         guard let focus, focus.isShade else { return await passwordSheetRefusal(serial, focus: focus, tree: tree) ?? refusal }
-        guard let reading = try? await awakeState(on: DeviceID(rawValue: serial, platform: .android)), reading.isUsable else { return refusal }
+        guard let reading = try? await awakeState(on: DeviceID(rawValue: serial, platform: .android)), reading.isUsable, reading.coveredLock == .hidden else { return refusal }
         return .shadeOpen(serial, wakeCloses: closesShade(serial))
     }
 
