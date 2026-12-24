@@ -1,4 +1,5 @@
 import Foundation
+@testable import Offsider
 @testable import OffsiderCore
 import Testing
 
@@ -44,7 +45,7 @@ struct JSONEnvelopeTests {
 
     @Test("one object per line: each gains ok, and the once-only members go to the first alone")
     func ndjson() throws {
-        let extras = [("physicalDevice", #"{"id":"<serial>"}"#)]
+        let extras = [JSONEnvelope.Member("physicalDevice", json: #"{"id":"<serial>"}"#, untrusted: [])]
         let (text, used) = JSONEnvelope.stamp("{\"a\":1}\n{\"b\":2}\n", extras: extras)
         let lines = text.split(separator: "\n").map(String.init)
         #expect(used)
@@ -112,7 +113,7 @@ struct JSONEnvelopeTests {
         let envelope = JSONEnvelope()
         #expect(envelope.stamp("{}") == "{}")
         envelope.configure(json: true)
-        envelope.attachOnce("physicalDevice", json: #""x""#)
+        envelope.attachOnce(JSONEnvelope.Member("physicalDevice", json: #""x""#, untrusted: []))
         #expect(try Self.object(envelope.stamp("{}"))["physicalDevice"] as? String == "x")
         #expect(try Self.object(envelope.stamp("{}"))["physicalDevice"] == nil)
     }
@@ -126,6 +127,96 @@ struct JSONEnvelopeTests {
         envelope.note("Warning: \"Pay\" is covered by \"Banner\"")
         #expect(try Self.object(envelope.stamp("{}"))["notes"] as? [String] == [#"Warning: "Pay" is covered by "Banner""#])
         #expect(try Self.object(envelope.stamp("{}"))["notes"] == nil)
+    }
+
+    /// A live envelope holding one warning that quotes a label from the screen.
+    static func noted() -> JSONEnvelope {
+        let envelope = JSONEnvelope()
+        envelope.configure(json: true)
+        envelope.note(#"Warning: "Pay" is covered"#)
+        return envelope
+    }
+
+    struct NotedReport: Sendable {
+        let report: String
+        let expected: String
+    }
+
+    static let notedReports: [NotedReport] = [
+        NotedReport(
+            report: "{\"a\":1}\n",
+            expected: "{\"ok\":true,\"notes\":[\"Warning: \\\"Pay\\\" is covered\"],\"a\":1,\"untrusted\":[\"notes[]\"]}\n"
+        ),
+        NotedReport(
+            report: "{\"a\":\"x\",\"untrusted\":[\"a\"]}\n",
+            expected: "{\"ok\":true,\"notes\":[\"Warning: \\\"Pay\\\" is covered\"],\"a\":\"x\",\"untrusted\":[\"notes[]\",\"a\"]}\n"
+        ),
+        NotedReport(
+            report: "{\"ok\":true,\"untrusted\":[]}",
+            expected: "{\"notes\":[\"Warning: \\\"Pay\\\" is covered\"],\"ok\":true,\"untrusted\":[\"notes[]\"]}"
+        ),
+        NotedReport(
+            report: "{\n  \"a\" : 1\n}\n",
+            expected: "{\n  \"ok\" : true,\n  \"notes\" : [\"Warning: \\\"Pay\\\" is covered\"],\n  \"a\" : 1,\n  \"untrusted\" : [\"notes[]\"]\n}\n"
+        ),
+        NotedReport(
+            report: "{\n  \"a\": \"x\",\n  \"untrusted\": [\"a\"]\n}\n",
+            expected: "{\n  \"ok\": true,\n  \"notes\": [\"Warning: \\\"Pay\\\" is covered\"],\n  \"a\": \"x\",\n  \"untrusted\": [\"notes[]\", \"a\"]\n}\n"
+        ),
+    ]
+
+    @Test("a note can quote the screen, so untrusted names notes[], last, with or without a list of the report's own", arguments: notedReports)
+    func notesAreUntrusted(sample: NotedReport) {
+        let envelope = Self.noted()
+        #expect(envelope.stamp(sample.report) == sample.expected)
+        #expect(envelope.stamp(sample.expected) == sample.expected)
+    }
+
+    @Test("a nested untrusted key, or text that only reads like one, is never taken for the report's own list")
+    func onlyTheTopLevelListCounts() throws {
+        let report = #"{"step":{"untrusted":["x"]},"said":"untrusted","quoted":"\",\"untrusted\":[","list":["untrusted"]}"#
+        let stamped = Self.noted().stamp(report)
+        #expect(stamped.hasSuffix(String(report.dropFirst().dropLast()) + #","untrusted":["notes[]"]}"#))
+        #expect(try expectUntrustedPathsResolve(stamped) == ["notes[]"])
+    }
+
+    @Test("an error object keeps its own paths beside the note's")
+    func errorKeepsItsPaths() throws {
+        let line = ErrorReporter.envelopeLine(ErrorPayload(reason: .commandFailed, message: "adb: closed"), command: "tap")
+        #expect(try expectUntrustedPathsResolve(Self.noted().stamp(line)) == ["notes[]", "error.message"])
+    }
+
+    @Test("a stream names the note on its first line alone; later lines stay byte for byte")
+    func streamNamesNotesOnce() throws {
+        let envelope = Self.noted()
+        envelope.stream()
+        let second = #"{"message":"two","untrusted":["message"]}"#
+        let lines = envelope.stamp(#"{"message":"one","untrusted":["message"]}"# + "\n" + second + "\n").split(separator: "\n").map(String.init)
+        #expect(try expectUntrustedPathsResolve(lines[0]) == ["notes[]", "message"])
+        #expect(lines[1] == second)
+        #expect(envelope.stamp(second + "\n") == second + "\n")
+    }
+
+    @Test("a physical device's name is the device's own text, so untrusted names it beside any note, on the object that carries it alone")
+    func deviceNameIsUntrusted() throws {
+        let envelope = Self.noted()
+        envelope.attachOnce(PolicyFixtures.entry().bannerMember(managed: false, wholeDevice: false))
+        let first = envelope.stamp(#"{"a":"x","untrusted":["a"]}"#)
+        #expect(try expectUntrustedPathsResolve(first) == ["physicalDevice.name", "notes[]", "a"])
+        #expect(envelope.stamp(#"{"ok":true,"b":2}"#) == #"{"ok":true,"b":2}"#)
+    }
+
+    @Test("a report that keeps its own notes gains no path for the envelope's")
+    func ownNotesStay() {
+        let report = #"{"ok":true,"notes":[]}"#
+        #expect(Self.noted().stamp(report) == report)
+    }
+
+    @Test("docs/commands.md names both paths any object can gain")
+    func envelopePathsAreDocumented() throws {
+        let page = try String(contentsOf: ErrorContractDocsTests.root.appendingPathComponent("docs/commands.md"), encoding: .utf8)
+        let row = try #require(page.split(separator: "\n").first { $0.hasPrefix("  - Any object:") })
+        #expect(row.contains("`notes[]`") && row.contains("`physicalDevice.name`"))
     }
 
     @Test("every JSON object a command prints as a binary carries ok, matching its exit code", arguments: [

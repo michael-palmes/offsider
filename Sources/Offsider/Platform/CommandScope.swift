@@ -110,7 +110,7 @@ final class CommandScope {
             bannerNote(line)
             return
         }
-        JSONEnvelope.shared.attachOnce("physicalDevice", json: allowance.bannerJSON(managed: managed, wholeDevice: whole))
+        JSONEnvelope.shared.attachOnce(allowance.bannerMember(managed: managed, wholeDevice: whole))
         let console = Console.current
         let err = console.err
         guard err.profile == .person || Self.bannerFirstTime(line, live: console.isLive) else { return }
