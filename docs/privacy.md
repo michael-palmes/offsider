@@ -30,8 +30,8 @@ Your agent sends what it sees to its model provider. Screen text is written by t
 | What | How it stays hidden | Its limit |
 | --- | --- | --- |
 | Passwords | Password fields read as bullets in every read, and `type` refuses argument text aimed at one | A secret in an ordinary field, a web view or a custom PIN pad can still show |
-| Screenshots | Password fields and keyboard text (on Android beside the keys, on iOS the bar above them) are painted black by default, plus Android's copy preview and anything [`offsider.mask.json`](capture.md#mask-file) names. Behind an iOS sheet, Offsider paints where it last saw them and reads emails off the image on the Mac | Masks follow the accessibility tree; when it cannot see everything, the capture says `maskUnproven` |
-| Video | Checks for password fields, keyboard text and anything `offsider.mask.json` names before it starts | One check, before the first frame |
+| Screenshots | Password fields and keyboard text (the strip or bar above the keys, whole, and on Android anything else beside them that is not a key) are painted black by default, plus Android's copy preview and anything [`offsider.mask.json`](capture.md#mask-file) names. Behind an iOS sheet, Offsider paints where it last saw them and reads emails off the image on the Mac | Masks follow the accessibility tree; when it cannot see everything, the capture says `maskUnproven` |
+| Video | Checks for password fields, keyboard text and anything `offsider.mask.json` names before it starts | One check, before the first frame; an autofill chip an Android keyboard does not list looks like an empty strip to it |
 | Logs | Tokens, keys, JWTs, secret URL parameters, emails, card numbers and one-time codes read `[redacted]` | It works by pattern, so a secret under an unusual key or in free text still shows |
 | Codes in the tree | One-time codes, card numbers, wallet addresses, recovery phrases, JWTs and secret URL parameters read `[redacted ...]` | By pattern too |
 | Typed text | Offsider never echoes it | Text passed as an argument shows in the Mac's process list; use `--stdin` for anything sensitive |

@@ -301,7 +301,7 @@ enum ScreenCapture {
             targets = try plan.textTargets(in: tree, hidden: isHidden)
             if plan.secure {
                 targets.add(tree.roots.flatMap { $0.flattened() }.filter { $0.isSecure || revealed?.matches($0) == true }, as: .secure)
-                // iOS paints its bar whole, below, so a suggestion that arrives after the read is covered too.
+                // The strip or bar beside the keys is painted whole, below, so a suggestion that arrives after the read is covered too.
                 if tree.platform != .ios { targets.add(KeyboardText.hiddenElements(in: tree.roots), as: .keyboard) }
             }
             for (kind, query) in selectors(of: plan) {
@@ -320,9 +320,10 @@ enum ScreenCapture {
         if let tree, plan.secure {
             // Windows, not elements, so no page can be beneath them.
             targets.frames[.keyboard, default: []] += KeyboardText.unreadWindows(in: tree).map(Optional.some)
-            let bar = KeyboardBar.placement(in: tree)
-            targets.frames[.keyboard, default: []] += bar.frames
-            keyboardUnplaced = bar.unplaced
+            for beside in [KeyboardBar.placement(in: tree), KeyboardStrip.placement(in: tree)] {
+                targets.frames[.keyboard, default: []] += beside.frames
+                keyboardUnplaced = keyboardUnplaced || beside.unplaced
+            }
             targets.frames[.copyPreview] = CopyPreview.frames(in: tree)
         }
         if let hidden, !hidden.lines.isEmpty {

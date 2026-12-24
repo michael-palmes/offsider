@@ -21,9 +21,10 @@ struct Screenshot: AsyncParsableCommand {
         Password fields are masked by default: the accessibility tree is read first and every password field is painted \
         opaque black before the image is written or compared; when a password field cannot be located, the image is \
         withheld and no file is written. The same mask paints keyboard text, counted in maskedBy as keyboard: on Android \
-        text beside the keys (suggestions, a clipboard chip, clipboard history) and Android's copy preview (copyPreview); \
-        on iOS the bar above the keys, whole, where suggestions can name a contact. An iOS keyboard whose bar the tree \
-        does not list gets a band painted where one would be, with maskUnproven keyboard and a warning. \
+        the strip above the keys, whole (suggestions, a clipboard or autofill chip), clipboard history and Android's copy \
+        preview (copyPreview); on iOS the bar above the keys, whole, where suggestions can name a contact. An iOS keyboard \
+        whose bar the tree does not list, or a floating Android one that lists nothing above its keys, gets a band painted \
+        where one would be, with maskUnproven keyboard and a warning. \
         --no-mask-secure (or OFFSIDER_MASK_SECURE=0) skips the tree read and the mask, \
         except during an evidence run that masks them. --mask-id, --mask-label, --mask-label-contains, --mask-text and --mask-emails paint the elements \
         they match the same way, even on a screen beneath a page (counted in maskedBeneath); --mask-region paints a rectangle \
