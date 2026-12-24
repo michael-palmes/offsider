@@ -9,6 +9,91 @@ import Testing
 struct FailureScreenshotTests {
     static let screen = UIScreenInfo(width: 402, height: 874, scale: 3, rotation: .portrait)
 
+    nonisolated static let commands: [String] = {
+        func leaves(_ commands: [any ParsableCommand.Type]) -> [any ParsableCommand.Type] {
+            commands.flatMap { $0.configuration.subcommands.isEmpty ? [$0] : leaves($0.configuration.subcommands) }
+        }
+        return leaves(OffsiderCommand.configuration.subcommands)
+            .filter { OffsiderCommand.helpMessage(for: $0, includeHidden: true, columns: 400).contains("--screenshot-on-fail") }
+            .map { CommandPath.of($0) }
+    }()
+
+    static func fail(_ command: String, _ arguments: [String] = ["--screenshot-on-fail"], in fixture: RunFixture) async throws -> String? {
+        let elsewhere = fixture.folder("elsewhere")
+        try FileManager.default.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
+        let route = DeviceRouter.Route(backend: try RunTests.emailBackend(), device: RunTests.device)
+        FailureScreenshot.taken = false
+        defer {
+            FailureScreenshot.taken = false
+            ErrorReporter.failureScreenshot = nil
+        }
+        var path: String?
+        await #expect(throws: ExitCode.self) {
+            try await fixture.command(EvidenceRecorder.bound(to: command, arguments: arguments, environment: fixture.environment())) {
+                path = await Screenshot.$unnamedFolder.withValue({ elsewhere }) { await FailureScreenshot.take(on: route) }
+                throw ExitCode(OffsiderExitCode.unverified.rawValue)
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere).isEmpty, "a picture landed outside the run")
+        return path
+    }
+
+    @Test("while a run records, the capture is the one `screenshot` saves there: numbered, listed and masked as the run masks", arguments: commands)
+    func recordsAsScreenshotDoes(command: String) async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        let screenshot = try Screenshot.parse(["--mask-secure", "--device", RunTests.device.rawValue])
+        try await fixture.command(fixture.recorder("screenshot")) {
+            let masks = try screenshot.masksWithRunDefaults(try screenshot.maskPlan(), device: RunTests.device)
+            _ = try await screenshot.take(try screenshot.request(), on: DeviceRouter.Route(backend: try RunTests.emailBackend(), device: RunTests.device), masks: masks)
+        }
+
+        let path = try #require(try await Self.fail(command, in: fixture))
+
+        let lines = fixture.manifest()
+        #expect(lines.map(\.command) == ["screenshot", command])
+        let (shot, failed) = (try #require(lines.first), try #require(lines.last))
+        #expect(failed.n == 2 && failed.exit == 5 && failed.reason == "condition_not_met")
+        #expect(failed.masked == 1 && failed.masked == shot.masked)
+        #expect(path == fixture.folder() + "/" + (failed.file ?? ""))
+        let picture = try Data(contentsOf: URL(fileURLWithPath: path))
+        #expect(ScreenshotMaskTests.point(try ScreenImage.decode(picture), 100, 120) == ScreenshotMaskTests.black, "the email is readable")
+        #expect(picture == (try Data(contentsOf: URL(fileURLWithPath: fixture.folder() + "/" + (shot.file ?? "")))))
+    }
+
+    @Test("a failed type's manifest line leaves out the text it typed; other commands keep their arguments")
+    func typedTextStaysOut() async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        _ = try await Self.fail("type", ["plain words", "--verify", "--screenshot-on-fail"], in: fixture)
+        _ = try await Self.fail("tap", ["--id", "save", "--verify", "--screenshot-on-fail"], in: fixture)
+
+        let lines = fixture.manifest()
+        #expect(lines.map(\.command) == ["type", "tap"])
+        #expect(lines.first?.args == nil && lines.first?.jsonLine().contains("plain words") == false)
+        #expect(lines.last?.args == ["--id", "save", "--verify", "--screenshot-on-fail"])
+    }
+
+    @Test("a run that cannot be read withholds the capture, never saving one without its masks")
+    func unreadableRunWithholds() async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        chmod(RunFolder(path: fixture.folder()).file(RunFolder.stateName), 0o644)
+
+        #expect(try await Self.fail("tap", in: fixture) == nil)
+    }
+
+    @Test("a command that captures nothing leaves the run alone, and makes no OFFSIDER_RUN folder", arguments: commands.filter { $0 != "batch" })
+    func passingLeavesRunAlone(command: String) async throws {
+        let fixture = try RunFixture()
+        let named = fixture.folder("named")
+        let recorder = EvidenceRecorder.bound(to: command, arguments: ["--screenshot-on-fail"], environment: fixture.environment(variables: ["OFFSIDER_RUN": named]))
+
+        try await fixture.command(recorder) { _ = try AmbientMasks.treeMask() }
+
+        #expect(!FileManager.default.fileExists(atPath: named))
+    }
+
     @Test("a failed wait's JSON error names the capture; a met wait has no error and no capture")
     func waitReportCarriesPath() throws {
         let failed = WaitReport(WaitOutcome(met: false, elapsed: 1, reason: "not found"), screenshot: "/Users/me/shot.png").jsonLine()

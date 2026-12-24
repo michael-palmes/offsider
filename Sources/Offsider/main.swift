@@ -94,9 +94,7 @@ struct OffsiderCommand: AsyncParsableCommand {
                 command: path,
                 waitOption: (command as? any LockingCommand)?.waitLock
             )
-            let recorder = EvidenceRecorder.records(path)
-                ? EvidenceRecorder(environment: .live(), command: path, arguments: Self.arguments(after: path, in: arguments))
-                : EvidenceRecorder.current
+            let recorder = EvidenceRecorder.bound(to: path, arguments: Self.arguments(after: path, in: arguments), environment: .live())
             let queue = PersonStepQueue(environment: .live(), command: path, arguments: Self.arguments(after: path, in: arguments))
             try await PersonStepQueue.$current.withValue(queue) {
                 try await EvidenceRecorder.$current.withValue(recorder) {

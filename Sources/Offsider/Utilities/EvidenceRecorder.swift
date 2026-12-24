@@ -38,7 +38,8 @@ final class EvidenceRecorder {
     }
 
     /// Nil records nothing.
-    let environment: EvidenceRunEnvironment?
+    private(set) var environment: EvidenceRunEnvironment?
+    private let failureEnvironment: EvidenceRunEnvironment?
     /// The command path, such as `screenshot` or `batch`.
     let command: String
     /// The arguments after the command path, before redaction.
@@ -49,8 +50,9 @@ final class EvidenceRecorder {
     private var pending: [Int: Entry] = [:]
     private var nextID = 0
 
-    nonisolated init(environment: EvidenceRunEnvironment?, command: String, arguments: [String]) {
+    nonisolated init(environment: EvidenceRunEnvironment?, failureEnvironment: EvidenceRunEnvironment? = nil, command: String, arguments: [String]) {
         self.environment = environment
+        self.failureEnvironment = failureEnvironment
         self.command = command
         self.arguments = arguments
     }
@@ -60,6 +62,18 @@ final class EvidenceRecorder {
 
     static func records(_ command: String) -> Bool {
         recordingCommands.contains(command) || command.hasPrefix("run ")
+    }
+
+    static func bound(to command: String, arguments: [String], environment: EvidenceRunEnvironment) -> EvidenceRecorder {
+        EvidenceRecorder(environment: records(command) ? environment : nil, failureEnvironment: environment, command: command, arguments: arguments)
+    }
+
+    func recordFailureScreenshot() {
+        environment = environment ?? failureEnvironment
+    }
+
+    nonisolated static func recordedArguments(_ arguments: [String], of command: String) -> [String]? {
+        Unattended.typedTextCommands.contains(command) ? nil : SelectorRedaction.redacted(arguments).map { LogRedactor.redact($0).text }
     }
 
     /// The run `device`'s captures record into, found once per device; a run that cannot be read is an error, never no run, so no capture drops its masks.
@@ -244,7 +258,7 @@ final class EvidenceRecorder {
         let manifestLine = RunManifestLine(
             n: entry.number, file: entry.file, command: command, step: step, line: line, device: entry.device, platform: entry.platform,
             time: entry.reservedAt ?? entry.start, ms: Int((now.timeIntervalSince(entry.start) * 1000).rounded()), exit: Int(exit), reason: reason,
-            args: step == nil ? SelectorRedaction.redacted(arguments).map { LogRedactor.redact($0).text } : nil,
+            args: step == nil ? Self.recordedArguments(arguments, of: command) : nil,
             output: entry.output, diff: entry.diff, masked: entry.masked, skippedBeneath: entry.skippedBeneath, maskUnproven: entry.maskUnproven, changed: entry.changed, expect: entry.expect, entries: entry.entries, redacted: entry.redacted,
             prompt: entry.prompt, button: entry.button, fields: entry.fields, ask: ask, enrolled: entry.enrolled
         )
