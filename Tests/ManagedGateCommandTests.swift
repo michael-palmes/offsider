@@ -35,10 +35,8 @@ struct ManagedGateCommandTests {
         #expect(error?.userFacingDescription.hasSuffix("Ask the administrator of this Mac.") == true, sourceLocation: sourceLocation)
     }
 
-    @Test("forceMasks refuses every way to drop a mask or redaction, for a person and an agent alike, and asks no one")
+    @Test("forceMasks refuses every way to drop a mask or redaction, for a person and an agent alike, and asks no one", .ownConsent)
     func forceMasks() async throws {
-        UnmaskedConsent.confirmed = false
-        defer { UnmaskedConsent.confirmed = false }
         let unmasked = try VideoMaskOptions.parse(["--unmasked"])
         let plain = try VideoMaskOptions.parse([])
         let shot = try Screenshot.parse(["--no-mask-secure", "--device", "emulator-5554"])

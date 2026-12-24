@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import OffsiderCore
+import Synchronization
 
 extension ScreenCompare.Outcome: ExpressibleByArgument {}
 
@@ -632,7 +633,16 @@ extension Screenshot {
 
 /// `--no-mask-secure` and `OFFSIDER_MASK_SECURE=0` show password fields, so for an agent a person confirms them first.
 enum UnmaskedConsent {
-    nonisolated(unsafe) static var confirmed = false
+    /// Whether a person confirmed; only `confirm` can say so.
+    final class Record: Sendable {
+        private let given = Mutex(false)
+        var isGiven: Bool { given.withLock { $0 } }
+        fileprivate func give() { given.withLock { $0 = true } }
+    }
+
+    /// One per process; a test binds its own, so a confirmation in one never opens the gate in another.
+    @TaskLocal static var record = Record()
+    static var confirmed: Bool { record.isGiven }
 
     static let managedOutcome = "Nothing was captured or read."
 
@@ -657,6 +667,6 @@ enum UnmaskedConsent {
         guard profile == .agent, !confirmed else { return }
         guard PersonPresence.terminal() else { throw CLIError.personRequired(refusal, ask: PersonPresence.terminalAsk()) }
         try await PersonPresence.confirm(reason: reason)
-        confirmed = true
+        record.give()
     }
 }
