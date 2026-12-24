@@ -92,7 +92,7 @@ A configuration profile in the domain `com.mpalmes.offsider` sets a ceiling over
 - The release is published immutable with `SHA256SUMS` and a GitHub build provenance attestation; the Homebrew tap updates only through its own checked pull request.
 - From 0.18.0 it also attaches the provenance bundle for offline checks, a CycloneDX SBOM attested on the tarball, its build record and the `SECURITY.md` it shipped with, and a tag is refused unless that file names its version.
 
-Every job of the 0.18.0 release ran on a GitHub-hosted runner. To check a copy yourself: [Verify an install](../SECURITY.md#verify-an-install).
+Every job of the 0.19.0 release ran on a GitHub-hosted runner. To check a copy yourself: [Verify an install](../SECURITY.md#verify-an-install).
 
 ## What it is built from
 
