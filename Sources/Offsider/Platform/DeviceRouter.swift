@@ -133,7 +133,7 @@ enum DeviceRouter {
         let policy = gate.policy()
         if !policy.drivesWhole(allowance), let refusal = SessionIdleOption.personalPhoneRefusal(sessionIdle(), platform: platform, device: key) {
             scope.audit.noteRefusal(platform: platform, key: key, code: "personal_phone", managed: policy.managed.present)
-            throw CLIError(errorDescription: refusal, reason: .usage, hint: SessionIdleOption.personalPhoneLimits[platform].map { "\(SessionIdleOption.option) \($0)" })
+            throw CLIError(errorDescription: refusal, reason: .usage, hint: Unattended.currentCommand(SessionIdleOption.option, String(SessionIdleOption.limit(platform, testDevice: false))))
         }
         scope.noteAllowed(allowance, policy: policy)
         return allowance

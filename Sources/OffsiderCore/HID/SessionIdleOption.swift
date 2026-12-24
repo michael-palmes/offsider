@@ -10,13 +10,39 @@ public enum SessionIdleOption {
     /// What this process's `--session-idle` asked for; nil without the option.
     nonisolated(unsafe) public static var chosen: Int?
 
-    /// The most a phone in personal use takes: its broker's own default, so there the option can only shorten its session.
-    public static let personalPhoneLimits: [DevicePlatform: Int] = [.ios: 300, .android: 60]
+    /// The most seconds a session on a physical device may stay warm: its broker's own default on a phone in personal use, so there a setting can only shorten it.
+    public static func limit(_ platform: DevicePlatform, testDevice: Bool) -> Int {
+        if testDevice { return range.upperBound }
+        switch platform {
+        case .ios: return 300
+        case .android: return 60
+        }
+    }
 
     /// Why `seconds` is too long for a phone in personal use on `platform`, naming the limit; nil when it fits or no option was given.
     public static func personalPhoneRefusal(_ seconds: Int?, platform: DevicePlatform, device: String) -> String? {
-        guard let seconds, let limit = personalPhoneLimits[platform], seconds > limit else { return nil }
+        let limit = limit(platform, testDevice: false)
+        guard let seconds, seconds > limit else { return nil }
         return "\(device) is in personal use, not a test device, so --session-idle may be at most \(limit) seconds on it (up to \(range.upperBound) only on simulators, emulators and test devices). Nothing was sent."
+    }
+
+    /// The variables that lengthen a session on a physical device; a phone keeps Android's helper warm only with `OFFSIDER_ANDROID_SESSION=on`.
+    public static func deviceVariables(_ platform: DevicePlatform, environment: [String: String]) -> [String] {
+        switch platform {
+        case .ios: return ["OFFSIDER_IOS_SESSION_IDLE", "OFFSIDER_IOS_RUNNER_IDLE"]
+        case .android: return environment["OFFSIDER_ANDROID_SESSION"]?.lowercased() == "on" ? ["OFFSIDER_ANDROID_SESSION_IDLE"] : []
+        }
+    }
+
+    /// Names each variable that asks for more than a phone in personal use takes, with the limit used instead; nil when none does.
+    public static func heldNote(environment: [String: String], platform: DevicePlatform, device: String) -> String? {
+        let limit = limit(platform, testDevice: false)
+        let held = deviceVariables(platform, environment: environment).compactMap { name -> String? in
+            guard let seconds = environment[name].flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), seconds > limit else { return nil }
+            return "\(name)=\(seconds)"
+        }
+        guard !held.isEmpty else { return nil }
+        return "\(held.joined(separator: " and ")) \(held.count == 1 ? "is" : "are") held to \(limit) seconds on \(device), which is in personal use (up to \(range.upperBound) only on simulators, emulators and test devices)."
     }
 
     /// A whole number of seconds in `range`, else nil.

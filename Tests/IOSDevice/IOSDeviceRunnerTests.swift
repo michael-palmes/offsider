@@ -12,24 +12,25 @@ struct RunnerSessionTests {
 
     static func record(
         pid: Int32 = 4242, buildKey: String = "key", version: String = RunnerClient.protocolVersion,
-        process: RunnerProcessIdentity? = FakeRunnerProcesses.identity, state: RunnerSessionRecord.State = .running
+        process: RunnerProcessIdentity? = FakeRunnerProcesses.identity, state: RunnerSessionRecord.State = .running, idleSeconds: Int? = 300
     ) -> RunnerSessionRecord {
         RunnerSessionRecord(
             udid: udid, pid: pid, port: 31337, token: "old-token",
             startedAt: started, lastUsed: started.addingTimeInterval(30),
-            buildKey: buildKey, version: version, transport: .usbmux, process: process, state: state
+            buildKey: buildKey, version: version, transport: .usbmux, process: process, state: state, idleSeconds: idleSeconds
         )
     }
 
     static func manager(
         root: String, processes: FakeRunnerProcesses, transport: FakeRunnerTransport, builder: FakeRunnerBuilder = FakeRunnerBuilder(),
         environment: [String: String] = [:], now: @escaping @Sendable () -> Date = { Date() }, startTimeout: TimeInterval = 150, lockTimeout: TimeInterval = 180,
-        usbmux: any UsbmuxListing = FakeUsbmuxListing.onUSB(udid), usbmuxCheckInterval: TimeInterval = 2, usbmuxGrace: TimeInterval = 10
+        usbmux: any UsbmuxListing = FakeUsbmuxListing.onUSB(udid), usbmuxCheckInterval: TimeInterval = 2, usbmuxGrace: TimeInterval = 10,
+        idleLimit: Int = 300
     ) -> RunnerSessionManager {
         RunnerSessionManager(
             store: RunnerSessionStore(root: root), builder: builder, processes: processes, environment: environment,
             developerDirectory: "/Xcode.app/Contents/Developer", transport: { _, _ in transport }, log: { _, _ in }, now: now,
-            startTimeout: startTimeout, lockTimeout: lockTimeout, usbmux: usbmux, usbmuxCheckInterval: usbmuxCheckInterval, usbmuxGrace: usbmuxGrace
+            startTimeout: startTimeout, lockTimeout: lockTimeout, usbmux: usbmux, usbmuxCheckInterval: usbmuxCheckInterval, usbmuxGrace: usbmuxGrace, idleLimit: idleLimit
         )
     }
 
@@ -105,7 +106,7 @@ struct RunnerSessionTests {
         let token = try #require(launch.environment["TEST_RUNNER_OFFSIDER_RUNNER_TOKEN"])
         #expect(token.count == 64 && token.allSatisfy(\.isHexDigit) && token == client.token)
         let saved = try #require(try RunnerSessionStore(root: root).read(udid: Self.udid))
-        #expect(saved.pid == 5151 && saved.token == token && saved.buildKey == "key")
+        #expect(saved.pid == 5151 && saved.token == token && saved.buildKey == "key" && saved.idleSeconds == 45)
         #expect(String(saved.port) == launch.environment["TEST_RUNNER_OFFSIDER_RUNNER_PORT"])
         #expect(transport.calls.last?.token == token)
     }
@@ -349,10 +350,44 @@ struct RunnerSessionTests {
         #expect(processes.launches.count == 1)
     }
 
-    @Test("OFFSIDER_IOS_RUNNER_IDLE is clamped to 1 to 3600 seconds", arguments: [("999999", 3600), ("45", 45), ("0", 300), ("x", 300)])
-    func idleClamp(value: String, seconds: Int) {
-        let manager = Self.manager(root: "/nonexistent", processes: FakeRunnerProcesses(), transport: FakeRunnerTransport(), environment: ["OFFSIDER_IOS_RUNNER_IDLE": value])
-        #expect(manager.idleSeconds == seconds)
+    @Test("OFFSIDER_IOS_RUNNER_IDLE takes up to 3600 seconds on a test device and up to 300 on a phone in personal use", arguments: [
+        ("999999", 3600, 300), ("900", 900, 300), ("45", 45, 45), ("0", 300, 300), ("x", 300, 300),
+    ])
+    func idleClamp(value: String, testDevice: Int, personal: Int) {
+        for (limit, seconds) in [(3600, testDevice), (300, personal)] {
+            let manager = Self.manager(
+                root: "/nonexistent", processes: FakeRunnerProcesses(), transport: FakeRunnerTransport(), environment: ["OFFSIDER_IOS_RUNNER_IDLE": value], idleLimit: limit
+            )
+            #expect(manager.idleSeconds == seconds)
+        }
+    }
+
+    @Test("a runner started with a longer idle time, or one that does not say, is replaced on a phone in personal use and kept on a test device", arguments: [
+        (900, 300, true), (nil, 300, true), (300, 300, false), (900, 3600, false), (nil, 3600, false),
+    ] as [(Int?, Int, Bool)])
+    func longIdleReplaced(recorded: Int?, limit: Int, replaced: Bool) async throws {
+        let root = RunnerTestPaths.temporaryRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try RunnerSessionStore(root: root).write(Self.record(idleSeconds: recorded))
+        let processes = FakeRunnerProcesses(alive: [4242])
+        let manager = Self.manager(
+            root: root, processes: processes, transport: FakeRunnerTransport(buildKey: "key"), environment: ["OFFSIDER_IOS_RUNNER_IDLE": "900"], idleLimit: limit
+        )
+
+        _ = try await manager.connect(.device(udid: Self.udid), deviceName: "iPhone")
+
+        #expect(processes.terminations == (replaced ? [4242] : []))
+        #expect(processes.launches.map { $0.environment["TEST_RUNNER_OFFSIDER_RUNNER_IDLE_SECONDS"] } == (replaced ? ["300"] : []))
+    }
+
+    @Test("a backend's runner is held to a phone in personal use's idle time unless its device is a test device", arguments: [(false, 300), (true, 3600)])
+    func backendIdleLimit(testDevice: Bool, limit: Int) async throws {
+        var host = IOSDeviceHost.fake(try FakeDevicectl.listing("devicectl-list-xcode26.json"))
+        host.runnerSource = URL(fileURLWithPath: "/nonexistent/runner")
+        let backend = IOSDeviceBackend(host: host) { _, _ in }
+        backend.drivesWhole = testDevice
+        let manager = try #require(try await backend.runnerConnector() as? RunnerSessionManager)
+        #expect(manager.idleLimit == limit)
     }
 
     @Test("xcodebuild for the runner sees only the allowed environment, never the caller's secrets or TEST_RUNNER_ settings")
