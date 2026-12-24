@@ -49,7 +49,7 @@ struct ReactNativeGotchaTests {
 
         let report = try Self.json(try await app.run("screenshot --mask-emails --mask-skip-beneath --json --output \(path)").stdout)
 
-        #expect(report["skippedBeneath"] as? [String: Int] == ["emails": 1], "\(report)")
+        #expect(report["skippedBeneath"] as? [String: Int] == ["rules": 1], "\(report)")
         #expect(report["masked"] as? Int == 0, "\(report)")
     }
 
@@ -305,13 +305,13 @@ struct ReactNativeGotchaTests {
             let path = directory.appendingPathComponent("emails.png").path
             let emails = try await app.run("screenshot --mask-emails --scale points --json --output \(AndroidE2E.quote(path))")
             let report = try Self.json(emails.stdout)
-            #expect(((report["maskedBy"] as? [String: Int])?["emails"] ?? 0) >= 1, "\(report)")
+            #expect(try ReactNativeEvidenceTests.ruleMatches(report["maskedBy"] as? [String: Int]) >= 1, "\(report)")
             #expect(try ReactNativeEvidenceTests.pixel(atPoint: (field.x + 40, field.y + field.height / 2), in: path) == [0, 0, 0], "the email behind the sheet was left unmasked")
 
             let text = try Self.json(try await app.run(#"screenshot --mask-text '\.\.\.' --json --output "# + AndroidE2E.quote(path)).stdout)
             if platform == .android {
                 #expect(report["maskUnproven"] == nil, "\(report)")
-                #expect((text["maskedBy"] as? [String: Int])?["text"] == 2, "\(text)")
+                #expect(try ReactNativeEvidenceTests.ruleMatches(text["maskedBy"] as? [String: Int]) == 2, "\(text)")
             } else {
                 // The field was read before the sheet rose, so the tree cache paints it, and says so.
                 #expect(report["maskUnproven"] as? String == "remembered", "\(report)")

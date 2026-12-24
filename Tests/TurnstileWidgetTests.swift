@@ -77,7 +77,7 @@ struct TurnstileWidgetTests {
     }
 
     private static func json(in output: String) throws -> [String: Any] {
-        let line = try #require(output.split(separator: "\n").last { $0.hasPrefix("{\"version\"") }, "no JSON line in: \(output)")
+        let line = try #require(output.split(separator: "\n").last { $0.hasPrefix("{") }, "no JSON line in: \(output)")
         return try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     }
 
