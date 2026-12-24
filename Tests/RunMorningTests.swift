@@ -303,9 +303,35 @@ struct RunMorningTests {
         #expect(fixture.manifest().last?.command == "screenshot")
     }
 
-    @Test("a device that is there but not ready, locked or still booting is no drop", arguments: [
+    /// `login` and `login --fill` wrap what stopped them, and `--json` wraps that again once its report is printed.
+    nonisolated static func stoppedLogin(_ cause: AndroidError, json: Bool = false) -> any Error {
+        let stopped = LoginFailure(report: .stopped(app: "com.example.app", key: "dev", identity: .filled, password: .notFilled), underlying: cause)
+        return json ? ReportedFailure(underlying: stopped, exitCode: stopped.exitCode) : stopped
+    }
+
+    nonisolated static func stoppedFill(_ cause: AndroidError) -> any Error {
+        LoginFillFailure(report: LoginFillReport(app: "com.example.app", key: "dev", target: .password, fields: []), underlying: cause)
+    }
+
+    nonisolated static let offline = AndroidError(.deviceOffline, "Emulator emulator-5554 is offline in adb.")
+
+    @Test("an emulator that goes offline while login types is a drop, and its next working command brings it back", arguments: [
+        stoppedLogin(offline), stoppedLogin(offline, json: true), stoppedFill(offline),
+    ])
+    func offlineMidLogin(_ failure: any Error) async throws {
+        let fixture = try RunFixture()
+        try Self.startRun(fixture, devices: [Self.emulator])
+        await Self.command(fixture, name: "login", device: Self.emulator) { throw failure }
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent])
+        #expect(fixture.manifest().last?.reason == "device_not_ready")
+        await Self.command(fixture, device: Self.emulator) {}
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent, RunManifestLine.deviceBackEvent])
+    }
+
+    @Test("a device that is there but not ready, locked or still booting is no drop, a login it stopped included", arguments: [
         CLIError(errorDescription: "Locked.", reason: .deviceLocked) as any Error,
         AndroidError(.stillBooting, "Emulator emulator-5554 is still booting."),
+        stoppedLogin(AndroidError(.stillBooting, "Emulator emulator-5554 is still booting.")),
     ])
     func notADrop(_ failure: any Error) async throws {
         let fixture = try RunFixture()

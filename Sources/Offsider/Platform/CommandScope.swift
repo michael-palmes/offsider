@@ -199,8 +199,9 @@ final class CommandScope {
 
     /// The device a failure says has gone (not listed, not wired, or offline in adb): the routed one, else the one the command named; nil for any other failure.
     func goneDevice(after error: any Error, reason: String?, named: String? = ErrorReporter.context.device) -> RunDevice? {
-        let underlying = (error as? ReportedFailure)?.underlying ?? error
-        guard RunDeviceDrop.isDrop(reason: reason, offline: (underlying as? AndroidError)?.kind == .deviceOffline) else { return nil }
+        var cause = error
+        while let wrapped = cause as? any WrappedFailure { cause = wrapped.underlying }
+        guard RunDeviceDrop.isDrop(reason: reason, offline: (cause as? AndroidError)?.kind == .deviceOffline) else { return nil }
         return routes.last.map { RunDevice($0.device) } ?? named.flatMap(RunDeviceArgument.parsed)
     }
 

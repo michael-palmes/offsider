@@ -139,7 +139,7 @@ extension LoginFlow {
 }
 
 /// A fill that stopped: `report` says which fields were filled before it did.
-struct LoginFillFailure: LocalizedError, UserFacingError, OffsiderFailure {
+struct LoginFillFailure: LocalizedError, UserFacingError, OffsiderFailure, WrappedFailure {
     var report: LoginFillReport
     let underlying: any Error
 

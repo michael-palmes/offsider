@@ -8,8 +8,13 @@ protocol JSONReportingCommand {
     var wantsJSON: Bool { get }
 }
 
+/// A failure that carries the one that caused it.
+protocol WrappedFailure: Error {
+    var underlying: any Error { get }
+}
+
 /// A failure whose JSON report the command already printed; only the stderr line and the exit code remain.
-struct ReportedFailure: UserFacingError {
+struct ReportedFailure: UserFacingError, WrappedFailure {
     let underlying: any Error
     let exitCode: OffsiderExitCode
 
