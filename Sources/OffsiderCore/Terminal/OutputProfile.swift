@@ -93,6 +93,52 @@ public enum UntrustedPaths {
         }
         return String(inner) + (empty ? "" : ",") + keyText + ":" + list + "}" + trailing
     }
+
+    /// `json` with `paths` at the front of the top-level `"untrusted"` list it has, or with a list of its own when it has none.
+    static func adding(_ paths: [String], to json: String) -> String {
+        guard !paths.isEmpty else { return json }
+        let bytes = Array(json.utf8)
+        guard let start = topLevelValue(of: key, in: bytes) else { return appending(paths, to: json) }
+        guard bytes[start] == UInt8(ascii: "[") else { return json }
+        let pretty = bytes[..<start].contains(UInt8(ascii: "\n"))
+        var list = ""
+        OrderedJSON.array(paths.map(OrderedJSON.string)).writeInline(to: &list, pretty: pretty)
+        let rest = bytes[(start + 1)...]
+        let empty = rest.first { !JSONEnvelope.isSpace($0) } == UInt8(ascii: "]")
+        let separator = empty ? "" : pretty ? ", " : ","
+        return String(decoding: bytes[..<start], as: UTF8.self) + list.dropLast() + separator + String(decoding: rest, as: UTF8.self)
+    }
+
+    /// The offset of the value of the top-level member `name` in one JSON object's bytes; a nested key or a string with the same text never counts.
+    private static func topLevelValue(of name: String, in bytes: [UInt8]) -> Int? {
+        let name = Array(name.utf8)
+        var depth = 0
+        var atKey = false
+        var index = 0
+        while index < bytes.count {
+            switch bytes[index] {
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                depth += 1
+                atKey = depth == 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth -= 1
+            case UInt8(ascii: ","):
+                atKey = depth == 1
+            case UInt8(ascii: "\""):
+                let start = index + 1
+                index = start
+                while index < bytes.count, bytes[index] != UInt8(ascii: "\"") { index += bytes[index] == UInt8(ascii: "\\") ? 2 : 1 }
+                if atKey, index < bytes.count, bytes[start..<index].elementsEqual(name) {
+                    return bytes[(index + 1)...].firstIndex { !JSONEnvelope.isSpace($0) && $0 != UInt8(ascii: ":") }
+                }
+                atKey = false
+            default:
+                break
+            }
+            index += 1
+        }
+        return nil
+    }
 }
 
 extension OrderedJSON {

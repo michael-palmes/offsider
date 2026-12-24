@@ -8,7 +8,20 @@ public final class JSONEnvelope: @unchecked Sendable {
     private let lock = NSLock()
     private var active = false
     /// Members the next stamped object takes once, such as `physicalDevice`.
-    private var pending: [(String, String)] = []
+    private var pending: [Member] = []
+
+    /// A member stamped into an object after its report was built, with the paths in it that `untrusted` must then name.
+    public struct Member: Sendable {
+        let key: String
+        let json: String
+        let untrusted: [String]
+
+        public init(_ key: String, json: String, untrusted: [String]) {
+            self.key = key
+            self.json = json
+            self.untrusted = untrusted
+        }
+    }
 
     public init() {}
 
@@ -28,10 +41,10 @@ public final class JSONEnvelope: @unchecked Sendable {
     }
 
     /// Adds `member` to the next object printed, once per process; a later value for the same key replaces an unprinted one.
-    public func attachOnce(_ key: String, json value: String) {
+    public func attachOnce(_ member: Member) {
         lock.withLock {
-            pending.removeAll { $0.0 == key }
-            pending.append((key, value))
+            pending.removeAll { $0.key == member.key }
+            pending.append(member)
         }
     }
 
@@ -62,7 +75,7 @@ public final class JSONEnvelope: @unchecked Sendable {
             if !notes.isEmpty {
                 var list = ""
                 OrderedJSON.array(notes.map { .string($0) }).writeInline(to: &list, pretty: false)
-                extras.append(("notes", list))
+                extras.append(Member("notes", json: list, untrusted: ["notes[]"]))
             }
             let (stamped, used) = Self.stamp(text, extras: extras, firstOnly: streaming)
             if Self.opensObject(text) { stampedOnce = true }
@@ -86,7 +99,7 @@ public final class JSONEnvelope: @unchecked Sendable {
     private var passNext = false
 
     /// Pure: each JSON object in `text` (the whole chunk, or one per line) gains `ok` when it has none, and the first gains `extras`; with `firstOnly`, later lines stay as they are.
-    public static func stamp(_ text: String, extras: [(String, String)] = [], firstOnly: Bool = false) -> (text: String, usedExtras: Bool) {
+    public static func stamp(_ text: String, extras: [Member] = [], firstOnly: Bool = false) -> (text: String, usedExtras: Bool) {
         guard opensObject(text) else { return (text, false) }
         if let object = object(in: text) {
             return (stamped(text, object: object, extras: extras), !extras.isEmpty)
@@ -128,11 +141,12 @@ public final class JSONEnvelope: @unchecked Sendable {
         try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
     }
 
-    private static func stamped(_ text: String, object: [String: Any], extras: [(String, String)]) -> String {
+    private static func stamped(_ text: String, object: [String: Any], extras: [Member]) -> String {
         var members: [(String, String)] = []
         if object["ok"] == nil { members.append(("ok", ok(for: object) ? "true" : "false")) }
-        members += extras.filter { object[$0.0] == nil }
-        return insert(into: text, members: members)
+        let added = extras.filter { object[$0.key] == nil }
+        members += added.map { ($0.key, $0.json) }
+        return UntrustedPaths.adding(added.flatMap(\.untrusted), to: insert(into: text, members: members))
     }
 
     /// `members` written after the opening brace, in the object's own style: compact, or pretty with its indent and colon.
