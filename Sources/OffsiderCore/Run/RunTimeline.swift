@@ -117,8 +117,8 @@ public struct RunTimeline: Equatable, Sendable {
         }
     }
 
-    /// An entry's batch line and arguments may name a control from the screen, and an alert's prompt and button and a person step's ask are the device's words.
-    static let untrustedPaths = UntrustedPaths.under("entries[]", ["line", "args[]", "prompt", "button", "ask"])
+    /// An entry's batch line and arguments may name a control from the screen, an alert's prompt and button and a person step's ask are the device's words, and any program can name an unrecorded file.
+    static let untrustedPaths = UntrustedPaths.under("entries[]", ["line", "args[]", "prompt", "button", "ask"]) + ["unrecorded[]"]
 
     /// `{"version":1,"dir","label","startedAt","stoppedAt","entries":[…],"entriesTotal","files","failures","unrecorded":[…],"unrecordedTotal","manifestTruncated","sharedFolder","untrusted":[…]}`; `entries` and `unrecorded` hold the latest `recent`.
     public func jsonLine(timeZone: TimeZone = .current) -> String {

@@ -437,6 +437,15 @@ struct UntrustedSinkTests {
         }
     }
 
+    @Test("docs/commands.md names every path a run's JSON can list as untrusted, beside its command")
+    func runPathsAreDocumented() throws {
+        let page = try String(contentsOf: ErrorContractDocsTests.root.appendingPathComponent("docs/commands.md"), encoding: .utf8)
+        for (command, paths) in [("run stop --json", RunTimeline.untrustedPaths), ("run status --morning --json", RunMorning.untrustedPaths)] {
+            let row = try #require(page.split(separator: "\n").first { $0.hasPrefix("  - `\(command)`:") }, "no untrusted row for \(command)")
+            for path in paths { #expect(row.contains("`\(path)`"), "\(command) leaves out \(path)") }
+        }
+    }
+
     static let tree = UITree(platform: .ios, device: "fake-device", roots: [
         FakeUI.node(.application, label: "Playground", children: [
             FakeUI.node(.group, children: [FakeUI.node(.button, id: "save", label: "Save", value: "on")]),
