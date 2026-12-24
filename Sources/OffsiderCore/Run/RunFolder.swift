@@ -306,29 +306,63 @@ public struct RunFolder: Equatable, Sendable {
 
     /// `manifestRead` through `UntrustedRead` in the folder's own descriptor, the folder checked on that descriptor, so a swap between check and read changes nothing.
     public func privateManifestRead(uid: uid_t = getuid()) -> (lines: [RunManifestLine], truncated: Bool, refusal: ManifestRefusal?) {
+        let read = privateRead(uid: uid, listing: false)
+        return (read.lines, read.truncated, read.refusal)
+    }
+
+    /// `privateManifestRead` with the unrecorded files listed from the same open folder, for `run stop`; none when the manifest was refused or cut short.
+    public func privateTimelineRead(uid: uid_t = getuid()) -> (lines: [RunManifestLine], truncated: Bool, refusal: ManifestRefusal?, unrecorded: [String]) {
+        let read = privateRead(uid: uid, listing: true)
+        let unrecorded = read.refusal == nil && !read.truncated ? Self.unrecorded(read.names, given: read.lines) : []
+        return (read.lines, read.truncated, read.refusal, unrecorded)
+    }
+
+    private func privateRead(uid: uid_t, listing: Bool) -> (lines: [RunManifestLine], truncated: Bool, refusal: ManifestRefusal?, names: [String]) {
         let folder = unsafe open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard folder >= 0 else { return ([], false, errno == ENOENT ? nil : errno == ELOOP || errno == ENOTDIR ? .link : .notYours) }
+        guard folder >= 0 else { return ([], false, errno == ENOENT ? nil : errno == ELOOP || errno == ENOTDIR ? .link : .notYours, []) }
         defer { close(folder) }
         var info = stat()
-        guard unsafe fstat(folder, &info) == 0, info.st_uid == uid else { return ([], false, .notYours) }
-        guard info.st_mode & (S_IWGRP | S_IWOTH) == 0 else { return ([], false, .writableByOthers) }
+        guard unsafe fstat(folder, &info) == 0, info.st_uid == uid else { return ([], false, .notYours, []) }
+        guard info.st_mode & (S_IWGRP | S_IWOTH) == 0 else { return ([], false, .writableByOthers, []) }
+        let names = listing ? Self.entryNames(in: folder) : []
         let data: Data
         do {
             data = try UntrustedRead.data(named: Self.manifestName, inFolder: folder, owner: uid, maxBytes: Self.manifestReadLimit + 1, truncate: true)
         } catch .missing {
-            return ([], false, nil)
+            return ([], false, nil, names)
         } catch .symlink {
-            return ([], false, .link)
+            return ([], false, .link, [])
         } catch {
-            return ([], false, .notYours)
+            return ([], false, .notYours, [])
         }
-        return (Self.lines(data.prefix(Self.manifestReadLimit)), data.count > Self.manifestReadLimit, nil)
+        return (Self.lines(data.prefix(Self.manifestReadLimit)), data.count > Self.manifestReadLimit, nil, names)
+    }
+
+    /// The names in the open folder `folder`, read through a descriptor of its own so the folder checked is the one listed.
+    static func entryNames(in folder: Int32) -> [String] {
+        let descriptor = unsafe openat(folder, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { return [] }
+        guard let directory = unsafe fdopendir(descriptor) else {
+            close(descriptor)
+            return []
+        }
+        defer { unsafe closedir(directory) }
+        var names: [String] = []
+        while let entry = unsafe readdir(directory) {
+            let length = unsafe Int(entry.pointee.d_namlen)
+            let name = unsafe withUnsafeBytes(of: entry.pointee.d_name) { String(decoding: $0.prefix(length), as: UTF8.self) }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        return names
     }
 
     /// Numbered files no manifest line names, such as a capture whose command was killed before it could record it.
     public func unrecorded(given lines: [RunManifestLine]) -> [String] {
+        Self.unrecorded((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [], given: lines)
+    }
+
+    static func unrecorded(_ names: [String], given lines: [RunManifestLine]) -> [String] {
         let named = Set(lines.flatMap { [$0.file, $0.diff].compactMap { $0 } })
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
         return names.filter { $0.range(of: #"^\d{3,}-"#, options: .regularExpression) != nil && !named.contains($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }
