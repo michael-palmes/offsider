@@ -25,9 +25,13 @@ struct LaunchUnlockTests {
             onStart?()
         }
 
+        /// What a start `am start` never finished comes back with.
+        var unfinished: AppLifecycleError?
+
         func start(_ app: String) -> AppLaunch {
+            let ready = awake.isUsable
             began()
-            return AppLaunch(app: app, start: .cold, restarted: false, linkHandled: true, screenReady: awake.isUsable)
+            return AppLaunch(app: app, start: .cold, restarted: false, linkHandled: true, screenReady: unfinished == nil ? awake.isUsable : ready, unfinished: unfinished)
         }
 
         func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo { AppInfo(app: app) }
@@ -133,6 +137,23 @@ struct LaunchUnlockTests {
             let error = await #expect(throws: CLIError.self) { try await start.run(backend) }
             #expect(error?.reason == .deviceLocked && error?.hint == "offsider unlock-code set --device \(Self.avd)")
             #expect(backend.enteredCodes.isEmpty && backend.codesAtStart.isEmpty)
+        }
+    }
+
+    @Test("a start Android never answered is never called launched or opened: the screen in its way is named, or once that has cleared, the wait that ran out", arguments: [
+        (Start.launch, "Sent the start of \(app), but "), (Start.open, "Sent the link to \(app), but "),
+    ])
+    func unansweredStart(_ start: Start, says: String) async throws {
+        try await Self.withCode { _, _ in
+            let unanswered = AppLifecycleError(.failed, "no answer within 30 s")
+            let backend = Self.phone(AwakeReading(screen: .off, lockScreen: .hidden, credential: "pin"))
+            backend.unfinished = unanswered
+            let dark = await #expect(throws: CLIError.self) { try await start.run(backend, unlock: false) }
+            #expect(dark?.reason == .deviceLocked && dark?.hint == "offsider wake --device \(Self.emulator.rawValue)")
+            #expect(dark?.userFacingDescription.hasPrefix(says) == true && dark?.userFacingDescription.contains(" is off, ") == true)
+            backend.onStart = { [unowned backend] in backend.awake = Self.usable }
+            await #expect(throws: unanswered) { try await start.run(backend, unlock: false) }
+            #expect(backend.codesAtStart.count == 2)
         }
     }
 
