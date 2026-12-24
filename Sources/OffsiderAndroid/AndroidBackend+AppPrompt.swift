@@ -15,7 +15,7 @@ extension AndroidBackend: AppPromptReading {
                 : AppPromptRefusal.notShown(front: nil)
         }
         let scale = owner.windowFrame == nil ? nil : try? await geometry(for: serial).scale
-        prompt.moving = owner.isMoving(root: tree.roots.first?.frame, scale: scale)
+        prompt.motion = owner.motion(root: tree.roots.first?.frame, scale: scale)
         return (prompt, tree)
     }
 

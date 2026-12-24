@@ -301,10 +301,10 @@ struct AlertCommandTests {
         #expect(result.sent.isEmpty)
     }
 
-    /// The prompt where a move began, as Android's tree holds a moving window there: every button `rows` rows below rest, called moving.
-    static func held(_ rows: Double) -> AppPrompt {
+    /// The prompt where a move began, as Android's tree holds a moving window there: every button `rows` rows below rest, above when negative.
+    static func held(_ rows: Double, _ motion: AppPrompt.Motion = .animating) -> AppPrompt {
         var held = sliding(rows)
-        held.moving = true
+        held.motion = motion
         return held
     }
 
@@ -315,12 +315,33 @@ struct AlertCommandTests {
         #expect(result.sent == [Self.centre("While using the app")])
     }
 
-    @Test("frames the device calls moving that stay put for a second are taken as still and answered, never left to time out")
+    @Test("frames off their layout with nothing animating that stay put for a second are taken as still and answered, never left to time out")
     func heldFramesAreAnsweredInTheEnd() async throws {
-        let result = await Self.run(.accept, on: Self.backend([.prompt(Self.held(2.5))]))
+        let result = await Self.run(.accept, on: Self.backend([.prompt(Self.held(2.5, .offFrame))]))
         #expect(result.failure == nil)
         let frame = try #require(Self.held(2.5).buttons.first { $0.label == "While using the app" }).frame
         #expect(result.sent == [.perform(.tapAt(x: frame.center.x, y: frame.center.y))])
+    }
+
+    @Test("a long animation that holds the frames above rest, where deny would meet a button that allows, is waited out: deny taps at rest")
+    func longAnimationIsWaitedOut() async {
+        // Seven animating reads pass a second; the tree then lags for two more before it jumps to rest.
+        let slide = Array(repeating: PromptBackend.Answer.prompt(Self.held(-1)), count: 7) + Array(repeating: .prompt(Self.held(-1, .offFrame)), count: 2)
+        let result = await Self.run(.deny, on: Self.backend(slide + [.prompt(Self.prompt)]))
+        #expect(result.failure == nil)
+        #expect(result.sent == [Self.centre("Don’t allow")])
+    }
+
+    @Test("an animation that outlasts the settle time is screen_not_idle with nothing sent, and the hint is the whole command to run again", arguments: [
+        (AppPrompt.Choice.deny, "deny"), (.label("Don't allow"), #"choose 'Don'\''t allow'"#),
+    ])
+    func endlessAnimation(choice: AppPrompt.Choice, words: String) async {
+        let result = await Self.run(choice, on: Self.backend([.prompt(Self.held(-1))]))
+        #expect(result.sent.isEmpty)
+        #expect(result.failure?.reason == .screenNotIdle)
+        let retry = "offsider alert \(words) --app \(Self.app) --device emulator-5554"
+        #expect(result.failure?.hint == retry)
+        #expect(result.failure?.userFacingDescription.contains("`\(retry)`") == true)
     }
 
     @Test("a prompt that shows a moment after the first read is still read; none at all is alert_not_shown after the second read")

@@ -68,7 +68,7 @@ struct AlertCommand: AsyncParsableCommand {
     static let lateWait: TimeInterval = 0.6
     static let settleWait: TimeInterval = 3
     static let settlePoll: Duration = .milliseconds(200)
-    /// How long a prompt the device calls moving may keep the same frames before they count as still: a move ends well within it, and a tree that never lines up with its window must not block every answer.
+    /// How long frames off where the system laid the prompt out may stay the same, with nothing animating, before they count as still: the tree catches up well within it, and one that never lines up with its window must not block every answer.
     static let heldWait: TimeInterval = 1
     /// How long after the answer an app's next prompt may take to show; a prompt gone for less is not yet "none follows".
     static let followWait: TimeInterval = 1
@@ -362,7 +362,7 @@ struct AlertCommand: AsyncParsableCommand {
         }
     }
 
-    /// A prompt slides in, and a button read mid-slide is one row off: answers only a prompt that two reads `settlePoll` apart give the same text and frames, neither moving, within `settleWait`. Frames still called moving after `heldWait` unchanged are taken as still.
+    /// A prompt slides in, and a button read mid-slide is one row off: answers only a prompt that two reads `settlePoll` apart give the same text and frames, both still, within `settleWait`. Frames merely off their layout count as still once unchanged for `heldWait`; an animation in flight never does, however long it holds them.
     @MainActor
     static func settled(
         _ first: (prompt: AppPrompt, tree: UITree), choice: AppPrompt.Choice, on backend: any AppPromptReading, device: DeviceID, watchdog: DeviceWatchdog, clock: PollClock
@@ -374,18 +374,21 @@ struct AlertCommand: AsyncParsableCommand {
             try await clock.sleep(settlePoll)
             let again = try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: first.prompt.app, on: device) }
             var held = again.prompt
-            held.moving = read.prompt.moving
-            if held != read.prompt {
+            held.motion = read.prompt.motion
+            if held != read.prompt || again.prompt.motion == .animating {
                 unchangedSince = clock.now()
-            } else if !again.prompt.moving && !read.prompt.moving || clock.now() - unchangedSince >= heldWait {
+            } else if again.prompt.motion == .still && read.prompt.motion == .still || clock.now() - unchangedSince >= heldWait {
                 return again
             }
             read = again
             guard clock.now() - started < settleWait else { break }
         }
+        var label = ""
+        if case .label(let text) = choice { label = " " + DeviceLeaseRules.shellQuoted(text) }
+        let retry = "offsider alert \(choice.word)\(label) --app \(first.prompt.app) --device \(device.rawValue)"
         throw CLIError(
-            errorDescription: "The prompt for \(first.prompt.app) on \(device.rawValue) was still moving after \(WaitLoop.seconds(settleWait)), so a tap could land on the wrong button and nothing was sent. Retry once it is still.",
-            reason: .screenNotIdle, hint: "offsider alert \(choice.word) --app \(first.prompt.app) --device \(device.rawValue)"
+            errorDescription: "The prompt for \(first.prompt.app) on \(device.rawValue) was still moving after \(WaitLoop.seconds(settleWait)), so a tap could land on the wrong button and nothing was sent. Run `\(retry)` again once it is still.",
+            reason: .screenNotIdle, hint: retry
         )
     }
 

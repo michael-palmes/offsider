@@ -23,6 +23,15 @@ public struct AppPrompt: Equatable, Sendable {
         }
     }
 
+    /// What the system says of the prompt's window; while it is not `still`, the frames may be where a move began, as Android's tree holds them there until it ends.
+    public enum Motion: Equatable, Sendable {
+        case still
+        /// An animation of the window is in flight.
+        case animating
+        /// Nothing animates, but the frames are not where the system laid the window out.
+        case offFrame
+    }
+
     /// The app the prompt was raised by, or over.
     public var app: String
     public var title: String
@@ -35,10 +44,9 @@ public struct AppPrompt: Equatable, Sendable {
     public var source: String?
     /// Changes when another window takes the prompt's place.
     public var token: String
-    /// The system is still moving the prompt's window, so the frames may be where the move began: Android's tree holds them there until it ends.
-    public var moving: Bool
+    public var motion: Motion
 
-    public init(app: String, title: String, message: String? = nil, buttons: [Button], frame: UIFrame, source: String? = nil, token: String = "", moving: Bool = false) {
+    public init(app: String, title: String, message: String? = nil, buttons: [Button], frame: UIFrame, source: String? = nil, token: String = "", motion: Motion = .still) {
         self.app = app
         self.title = title
         self.message = message
@@ -46,7 +54,7 @@ public struct AppPrompt: Equatable, Sendable {
         self.frame = frame
         self.source = source
         self.token = token
-        self.moving = moving
+        self.motion = motion
     }
 
     /// What `alert` was asked to do with the prompt.

@@ -117,19 +117,22 @@ struct AndroidPromptOwnerTests {
         #expect(try #require(AndroidPromptOwner.parse(Self.dump()).owner).windowFrame == nil)
     }
 
-    @Test("a tree whose dialog sits off its laid-out frame is still moving, as Android's tree holds a moved window where the move began; within rounding it is still")
+    @Test("a tree whose dialog sits off its laid-out frame is off its frame, as Android's tree holds a moved window where the move began; within rounding, or where the dump does not say, it is still, and an animation in flight wins")
     func treeOffTheLaidOutFrame() throws {
         let owner = try #require(AndroidPromptOwner.parse(Self.windows() + Self.dump()).owner)
         let scale = 2.625
-        #expect(!owner.isMoving(root: UIFrame(x: 10.67, y: 288.38, width: 390.1, height: 376.38), scale: scale))
-        #expect(!owner.isMoving(root: UIFrame(x: 10.67, y: 289.5, width: 390.1, height: 300), scale: scale))
-        #expect(owner.isMoving(root: UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38), scale: scale))
-        #expect(!owner.isMoving(root: nil, scale: scale))
-        #expect(!owner.isMoving(root: UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38), scale: nil))
-        #expect(!AndroidPromptOwner(component: owner.component, token: owner.token).isMoving(root: UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38), scale: scale))
+        let held = UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38)
+        let rest = UIFrame(x: 10.67, y: 288.38, width: 390.1, height: 376.38)
+        #expect(owner.motion(root: rest, scale: scale) == .still)
+        #expect(owner.motion(root: UIFrame(x: 10.67, y: 289.5, width: 390.1, height: 300), scale: scale) == .still)
+        #expect(owner.motion(root: held, scale: scale) == .offFrame)
+        #expect(owner.motion(root: nil, scale: scale) == .still)
+        #expect(owner.motion(root: held, scale: nil) == .still)
+        #expect(AndroidPromptOwner(component: owner.component, token: owner.token).motion(root: held, scale: scale) == .still)
         var animating = owner
         animating.windowMoving = true
-        #expect(animating.isMoving(root: UIFrame(x: 10.67, y: 288.38, width: 390.1, height: 376.38), scale: scale))
+        #expect(animating.motion(root: rest, scale: scale) == .animating)
+        #expect(animating.motion(root: held, scale: nil) == .animating)
     }
 
     static func backend(top: String, owner: String, scope: AndroidAppScope?) async throws -> (AndroidBackend, FakeAdbServer) {
