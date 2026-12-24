@@ -1,6 +1,14 @@
 import Foundation
 import OffsiderCore
 
+extension AndroidBackend: FirstUnlockReading {
+    public func firstUnlockState(on id: DeviceID) async throws -> AwakeReading {
+        let output = try await settingsShell(AndroidAwakeState.readScript + AndroidAwakeState.userStateScript, on: id.rawValue)
+        guard let reading = AndroidAwakeState.parse(output) else { throw AndroidError.awakeStateUnreadable(id.rawValue, output: output) }
+        return reading
+    }
+}
+
 extension AndroidBackend: AppLaunchingWithInputs {
     public func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         let package = try ExpoDevClient.validate(appID: app)
@@ -28,11 +36,12 @@ extension AndroidBackend: AppLaunchingWithInputs {
         if AndroidAppPackage.hasNoLauncher(output) {
             throw AppLifecycleError(.noLauncher, "\(package) on \(id.rawValue) has no launcher activity, so it cannot be launched by itself. Open it with `offsider app open <link> --app \(package)`.")
         }
-        let reply = try requireStarted(AndroidAppPackage.startReply(output), package: package, on: id, what: "launch")
+        let ready = AndroidAwakeState.screenReady(in: output)
+        let (reply, unfinished) = try requireStarted(AndroidAppPackage.startReply(output), screenReady: ready, package: package, on: id, what: "launch")
         let started = AndroidAppPackage.start(in: output, launchState: reply.launchState, wasRunning: running, restarted: restart)
         return AppLaunch(
             app: package, start: started.start, restarted: restart, milliseconds: reply.totalTime, waitMilliseconds: reply.waitTime,
-            launchState: reply.launchState, pid: started.pid
+            launchState: reply.launchState, pid: started.pid, screenReady: ready, unfinished: unfinished
         )
     }
 
@@ -70,11 +79,13 @@ extension AndroidBackend: AppLaunchingWithInputs {
             if reply.landedOutside(package), let activity = reply.activity {
                 throw AppLifecycleError(.linkNotHandled, "Android opened the link in \(TerminalText.quoted(TerminalText.line(activity, cap: 200))), not \(package), on \(id.rawValue). Send a link only \(package) takes, such as its own scheme.")
             }
-            let started = try requireStarted(reply, package: package, on: id, what: "open the link in")
+            let ready = AndroidAwakeState.screenReady(in: output)
+            let (started, unfinished) = try requireStarted(reply, screenReady: ready, package: package, on: id, what: "open the link in")
             let launch = AndroidAppPackage.start(in: output, launchState: started.launchState, wasRunning: running, restarted: restart)
             return AppLaunch(
                 app: package, start: launch.start, restarted: restart, milliseconds: started.totalTime,
-                launchState: started.launchState, pid: launch.pid, linkHandled: true
+                launchState: started.launchState, pid: launch.pid, linkHandled: true, screenReady: ready,
+                unfinished: unfinished?.noting(stopped: restart && running, app: package)
             )
         } catch let error as AppLifecycleError {
             throw error.noting(stopped: restart && running, app: package)
@@ -96,16 +107,21 @@ extension AndroidBackend: AppLaunchingWithInputs {
         }
     }
 
-    private func requireStarted(_ reply: AndroidAppPackage.StartReply, package: String, on id: DeviceID, what: String) throws -> AndroidAppPackage.StartReply {
+    /// Behind a lock screen or a dark screen the app may never draw, so a wait that ran out there is handed back as `unfinished` for the command, which reads the screen again, to blame one or the other.
+    private func requireStarted(
+        _ reply: AndroidAppPackage.StartReply, screenReady: Bool?, package: String, on id: DeviceID, what: String
+    ) throws -> (reply: AndroidAppPackage.StartReply, unfinished: AppLifecycleError?) {
+        if reply.error == nil, reply.status == "timeout" {
+            let unfinished = AppLifecycleError(.failed, "`am start` stopped waiting for \(package) on \(id.rawValue), so it may still be starting. Check with `offsider describe-ui --device \(id.rawValue)` before retrying.")
+            guard screenReady == false else { throw unfinished }
+            return (reply, unfinished)
+        }
         guard reply.error == nil, reply.status == "ok" else {
-            if reply.error == nil, reply.status == "timeout" {
-                throw AppLifecycleError(.failed, "`am start` stopped waiting for \(package) on \(id.rawValue), so it may still be starting. Check with `offsider describe-ui --device \(id.rawValue)` before retrying.")
-            }
             let detail = reply.error ?? "status \(reply.status ?? "unknown")"
             let fix = detail.contains("not exported") ? " Android refused because that screen is not exported: export it, or check its intent filters." : ""
             throw AppLifecycleError(.failed, "Android did not \(what) \(package) on \(id.rawValue): \(TerminalText.line(detail, cap: 300)).\(fix)")
         }
-        return reply
+        return (reply, nil)
     }
 
     static func firstLine(_ text: String) -> String {

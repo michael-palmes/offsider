@@ -92,6 +92,62 @@ struct DoctorUnattendedTests {
         #expect(Doctor.unattendedSteps(outcome.steps).hasPrefix("Before you leave, run or apply:\n  sudo pmset -c sleep 0\n"))
     }
 
+    static func phone(_ credential: String?, code: UnlockCodeFact?, stayAwake: PowerSources = []) -> AndroidDeviceFacts {
+        var facts = AndroidDeviceFacts(id: "ZY22FAKE01", serial: "ZY22FAKE01", state: .booted)
+        facts.awake = AwakeReading(screen: .on, lockScreen: .hidden, credential: credential, stayAwake: stayAwake)
+        facts.unlockCode = code
+        return facts
+    }
+
+    @Test("a phone with a PIN or password and no saved code warns that a sleep or lock needs a person, naming stay-awake and the command that saves the code")
+    func lockWithNoCode() throws {
+        var device = Self.device()
+        device.uncodedLock = try #require(UnattendedFacts.UncodedLock(Self.phone("pin", code: UnlockCodeFact(saved: false, lastAttempt: nil))))
+        let outcome = UnattendedRules.outcome(Self.facts(devices: [device]))
+        let check = try #require(outcome.checks.first { $0.id == .unattendedDevice })
+        #expect(Self.statuses(outcome, .unattendedDevice) == [.warn])
+        #expect(check.detail == "Test Pixel (ZY22FAKE01): has a PIN and no saved code, so if it sleeps or locks a person must unlock it")
+        #expect(check.hint == "Run `offsider stay-awake on --device ZY22FAKE01`.")
+        #expect(outcome.steps == ["offsider unlock-code set --device ZY22FAKE01"])
+    }
+
+    @Test("with stay awake on already the warning stays without naming it again, and a pattern offers no code to save")
+    func lockWithNoCodeVariants() throws {
+        var device = Self.device()
+        device.uncodedLock = UnattendedFacts.UncodedLock(Self.phone("pattern", code: UnlockCodeFact(saved: false, lastAttempt: nil), stayAwake: [.usb]))
+        let outcome = UnattendedRules.outcome(Self.facts(devices: [device]))
+        let check = try #require(outcome.checks.first { $0.id == .unattendedDevice })
+        #expect(check.status == .warn && check.detail.contains("has a pattern"))
+        #expect(check.hint?.contains("stay-awake on") == false)
+        #expect(outcome.steps.isEmpty)
+    }
+
+    @Test("a lock Offsider could not read warns that it could not tell, never passes, and offers no code to save")
+    func lockNotRead() throws {
+        var noState = Self.phone(nil, code: nil)
+        noState.awake = nil
+        for facts in [Self.phone(nil, code: nil), noState] {
+            var device = Self.device()
+            device.uncodedLock = UnattendedFacts.UncodedLock(facts)
+            let outcome = UnattendedRules.outcome(Self.facts(devices: [device]))
+            #expect(Self.statuses(outcome, .unattendedDevice) == [.warn])
+            let check = try #require(outcome.checks.first { $0.id == .unattendedDevice })
+            #expect(check.detail.contains("Offsider could not read whether it has a PIN, pattern or password"))
+            #expect(check.hint == "Run `offsider stay-awake on --device ZY22FAKE01`.")
+            #expect(outcome.steps.isEmpty)
+        }
+        noState.state = .offline
+        #expect(UnattendedFacts.UncodedLock(noState) == nil)
+    }
+
+    @Test("a saved code, no lock, or a Keychain that could not say gives no such warning", arguments: [
+        ("pin", UnlockCodeFact(saved: true, lastAttempt: nil)), ("none", nil),
+        ("pin", UnlockCodeFact(saved: false, lastAttempt: nil, unreadable: "the login Keychain is locked")),
+    ] as [(String, UnlockCodeFact?)])
+    func lockNotUncoded(credential: String, code: UnlockCodeFact?) {
+        #expect(UnattendedFacts.UncodedLock(Self.phone(credential, code: code)) == nil)
+    }
+
     @Test("a stale install.rules or install.hook puts the one init command first, once, ahead of the hand edits")
     func initLeadsWhenRulesOrHookWarn() {
         let edits = [#""permissions": { "denyInsteadOfPrompting": true }"#, "offsider init --rules-only"]

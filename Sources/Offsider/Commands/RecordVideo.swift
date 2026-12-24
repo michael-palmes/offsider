@@ -351,11 +351,11 @@ struct RecordVideo: AsyncParsableCommand {
         Console.current.line("Error capturing frame: \(message)", person: .warning("A frame could not be captured: \(message)"))
     }
 
-    /// Refuses (exit 8, `device_busy`) while `login` or `wake` holds the device, so a typed password never lands in a recording.
+    /// Refuses (exit 8, `device_busy`) while `login`, `wake` or an app start's `--unlock` holds the device, so a typed password never lands in a recording.
     static func refuseDuringSignIn(
         _ key: DeviceLockKey, device: String, command: String = "record-video", holder: (DeviceLockKey) -> DeviceLockHolder? = { DeviceLock.currentHolder($0) }
     ) throws {
-        guard let current = holder(key), RecordingMarker.refusedHolderCommands.contains(current.command.split(separator: " ").first.map(String.init) ?? "") else { return }
+        guard let current = holder(key), RecordingMarker.mayType(current.command) else { return }
         throw DeviceBusy(device: device, command: command, holder: current, waited: nil, canWait: false)
     }
 

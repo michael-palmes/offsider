@@ -79,7 +79,7 @@ struct WakeCommandTests {
         let backend = Self.backend(reading)
 
         #expect(try await StayAwakeCommand.report(nil, json: false, booted: Self.booted, backend: backend) == "Motorola moto g (ZY22FAKE01): stay awake off (screen timeout 30 min)")
-        #expect(try await StayAwakeCommand.report(true, json: false, booted: Self.booted, backend: backend) == "Motorola moto g (ZY22FAKE01): stay awake on while charging (was off)")
+        #expect(try await StayAwakeCommand.report(true, json: false, booted: Self.booted, backend: backend) == "Motorola moto g (ZY22FAKE01): stay awake on while charging, until `offsider stay-awake off` (was off)")
         #expect(backend.stateCalls == ["awake read", "stay-awake true"])
     }
 
@@ -548,6 +548,26 @@ struct WakeCommandTests {
             locked.afterCode = Self.usable
             _ = try await Self.wake(locked, unlock: true, store: store, ledger: ledger)
             #expect(locked.enteredCodes.count == 1)
+        }
+    }
+
+    @Test("an alarm over the lock screen settles nothing: a code with no result is never typed again once the alarm has gone, whether it came before the code or just after it")
+    func coveredLockKeepsMarker() async throws {
+        let alarm = AwakeReading(screen: .on, lockScreen: .hidden, credential: "pin", coveredLock: .secure)
+        let locked = AwakeReading(screen: .on, lockScreen: .secure, credential: "pin")
+        for typesFirst in [false, true] {
+            try await Self.withLedger { (ledger: UnlockAttemptLedger) async throws in
+                let store = try Self.store("2580")
+                let backend = Self.backend(typesFirst ? locked : alarm)
+                backend.afterCode = alarm
+                if !typesFirst { try ledger.record(UnlockAttemptRecord(outcome: .started, at: Date(), credential: "pin"), for: "ZY22FAKE01") }
+                _ = try await Self.wake(backend, unlock: true, store: store, ledger: ledger)
+                #expect(ledger.lastAttempt("ZY22FAKE01")?.outcome == .started)
+
+                backend.awake = locked
+                await #expect(throws: CLIError.self) { try await Self.wake(backend, unlock: true, store: store, ledger: ledger) }
+                #expect(backend.enteredCodes.count == (typesFirst ? 1 : 0))
+            }
         }
     }
 

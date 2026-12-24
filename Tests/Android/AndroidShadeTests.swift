@@ -127,6 +127,22 @@ struct AndroidShadeTests {
         #expect(error?.ask == nil)
     }
 
+    @Test("under an alarm over the lock screen, input is refused without naming a shade or a wake that would do nothing", arguments: [pinned, testDevice])
+    func alarmOverLockIsNotTheShade(scope: AndroidAppScope) async throws {
+        let covered = AndroidAwakeStateTests.state(showing: true).replacingOccurrences(of: "occluded=false", with: "occluded=true")
+        let (backend, server) = try await Self.phoneBackend(focus: [Self.shade], awake: covered, scope: scope)
+        backend.holdToApp(Self.app, on: Self.phone.rawValue)
+        let session = try await backend.openInputSession(for: Self.phone)
+
+        for event in [InputEvent.tapAt(x: 10, y: 10), .shortButtonPress(.home)] {
+            let error = await #expect(throws: AndroidError.self) { try await session.perform(event) }
+            #expect(error?.isOtherAppInFront == true)
+            #expect(error?.message.contains("notification shade") == false)
+            #expect(error?.hint == nil && error?.ask == nil)
+        }
+        #expect(Self.sent(server).isEmpty)
+    }
+
     @Test("a permission dialog stays refused as it was, and costs no screen read")
     func permissionDialogUnchanged() async throws {
         let (backend, server) = try await Self.phoneBackend(focus: [Self.permissionDialog])
@@ -262,6 +278,17 @@ struct AndroidShadeTests {
         #expect(outcome.current.lockScreen == .secure)
         #expect(!server.services.contains("shell,v2,raw:" + AndroidWindowFocus.readScript))
         #expect(!server.services.contains(Self.collapse))
+    }
+
+    @Test("wake sends nothing under an alarm over the lock screen, which keeps the focus in the shade's own window")
+    func wakeUnderAlarm() async throws {
+        let covered = AndroidAwakeStateTests.state(showing: true).replacingOccurrences(of: "occluded=false", with: "occluded=true")
+        let (backend, server) = try Self.emulatorBackend(states: [covered], focus: [Self.shade])
+
+        let outcome = try await backend.wake(on: Self.emulator)
+
+        #expect(outcome.current.coveredLock == .secure && outcome.sent.isEmpty)
+        #expect(Self.sent(server).isEmpty)
     }
 
     @Test("a shade that stays open after the collapse is an error naming the screenshot to check with")
