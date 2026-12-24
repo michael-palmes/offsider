@@ -201,7 +201,7 @@ struct KeyboardStripTests {
         let containers = [Self.view(role: .group, Self.docked, children: [Self.view(role: .group, Self.frame(0, 590, 390, 40))])]
         let back = [Self.view("Back", id: "android:id/input_method_nav_back", Self.frame(10, 810, 40, 30))]
         for children in [containers, back, []] {
-            #expect(KeyboardText.unreadWindows(in: Self.tree(children)) == [Self.docked])
+            #expect(KeyboardStrip.unread(in: Self.tree(children)) == [Self.docked])
         }
         #expect(Self.isBlack(try Self.masked(Self.tree(containers)), 195, 800))
     }
@@ -231,7 +231,7 @@ struct KeyboardStripTests {
 
     @Test("a keyboard window over the whole screen with no views at all is painted whole, as before")
     func screenWideNoViews() {
-        #expect(KeyboardText.unreadWindows(in: Self.tree([], window: Self.portrait)) == [Self.portrait])
+        #expect(KeyboardStrip.unread(in: Self.tree([], window: Self.portrait)) == [Self.portrait])
     }
 
     @Test("of two keyboard windows, the one read keeps its keys and the one not read is painted whole")
@@ -239,7 +239,7 @@ struct KeyboardStripTests {
         var tree = Self.tree(Self.keys(y: 640))
         let other = Self.frame(0, 100, 390, 60)
         tree.windows?.append(Self.info("inputMethod", layer: 3, other))
-        #expect(KeyboardText.unreadWindows(in: tree) == [other])
+        #expect(KeyboardStrip.unread(in: tree) == [other])
         #expect(KeyboardStrip.placement(in: tree).frames == [Self.frame(0, 590, 390, 50)])
     }
 
@@ -257,14 +257,35 @@ struct KeyboardStripTests {
         VideoMaskPolicy.keyboardTextRefusal(command: "record-video", in: tree(children, package: package))
     }
 
-    @Test("video will not start over a chip it can see but not read, a touch target or a surface another process draws")
-    func videoRefusesUnnamedChip() {
+    @Test("an unnamed touch view beside a toolbar's named buttons, as Samsung Keyboard lists over a number pad, does not stop video")
+    func videoStartsOverToolbar() throws {
+        let buttons = ["Emojis", "Translation", "Clipboard", "Settings", "Expand toolbar"].enumerated().map { index, name in
+            let frame = Self.frame(10 + Double(index) * 76, 595, 66, 40)
+            return Self.view(role: .group, frame, children: [Self.view(name, frame)])
+        }
+        let touch = Self.view(nil, Self.frame(0, 590, 390, 50))
+        let pad = ["1", "2", "3", "4", "5", "6"].enumerated().map { index, key in
+            Self.view(key, Self.frame(10 + Double(index % 3) * 125, 640 + Double(index / 3) * 50, 115, 45))
+        }
+        #expect(Self.refusal(buttons + [touch] + pad, package: "com.example.keyboard") == nil)
+        #expect(Self.isBlack(try Self.masked(Self.tree(buttons + [touch] + pad, package: "com.example.keyboard")), 195, 610))
+    }
+
+    @Test("known limit: video starts over a chip with no text in the tree, a touch target or a surface another process draws, which a screenshot paints")
+    func videoStartsOverUnnamedChip() throws {
         let chip = Self.view(nil, Self.frame(120, 598, 150, 28))
         let surface = Self.view(className: "android.view.SurfaceView", role: .group, Self.frame(120, 598, 150, 28))
         for beside in [chip, surface] {
-            let message = Self.refusal([beside] + Self.keys(y: 640)) ?? ""
-            #expect(message.contains("no name to read") && message.contains("offsider keyboard hide") && message.contains("`screenshot`"), "\(message)")
+            #expect(Self.refusal([beside] + Self.keys(y: 640)) == nil)
+            #expect(Self.isBlack(try Self.masked(Self.tree([beside] + Self.keys(y: 640))), 195, 610))
         }
+    }
+
+    @Test("known limit: video refuses over a keyboard with no views at all, and starts over one that lists only containers, which a screenshot paints whole")
+    func videoOverKeyboardThatNamesNothing() {
+        let containers = Self.view(role: .group, Self.docked, children: [Self.view(role: .group, Self.frame(0, 590, 390, 40))])
+        #expect(Self.refusal([])?.contains("Close the keyboard") == true)
+        #expect(Self.refusal([containers]) == nil)
     }
 
     @Test("video still starts over keys alone, an empty strip and a strip of named buttons, and an unnamed key among the rows does not stop it")

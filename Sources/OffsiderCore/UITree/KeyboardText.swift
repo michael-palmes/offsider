@@ -146,9 +146,10 @@ public enum KeyboardText {
         return scopes(in: roots).reduce(0) { sum, scope in sum + scope.children.reduce(0) { $0 + count($1).total } }
     }
 
-    /// Android's keyboard windows whose tree names no key, button or text: their whole bounds are painted, as nothing tells their keys from their text.
+    /// Android's keyboard windows the tree has no keys for: their whole bounds are painted, as nothing tells their keys from their text.
     public static func unreadWindows(in tree: UITree) -> [UIFrame] {
-        KeyboardStrip.unread(in: tree)
+        guard tree.platform == .android, let windows = tree.windows, !tree.roots.contains(where: { $0.role == .keyboard && !$0.children.isEmpty }) else { return [] }
+        return windows.filter { $0.kind == "inputMethod" }.compactMap(\.bounds).filter { $0.width > 0 && $0.height > 0 }
     }
 }
 

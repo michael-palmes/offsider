@@ -319,7 +319,7 @@ enum ScreenCapture {
         var keyboardUnplaced = false
         if let tree, plan.secure {
             // Windows, not elements, so no page can be beneath them.
-            targets.frames[.keyboard, default: []] += KeyboardText.unreadWindows(in: tree).map(Optional.some)
+            targets.frames[.keyboard, default: []] += KeyboardStrip.unread(in: tree).map(Optional.some)
             for beside in [KeyboardBar.placement(in: tree), KeyboardStrip.placement(in: tree)] {
                 targets.frames[.keyboard, default: []] += beside.frames
                 keyboardUnplaced = keyboardUnplaced || beside.unplaced

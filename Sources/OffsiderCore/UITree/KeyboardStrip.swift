@@ -54,7 +54,7 @@ public enum KeyboardStrip {
     }
 
     /// The windows that name nothing, painted whole; one that spans the screen only while no keyboard lists a view, as the app shows through the rest.
-    static func unread(in tree: UITree) -> [UIFrame] {
+    public static func unread(in tree: UITree) -> [UIFrame] {
         let listsViews = tree.roots.contains { $0.role == .keyboard && !$0.children.isEmpty }
         let screen = screen(of: tree)
         return windows(in: tree).filter { window in
@@ -96,21 +96,5 @@ public enum KeyboardStrip {
             placement.unplaced = placement.unplaced || !placed
         }
         return placement
-    }
-
-    /// True when the strip lists something a touch reaches, or another process draws, that nothing in it names, as a chip with no text in the tree is. A chip the keyboard does not list at all reads as an empty strip does.
-    public static func holdsUnnamed(in tree: UITree) -> Bool {
-        let strips = placement(in: tree).frames.compactMap { $0 }
-        guard !strips.isEmpty else { return false }
-        return windows(in: tree).compactMap(\.root).flatMap { $0.flattened() }.contains { node in
-            guard node.isActionable || drawsForAnother(node), let frame = node.frame, hasArea(frame) else { return false }
-            return strips.contains { $0.contains(frame.center) } && !node.contains(where: isNamed)
-        }
-    }
-
-    /// An inline autofill suggestion is drawn by the system in a surface inside the keyboard.
-    private static func drawsForAnother(_ node: UINode) -> Bool {
-        guard case .android(let attributes) = node.native else { return false }
-        return attributes.className?.hasSuffix("SurfaceView") == true
     }
 }

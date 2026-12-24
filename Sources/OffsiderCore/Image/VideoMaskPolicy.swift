@@ -80,10 +80,6 @@ public enum VideoMaskPolicy {
             return "\(command) will not start while the keyboard shows suggestions or the clipboard: video cannot be masked reliably frame by frame. "
                 + "Close the keyboard first, use `screenshot`, which masks it, or pass --unmasked to record anyway."
         }
-        if KeyboardStrip.holdsUnnamed(in: tree) {
-            return "\(command) will not start while something beside the keyboard's keys has no name to read: it may be a saved email or password, and video cannot be masked reliably frame by frame. "
-                + "Close the keyboard first (`offsider keyboard hide`), use `screenshot`, which paints over it, or pass --unmasked to record anyway."
-        }
         guard !CopyPreview.frames(in: tree).isEmpty else { return nil }
         return "\(command) will not start while Android's copy preview shows what was just copied: video cannot be masked reliably frame by frame. "
             + "Wait a few seconds for it to close, use `screenshot`, which masks it, or pass --unmasked to record anyway."
