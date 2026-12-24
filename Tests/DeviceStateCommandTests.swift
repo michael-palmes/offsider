@@ -177,7 +177,7 @@ struct DeviceStateCommandTests {
     @Test("biometric match on a Face ID simulator sends the pearl match and reports it")
     func faceMatch() async throws {
         let backend = Self.backend()
-        let report = try await BiometricCommand.report(.match, modality: nil, fingerID: nil, json: true, on: Self.ios, backend: backend)
+        let report = try await BiometricCommand.report(.match, modality: nil, fingerID: nil, json: true, on: Self.ios, backend: backend, sleep: { _ in })
         #expect(report.output == #"{"version":1,"action":"match","device":"ABCDEF00-0000-4000-8000-00000000ABCD","platform":"ios","modality":"face","enrolled":true,"sent":"com.apple.BiometricKit_Sim.pearl.match"}"#)
         #expect(report.warning == nil)
     }
