@@ -23,6 +23,15 @@ public struct AppPrompt: Equatable, Sendable {
         }
     }
 
+    /// What the system says of the prompt's window; while it is not `still`, the frames may be where a move began, as Android's tree holds them there until it ends.
+    public enum Motion: Equatable, Sendable {
+        case still
+        /// An animation of the window is in flight.
+        case animating
+        /// Nothing animates, but the frames are not where the system laid the window out.
+        case offFrame
+    }
+
     /// The app the prompt was raised by, or over.
     public var app: String
     public var title: String
@@ -35,8 +44,9 @@ public struct AppPrompt: Equatable, Sendable {
     public var source: String?
     /// Changes when another window takes the prompt's place.
     public var token: String
+    public var motion: Motion
 
-    public init(app: String, title: String, message: String? = nil, buttons: [Button], frame: UIFrame, source: String? = nil, token: String = "") {
+    public init(app: String, title: String, message: String? = nil, buttons: [Button], frame: UIFrame, source: String? = nil, token: String = "", motion: Motion = .still) {
         self.app = app
         self.title = title
         self.message = message
@@ -44,6 +54,7 @@ public struct AppPrompt: Equatable, Sendable {
         self.frame = frame
         self.source = source
         self.token = token
+        self.motion = motion
     }
 
     /// What `alert` was asked to do with the prompt.
@@ -143,7 +154,10 @@ public struct AlertReport: Equatable, Sendable {
     }
 
     public var textLines: [String] {
-        guard let chosen else { return prompt.textLines }
+        guard let chosen else {
+            guard savePrompt else { return prompt.textLines }
+            return ["Password prompt over \(prompt.app): \(TerminalText.quoted(SelectorText.truncated(prompt.title, limit: 200)))"] + prompt.textLines.dropFirst()
+        }
         var lines = ["Answered \(TerminalText.quoted(SelectorText.truncated(prompt.title, limit: 200))) for \(prompt.app) with \(TerminalText.quoted(SelectorText.truncated(chosen.label, limit: 80))) (\(action))"]
         if let next {
             lines.append("Another prompt followed:")
@@ -152,7 +166,7 @@ public struct AlertReport: Equatable, Sendable {
         return lines
     }
 
-    /// `{"version":1,"device","platform","app","action","prompt":{…},"button","next","untrusted":[…]}`.
+    /// `{"version":1,"device","platform","app","action","kind","prompt":{…},"button","next","untrusted":[…]}`; `kind` is `password` for a save-password prompt or saved-password sheet, else `permission`.
     public func jsonLine(device: DeviceID) -> String {
         var untrusted = ["prompt.title", "prompt.message", "prompt.buttons[].label"]
         if chosen != nil { untrusted.append("button") }
@@ -163,6 +177,7 @@ public struct AlertReport: Equatable, Sendable {
             ("platform", .string(device.platform.rawValue)),
             ("app", .string(prompt.app)),
             ("action", .string(action)),
+            ("kind", .string(savePrompt ? "password" : "permission")),
             ("prompt", prompt.json),
             ("button", .optional(chosen?.label, OrderedJSON.string)),
             ("next", next?.json ?? .null),

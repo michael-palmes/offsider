@@ -235,6 +235,7 @@ struct RunStop: AsyncParsableCommand {
         for var timeline in timelines {
             timeline.recent = all ? nil : RunTimeline.recentDefault
             if json {
+                if let note = timeline.unreadNote { console.line("Warning: " + note, person: .warning(note)) }
                 console.data(timeline.jsonLine(timeZone: environment.timeZone) + "\n")
             } else {
                 console.show(StartPersonView.runStopped(timeline, summary: summary, now: environment.now(), timeZone: environment.timeZone))

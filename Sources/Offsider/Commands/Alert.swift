@@ -25,8 +25,10 @@ struct AlertCommand: AsyncParsableCommand {
         first; on an iPhone or iPad, SpringBoard's alert with that app's process in front beneath it and no other \
         app active, whose title names the app first. Anything else the system drew in front exits 7 \
         (system_prompt_in_front), naming it; no prompt exits 2 (alert_not_shown). A crash dialog, an update prompt \
-        and a lock screen are never answered. `deny` also declines a save-password sheet over --app, by its decline \
-        alone (Not Now, Not now, No thanks, or Android's own Never), never Save.
+        and a lock screen are never answered. With no permission prompt up, `show` names a save-password prompt or \
+        Android's saved-password sheet over --app and `deny` declines it, by its decline alone (Not Now, Not now, \
+        No thanks, the sheet's no button, or Android's own Never), never Save, Continue or a saved login; `accept` \
+        refuses one, and so does `choose` unless it names the decline.
 
         `accept` and `choose` are held to the app's guard rules (offsider.guard.json): a `never` rule refuses, an \
         `ask` rule waits for a person at the Mac, and a rule that makes a screen look-only holds too, since the \
@@ -66,6 +68,8 @@ struct AlertCommand: AsyncParsableCommand {
     static let lateWait: TimeInterval = 0.6
     static let settleWait: TimeInterval = 3
     static let settlePoll: Duration = .milliseconds(200)
+    /// How long frames off where the system laid the prompt out may stay the same, with nothing animating, before they count as still: the tree catches up well within it, and one that never lines up with its window must not block every answer.
+    static let heldWait: TimeInterval = 1
     /// How long after the answer an app's next prompt may take to show; a prompt gone for less is not yet "none follows".
     static let followWait: TimeInterval = 1
     static let leavePoll: Duration = .milliseconds(250)
@@ -168,7 +172,7 @@ struct AlertCommand: AsyncParsableCommand {
             guard let choice else { return AlertReport(prompt: read.prompt) }
             read = try await settled(read, choice: choice, on: backend, device: device, watchdog: watchdog, clock: clock)
         } catch let refusal as AppPromptRefusal {
-            if choice == .deny, let declined = try await declineSavePrompt(app: app, on: route, watchdog: watchdog, clock: clock) { return declined }
+            if let answered = try await answerSavePrompt(choice, after: refusal, app: app, on: route, watchdog: watchdog, clock: clock) { return answered }
             throw failure(refusal, app: app, device: device)
         }
         guard let choice else { return AlertReport(prompt: read.prompt) }
@@ -204,6 +208,44 @@ struct AlertCommand: AsyncParsableCommand {
         return AlertReport(prompt: read.prompt, action: choice.word, chosen: button, next: next)
     }
 
+    /// With no permission prompt for `app` up, a save-password prompt or saved-password sheet over it: `show` names it, `deny` and a `choose` of its decline decline it, and the rest refuse, as Offsider only ever declines one. Nil when none is over the app, or the read for it fails.
+    @MainActor
+    static func answerSavePrompt(_ choice: AppPrompt.Choice?, after refusal: AppPromptRefusal, app: String, on route: DeviceRouter.Route, watchdog: DeviceWatchdog, clock: PollClock) async throws -> AlertReport? {
+        if choice == .deny { return try await declineSavePrompt(app: app, on: route, watchdog: watchdog, clock: clock) }
+        if case .unreadable = refusal { return nil }
+        let read: (prompt: SavePrompt, tree: UITree)?
+        do {
+            read = try await savePrompt(over: app, on: route, watchdog: watchdog)
+        } catch let error where error is CancellationError {
+            throw error
+        } catch {
+            return nil
+        }
+        guard let found = read else { return nil }
+        let shown = shownPrompt(found.prompt, tree: found.tree, app: app, device: route.device)
+        guard let choice else { return AlertReport(prompt: shown, savePrompt: true) }
+        if case .label = choice, (try? shown.button(for: choice))?.role == .deny {
+            return try await declineSavePrompt(app: app, on: route, watchdog: watchdog, clock: clock)
+        }
+        let device = route.device.rawValue
+        let never = found.prompt.kind == .fill ? "Continue or a saved login" : "Save"
+        let deny = "offsider alert deny --app \(app) --device \(device)"
+        let way = found.prompt.decline == nil ? "It has no decline control Offsider can tap." : "Decline it with `\(deny)`."
+        throw CLIError(
+            errorDescription: "\(InputPersonView.sentence(found.prompt.summary)) is over \(app) on \(device), not a permission prompt. Offsider only ever declines it, never \(never), so nothing was sent. \(way)",
+            reason: .systemPromptInFront, hint: found.prompt.decline == nil ? nil : deny, ask: found.prompt.ask, asksPerson: found.prompt.decline == nil
+        )
+    }
+
+    /// A save-password prompt as `alert` prints it: its title and its decline alone, never Save, Continue or a saved login.
+    static func shownPrompt(_ found: SavePrompt, tree: UITree, app: String, device: DeviceID) -> AppPrompt {
+        let title = found.title ?? (found.kind == .fill ? "Saved password" : "Save password")
+        let buttons = found.decline.map { point in
+            [AppPrompt.Button(label: found.declineLabel ?? "its decline control", role: .deny, frame: found.declineFrame ?? UIFrame(x: point.x, y: point.y, width: 0, height: 0))]
+        } ?? []
+        return AppPrompt(app: app, title: title, buttons: buttons, frame: tree.viewport ?? buttons.first?.frame ?? UIFrame(x: 0, y: 0, width: 0, height: 0), source: device.platform == .android ? "android" : nil)
+    }
+
     @MainActor
     static func declineSavePrompt(app: String, on route: DeviceRouter.Route, watchdog: DeviceWatchdog, clock: PollClock) async throws -> AlertReport? {
         let device = route.device
@@ -217,9 +259,9 @@ struct AlertCommand: AsyncParsableCommand {
             )
         }
         let label = found.prompt.declineLabel ?? "its decline control"
-        let title = found.prompt.title ?? (found.prompt.kind == .fill ? "Saved password" : "Save password")
-        let button = AppPrompt.Button(label: label, role: .deny, frame: found.prompt.declineFrame ?? UIFrame(x: point.x, y: point.y, width: 0, height: 0))
-        let prompt = AppPrompt(app: app, title: title, buttons: [button], frame: found.tree.viewport ?? button.frame, source: device.platform == .android ? "android" : nil)
+        let prompt = shownPrompt(found.prompt, tree: found.tree, app: app, device: device)
+        let title = prompt.title
+        let button = prompt.buttons[0]
         let recorder = EvidenceRecorder.current
         let token = try recorder.begin(device: device, kind: "alert")
         recorder.update(token) { $0.prompt = SelectorText.truncated(title, limit: 200) }
@@ -252,7 +294,10 @@ struct AlertCommand: AsyncParsableCommand {
         repeat {
             try await clock.sleep(leavePoll)
             do {
-                if try await savePrompt(over: app, on: route, watchdog: watchdog) == nil {
+                let gone = found.prompt.kind == .fill
+                    ? !SavePrompts.holdsFillDialog(try await watchdog.guardingRead(of: device) { try await route.backend.accessibilityTree(for: device) })
+                    : try await savePrompt(over: app, on: route, watchdog: watchdog) == nil
+                if gone {
                     return AlertReport(prompt: prompt, action: AppPrompt.Choice.deny.word, chosen: button, savePrompt: true)
                 }
             } catch let error where error is CancellationError {
@@ -265,10 +310,17 @@ struct AlertCommand: AsyncParsableCommand {
         )
     }
 
-    /// A save-password prompt or saved-password sheet over `app`, which must have an element on screen beneath it; Android's own save dialog may offer its lasting Never here, as `deny` runs only where no person's saved passwords are at stake.
+    /// A save-password prompt or saved-password sheet over `app`, which must have an element on screen beneath it, or for Android's sheet holding the focus be the app the window manager names beneath it; Android's own save dialog may offer its lasting Never here, as `deny` runs only where no person's saved passwords are at stake.
     @MainActor
     static func savePrompt(over app: String, on route: DeviceRouter.Route, watchdog: DeviceWatchdog) async throws -> (prompt: SavePrompt, tree: UITree)? {
         let tree = try await watchdog.guardingRead(of: route.device) { try await route.backend.accessibilityTree(for: route.device) }
+        if route.device.platform == .android, SavePrompts.holdsFillDialog(tree), AppGuard.appsOnScreen(tree)?.contains(app) != true {
+            // The sheet holds the focus, so the read walked it alone: the window manager names the app beneath it.
+            guard let reader = route.backend as? any SystemWindowOwnerReading,
+                  try await watchdog.guardingRead(of: route.device, { try await reader.appBeneathSystemWindow(on: route.device) }) == app,
+                  let sheet = SavePrompts.fillDialog(in: tree, beneath: app) else { return nil }
+            return (sheet, tree)
+        }
         guard let present = AppGuard.appsOnScreen(tree), present.contains(app) else { return nil }
         let found = route.device.platform == .android
             ? SavePrompts.android(in: tree, app: app, lastingDecline: true) ?? SavePrompts.fillDialog(in: tree)
@@ -310,23 +362,33 @@ struct AlertCommand: AsyncParsableCommand {
         }
     }
 
-    /// A prompt slides in, and a button read mid-slide is one row off: answers only a prompt that two reads `settlePoll` apart give the same text and frames, within `settleWait`.
+    /// A prompt slides in, and a button read mid-slide is one row off: answers only a prompt that two reads `settlePoll` apart give the same text and frames, both still, within `settleWait`. Frames merely off their layout count as still once unchanged for `heldWait`; an animation in flight never does, however long it holds them.
     @MainActor
     static func settled(
         _ first: (prompt: AppPrompt, tree: UITree), choice: AppPrompt.Choice, on backend: any AppPromptReading, device: DeviceID, watchdog: DeviceWatchdog, clock: PollClock
     ) async throws -> (prompt: AppPrompt, tree: UITree) {
         var read = first
         let started = clock.now()
+        var unchangedSince = started
         while true {
             try await clock.sleep(settlePoll)
             let again = try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: first.prompt.app, on: device) }
-            if again.prompt == read.prompt { return again }
+            var held = again.prompt
+            held.motion = read.prompt.motion
+            if held != read.prompt || again.prompt.motion == .animating {
+                unchangedSince = clock.now()
+            } else if again.prompt.motion == .still && read.prompt.motion == .still || clock.now() - unchangedSince >= heldWait {
+                return again
+            }
             read = again
             guard clock.now() - started < settleWait else { break }
         }
+        var label = ""
+        if case .label(let text) = choice { label = " " + DeviceLeaseRules.shellQuoted(text) }
+        let retry = "offsider alert \(choice.word)\(label) --app \(first.prompt.app) --device \(device.rawValue)"
         throw CLIError(
-            errorDescription: "The prompt for \(first.prompt.app) on \(device.rawValue) was still moving after \(WaitLoop.seconds(settleWait)), so a tap could land on the wrong button and nothing was sent. Retry once it is still.",
-            reason: .screenNotIdle, hint: "offsider alert \(choice.word) --app \(first.prompt.app) --device \(device.rawValue)"
+            errorDescription: "The prompt for \(first.prompt.app) on \(device.rawValue) was still moving after \(WaitLoop.seconds(settleWait)), so a tap could land on the wrong button and nothing was sent. Run `\(retry)` again once it is still.",
+            reason: .screenNotIdle, hint: retry
         )
     }
 
@@ -420,7 +482,7 @@ struct AlertCommand: AsyncParsableCommand {
             prompt.buttons.map { Field($0.role == .other ? "Button" : InputPersonView.sentence($0.role.rawValue), Table.Cell($0.label, untrusted: true)) }
         }
         guard let chosen = outcome.chosen else {
-            return [.fields([Field("Prompt", Table.Cell(outcome.prompt.title, untrusted: true, tag: outcome.prompt.app))] + buttons(outcome.prompt))]
+            return [.fields([Field(outcome.savePrompt ? "Password prompt" : "Prompt", Table.Cell(outcome.prompt.title, untrusted: true, tag: outcome.prompt.app))] + buttons(outcome.prompt))]
         }
         var blocks: [Block] = [.outcome(.done("Answered the prompt", aside: outcome.prompt.app, details: [
             TerminalText.line(outcome.prompt.title, cap: 200), "Chose \(TerminalText.quoted(TerminalText.line(chosen.label, cap: 80)))",
