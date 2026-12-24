@@ -82,7 +82,45 @@ enum ScreenStateHint {
         )
     }
 
-    /// The reading, the device named as `wake` names it (one listing when the command read none) and the step that clears the screen.
+    /// The same for an app or link start, which fails as the timeout it was when `am start` gave up behind a screen that has cleared since.
+    @MainActor
+    static func requireUsable(
+        after sent: String, launch: AppLaunch, on route: DeviceRouter.Route, records: UnlockRecords = .current, note: (String) -> Void = { writeNote($0) }
+    ) async throws {
+        try await requireUsable(after: sent, ready: launch.screenReady, on: route, records: records, note: note)
+        if let unfinished = launch.unfinished { throw unfinished }
+    }
+
+    /// Runs `start`, and says so when a lock is why Android found nothing to open: until a phone's first unlock since it started up, Android hides almost every app's screens, so the app and the link are not at fault.
+    /// `doing` completes `Could not`, as in `launch com.example.app`. Any other failure, a phone unlocked since, and a state that cannot be read keep the start's own error.
+    @MainActor
+    static func starting<T>(_ doing: String, on route: DeviceRouter.Route, records: UnlockRecords = .current, _ start: () async throws -> T) async throws -> T {
+        do {
+            return try await start()
+        } catch where foundNothing(error) {
+            guard route.device.platform == .android, let backend = route.backend as? any AwakeControlling & FirstUnlockReading,
+                  var reading = try? await backend.firstUnlockState(on: route.device) else { throw error }
+            let waiting = reading.userUnlocked == false && reading.credential != "none"
+            guard waiting || reading.userUnlocked == nil && reading.lockScreen == .secure else { throw error }
+            // An alarm over the lock screen, or a dark panel, changes nothing here: only an unlock helps.
+            reading.screen = .on
+            reading.lockScreen = .secure
+            let state = await state(of: route, reading: reading, backend: backend, store: records.store, ledger: records.ledger)
+            ErrorReporter.noteDeviceName(state.name)
+            let cause = waiting
+                ? "\(state.name) has not been unlocked since it started up, so Android cannot open its apps yet"
+                : "\(state.name) is showing its \(reading.credentialName) lock screen, and Android opens few apps until the first unlock after it starts up"
+            throw CLIError(errorDescription: "Could not \(doing): \(cause). \(state.fix.text)", reason: .deviceLocked, hint: state.fix.hint, asksPerson: state.needsPerson)
+        }
+    }
+
+    /// No launcher, no screen for a link, or no scheme that opens a dev client.
+    private static func foundNothing(_ error: any Error) -> Bool {
+        if let error = error as? AppLifecycleError { return error.kind == .noLauncher || error.kind == .linkNotHandled }
+        if let error = error as? ExpoDevClientError { return error.kind == .noScheme || error.kind == .writeFailed }
+        return false
+    }
+
     @MainActor
     private static func screenState(_ routes: [DeviceRouter.Route], store: any UnlockCodeStoring, ledger: UnlockAttemptLedger) async -> State? {
         guard routes.count == 1, let route = routes.first, route.device.platform == .android,
@@ -90,6 +128,14 @@ enum ScreenStateHint {
               let reading = try? await backend.awakeState(on: route.device) else {
             return nil
         }
+        return await state(of: route, reading: reading, backend: backend, store: store, ledger: ledger)
+    }
+
+    /// The reading, the device named as `wake` names it (one listing when the command read none) and the step that clears the screen.
+    @MainActor
+    private static func state(
+        of route: DeviceRouter.Route, reading: AwakeReading, backend: any AwakeControlling, store: any UnlockCodeStoring, ledger: UnlockAttemptLedger
+    ) async -> State {
         let serial = route.device.rawValue
         var listed = backend.listedName(of: route.device)
         if !reading.isUsable, listed == nil, let booted = try? await route.backend.requireBootedDevice(route.device) {

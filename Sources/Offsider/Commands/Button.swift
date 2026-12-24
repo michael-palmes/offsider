@@ -93,8 +93,9 @@ struct Button: AsyncParsableCommand, VerifiableCommand {
         so it takes no --duration there. A physical iPhone or iPad refuses it. With --verify it is not retried by \
         default, since a second press closes the switcher.
 
-        lock on an Android device with a PIN, pattern or password that Offsider cannot unlock again by itself is refused, \
-        with nothing sent, while OFFSIDER_UNATTENDED is on or a run records it (person_required), as `sleep` is.
+        lock on an Android device with a PIN, pattern or password that Offsider cannot unlock again by itself, or whose \
+        lock it cannot read, is refused, with nothing sent, while OFFSIDER_UNATTENDED is on or the session has a run for it, \
+        whatever OFFSIDER_RUN says (person_required), as `sleep` is.
 
         Examples:
           offsider button home --device DEVICE_ID

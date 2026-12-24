@@ -11,8 +11,9 @@ struct SleepCommand: AsyncParsableCommand {
         the lock button through the runner, without needing an app in front. On an Android device it sends KEYCODE_SLEEP. \
         iOS simulators never sleep.
 
-        An Android device with a PIN, pattern or password that Offsider cannot unlock again by itself is refused, with nothing \
-        sent, while OFFSIDER_UNATTENDED is on or a run records it (person_required), and so is `button lock`.
+        An Android device with a PIN, pattern or password that Offsider cannot unlock again by itself, or whose lock it \
+        cannot read, is refused, with nothing sent, while OFFSIDER_UNATTENDED is on or the session has a run for it, \
+        whatever OFFSIDER_RUN says (person_required), and so is `button lock`.
 
         A test device (`offsider devices add --test-device`) also sleeps by itself when its session goes idle or \
         `offsider session stop` ends it, and its next command wakes it.

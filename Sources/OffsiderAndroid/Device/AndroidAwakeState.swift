@@ -8,10 +8,10 @@ enum AndroidAwakeState {
         + "dumpsys window policy | grep -E '^ +(showing|occluded|secure|simSecure)='; "
         + "dumpsys lock_settings | grep -m1 -E '^ +CredentialType:'; true"
 
-    /// Only the lines that say whether the screen is usable, both dumps in the background: a script starts them first and waits for them at `am start`, so they cost a launch next to nothing and stay out of its `TotalTime`.
-    static let screenScript = "dumpsys power | grep -E '^  mWakefulness=|^ *Display Power: state=' & dumpsys window policy | grep -E '^ +(showing|occluded)=' &"
+    /// Only the lines that say whether the screen is usable, both dumps in the background: a script starts them first and waits for them at `am start`, so they cost a launch next to nothing and stay out of its `TotalTime`. `occluded` is left out: it speaks of the app in front before the start, such as an alarm over the lock screen, which comes back once another app starts.
+    static let screenScript = "dumpsys power | grep -E '^  mWakefulness=|^ *Display Power: state=' & dumpsys window policy | grep -E '^ +showing=' &"
 
-    /// Whether the app in front can be used, from `screenScript`'s lines anywhere in a script's output; nil when Android printed none.
+    /// Whether the app about to start can be used, from `screenScript`'s lines anywhere in a script's output; nil when Android printed none.
     static func screenReady(in output: String) -> Bool? {
         parse(output)?.isUsable
     }

@@ -100,6 +100,104 @@ struct LaunchBehindLockScreenTests {
         }
     }
 
+    @Test("a start am gave up on is device_locked while the lock screen stays, and the timeout it was once the screen has cleared, never a success")
+    func unfinishedStart() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let timeout = AppLifecycleError(.failed, "may still be starting")
+            let launch = AppLaunch(app: "com.example.app", start: .cold, restarted: false, screenReady: false, unfinished: timeout)
+            func check(_ backend: FakeDeviceBackend) async throws {
+                try await ScreenStateHint.requireUsable(
+                    after: "Launched com.example.app", launch: launch, on: DeviceRouter.Route(backend: backend, device: Self.phone),
+                    records: UnlockRecords(store: MemoryUnlockCodeStore(), ledger: ledger)
+                )
+            }
+            await #expect(throws: timeout) { try await check(WakeCommandTests.backend()) }
+            let locked = await #expect(throws: CLIError.self) { try await check(WakeCommandTests.backend(Self.reading(.secure, "pin"))) }
+            #expect(locked?.reason == .deviceLocked)
+        }
+    }
+
+    // MARK: Before the first unlock
+
+    static func start(_ error: any Error, _ backend: FakeDeviceBackend, device: DeviceID = phone, store: MemoryUnlockCodeStore = MemoryUnlockCodeStore(), ledger: UnlockAttemptLedger) async -> (any Error)? {
+        do {
+            try await ScreenStateHint.starting("launch com.example.app", on: DeviceRouter.Route(backend: backend, device: device), records: UnlockRecords(store: store, ledger: ledger)) { throw error }
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    nonisolated static func waiting(_ userUnlocked: Bool?, _ credential: String = "pin", lockScreen: LockScreen = .secure, screen: ScreenPower = .on) -> AwakeReading {
+        AwakeReading(screen: screen, lockScreen: lockScreen, credential: credential, maker: "motorola", userUnlocked: userUnlocked)
+    }
+
+    @Test("on a phone not unlocked since it started up, a missing launcher or link screen is device_locked, naming the unlock even when the panel is dark or an alarm covers the lock screen", arguments: [
+        waiting(false), waiting(false, screen: .off), waiting(false, lockScreen: .hidden),
+    ])
+    func firstUnlockIsNamed(_ reading: AwakeReading) async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            for kind in [AppLifecycleError.Kind.noLauncher, .linkNotHandled] {
+                let error = try #require(await Self.start(AppLifecycleError(kind, "nothing"), WakeCommandTests.backend(reading), ledger: ledger) as? CLIError)
+                #expect(error.reason == .deviceLocked && error.exitCode.rawValue == 7)
+                #expect(error.userFacingDescription.hasPrefix("Could not launch com.example.app: Motorola Fake (ZY22FAKE01) has not been unlocked since it started up"))
+                #expect(error.hint == "offsider unlock-code set --device ZY22FAKE01")
+                #expect(error.ask == "Can you unlock \(PersonAsk.devicePlaceholder)?")
+            }
+            let store = try WakeCommandTests.store("2580")
+            let saved = await Self.start(AppLifecycleError(.noLauncher, "nothing"), WakeCommandTests.backend(reading), store: store, ledger: ledger) as? CLIError
+            #expect(saved?.hint == "offsider wake --unlock --device ZY22FAKE01" && saved?.ask == nil)
+            #expect(store.reads == 0)
+        }
+    }
+
+    @Test("a phone Android does not say was unlocked blames the lock only while a secure lock screen shows")
+    func firstUnlockUnknown() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let missing = AppLifecycleError(.noLauncher, "nothing")
+            let locked = await Self.start(missing, WakeCommandTests.backend(Self.waiting(nil)), ledger: ledger) as? CLIError
+            #expect(locked?.reason == .deviceLocked)
+            #expect(locked?.userFacingDescription.contains("is showing its PIN lock screen") == true)
+            #expect(await Self.start(missing, WakeCommandTests.backend(Self.waiting(nil, lockScreen: .hidden)), ledger: ledger) as? AppLifecycleError == missing)
+        }
+    }
+
+    @Test("the start's own error stays when the lock is not the cause: unlocked since, no credential, unreadable, another failure, or iOS")
+    func startErrorStays() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let missing = AppLifecycleError(.noLauncher, "nothing")
+            let unreadable = WakeCommandTests.backend(Self.waiting(false))
+            unreadable.awakeError = CLIError(errorDescription: "no wakefulness line")
+            for backend in [WakeCommandTests.backend(Self.waiting(true)), WakeCommandTests.backend(Self.waiting(false, "none")), unreadable] {
+                #expect(await Self.start(missing, backend, ledger: ledger) as? AppLifecycleError == missing)
+            }
+            let other = WakeCommandTests.backend(Self.waiting(false))
+            let failed = AppLifecycleError(.failed, "refused")
+            #expect(await Self.start(failed, other, ledger: ledger) as? AppLifecycleError == failed)
+            #expect(await Self.start(missing, other, device: AppCommandTests.simulator, ledger: ledger) as? AppLifecycleError == missing)
+            #expect(other.stateCalls.isEmpty)
+        }
+    }
+
+    @Test("rn open names the first unlock too, whether the app's scheme or its link found nothing")
+    func rnOpenFirstUnlock() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let noScheme = FakeDeviceBackend(platform: .android, trees: [RNOpenCommandTests.app])
+            noScheme.expoSchemes = []
+            let noScreen = FakeDeviceBackend(platform: .android, trees: [RNOpenCommandTests.app])
+            noScreen.openURLError = ExpoDevClientError(.writeFailed, "unable to resolve Intent")
+            for backend in [noScheme, noScreen] {
+                backend.awake = Self.waiting(false)
+                let error = await Self.rnOpen(backend, ledger: ledger)
+                #expect(error?.reason == .deviceLocked)
+                #expect(error?.userFacingDescription.hasPrefix("Could not open com.example.app: ") == true)
+                #expect(backend.treeReads == 0)
+                backend.awake = Self.waiting(true, lockScreen: .hidden)
+                #expect(await Self.rnOpen(backend, ledger: ledger)?.reason == .expoDevClientFailed)
+            }
+        }
+    }
+
     @Test("an iOS start reads nothing")
     func iosSkipped() async throws {
         try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
@@ -158,6 +256,7 @@ struct LaunchBehindLockScreenTests {
         let starters = try Self.files(calling: [".launchApp(", ".openLink(", ".openURL("])
         #expect(starters == ["Offsider/Commands/AppLaunch.swift", "Offsider/Commands/AppOpen.swift", "Offsider/Commands/RNOpen.swift"])
         #expect(try starters.subtracting(Self.files(calling: ["ScreenStateHint.requireUsable("])).isEmpty)
+        #expect(try starters.subtracting(Self.files(calling: ["ScreenStateHint.starting("])).isEmpty)
     }
 
     @Test("every command that turns an Android screen off asks first whether anyone could unlock it again")

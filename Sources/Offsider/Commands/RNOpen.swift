@@ -179,7 +179,7 @@ struct RNOpen: AsyncParsableCommand {
             if let scheme {
                 chosen = scheme
             } else {
-                chosen = try ExpoDevClient.singleScheme(try await opener.devClientSchemes(bundleID, on: device), appID: bundleID)
+                chosen = try await ScreenStateHint.starting("open \(bundleID)", on: route) { try ExpoDevClient.singleScheme(try await opener.devClientSchemes(bundleID, on: device), appID: bundleID) }
             }
             (host, reverseSet, reverseRecorded) = try await reachMetro(opener, route: route, metro: metro)
             url = ExpoDevClient.devClientURL(scheme: chosen, host: host, port: port)
@@ -205,7 +205,7 @@ struct RNOpen: AsyncParsableCommand {
         func send() async throws {
             let ready: Bool?
             do {
-                ready = try await opener.openURL(url, appID: bundleID, on: device)
+                ready = try await ScreenStateHint.starting("open \(bundleID)", on: route) { try await opener.openURL(url, appID: bundleID, on: device) }
             } catch let error as ExpoDevClientError {
                 throw CLIError(errorDescription: error.message, reason: .expoDevClientFailed)
             }

@@ -13,7 +13,8 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
         (waitMilliseconds) and LaunchState; an iPhone or iPad uses `devicectl device process \
         launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked. An Android app started behind a \
         lock screen, a screen saver or a dark screen is still started, but the command exits 7 with device_locked and \
-        the step that clears the screen. The start returns before \
+        the step that clears the screen; on a phone not unlocked since it started up nothing opens, and it exits the same \
+        way. The start returns before \
         the first screen can be used: --wait-for <id> then waits, as `wait --id` does, until that element is on screen \
         and holds still, within --timeout (default 10 s), and exits 5 if it never does.
 
@@ -77,12 +78,14 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
             let backend = try await AppTarget.backend(route, app: app)
             try await route.backend.prepare()
             let id = try await route.backend.requireBootedDevice(route.device).id
-            guard !inputs.isEmpty else { return try await backend.launchApp(app, restart: restart, on: id) }
-            return try await AppLaunchSteering.launch(app, inputs: inputs, backend: backend, on: id)
+            return try await ScreenStateHint.starting("launch \(app)", on: route) {
+                guard !inputs.isEmpty else { return try await backend.launchApp(app, restart: restart, on: id) }
+                return try await AppLaunchSteering.launch(app, inputs: inputs, backend: backend, on: id)
+            }
         }
         await DeviceActivityLedger.current.recordInput(on: route.device)
         let verb = cold ? "Restarted" : "Launched"
-        try await ScreenStateHint.requireUsable(after: "\(verb) \(app)", ready: launch.screenReady, on: route)
+        try await ScreenStateHint.requireUsable(after: "\(verb) \(app)", launch: launch, on: route)
         let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let text = json
             ? AppReport.launch(launch, action: "launch", ready: ready?.report, on: route.device)

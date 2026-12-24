@@ -61,6 +61,8 @@ class FakeDeviceBackend: DeviceBackend {
     var bootMarkerValue: String?
     /// What screen reads serve; on and unlocked unless a test sets otherwise.
     var awake = AwakeReading(screen: .on, lockScreen: .hidden)
+    /// Thrown by `openURL` once the link is recorded, as an `am start` that opened nothing would.
+    var openURLError: (any Error)?
     /// Thrown by `awakeState` when set, as a dump Offsider cannot read would.
     var awakeError: (any Error)?
     /// What `wake` leaves when the screen was not usable; nil leaves `awake` as it was.
@@ -425,6 +427,14 @@ extension FakeDeviceBackend: BootMarking {
     func bootMarker(for id: DeviceID) async -> String? { bootMarkerValue }
 }
 
+extension FakeDeviceBackend: FirstUnlockReading {
+    func firstUnlockState(on id: DeviceID) async throws -> AwakeReading {
+        stateCalls.append("first unlock read")
+        if let awakeError { throw awakeError }
+        return awake
+    }
+}
+
 extension FakeDeviceBackend: AwakeControlling {
     func awakeState(on id: DeviceID) async throws -> AwakeReading {
         stateCalls.append("awake read")
@@ -473,6 +483,7 @@ extension FakeDeviceBackend: ExpoDevClientOpening {
     func openURL(_ url: String, appID: String, on id: DeviceID) async throws -> Bool? {
         openedURLs.append(url)
         devClientCalls.append("open \(url)")
+        if let openURLError { throw openURLError }
         return id.platform == .android ? awake.isUsable : nil
     }
 

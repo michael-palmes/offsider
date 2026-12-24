@@ -70,6 +70,48 @@ struct UnattendedLockTests {
         }
     }
 
+    @Test("OFFSIDER_RUN in front of the command never hides the session's run, whether off or a folder that has stopped", arguments: ["off", "stopped"])
+    func overrideHidesNothing(_ value: String) async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let fixture = try RunFixture()
+            var variables = ["OFFSIDER_RUN": value]
+            if value == "stopped" {
+                variables["OFFSIDER_RUN"] = fixture.folder("elsewhere")
+                _ = try RunDeviceTests.start(fixture, "elsewhere", variables: variables)
+                _ = try RunRegistry.stop(in: fixture.environment(variables: variables))
+            }
+            let environment = fixture.environment(variables: variables)
+            #expect(try await Self.refusal(Self.pin, unattended: false, runs: environment, ledger: ledger).error == nil)
+            _ = try RunDeviceTests.start(fixture, "android", devices: [Self.emulator])
+            #expect(try RunRegistry.active(in: environment, device: RunDevice(Self.emulator)) == nil)
+            let hidden = try await Self.refusal(Self.pin, unattended: false, runs: environment, ledger: ledger)
+            #expect(hidden.error?.reason == .personRequired)
+            #expect(hidden.error?.userFacingDescription.hasPrefix("A run is recording this device, and ") == true)
+        }
+    }
+
+    @Test("a folder OFFSIDER_RUN names that is recording counts as a run")
+    func overrideFolderCounts() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let fixture = try RunFixture()
+            let environment = fixture.environment(variables: ["OFFSIDER_RUN": fixture.folder("elsewhere")])
+            #expect(try await Self.refusal(Self.pin, unattended: false, runs: environment, ledger: ledger).error?.reason == .personRequired)
+        }
+    }
+
+    @Test("a lock Offsider cannot read refuses and says so, even with a code saved, since wake --unlock types nothing into an unknown lock")
+    func unreadLockRefuses() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let unread = AwakeReading(screen: .on, lockScreen: .hidden)
+            for store in [MemoryUnlockCodeStore(), try Self.saved()] {
+                let error = try #require(try await Self.refusal(unread, store: store, ledger: ledger).error)
+                #expect(error.reason == .personRequired)
+                #expect(error.userFacingDescription.hasPrefix("OFFSIDER_UNATTENDED is on, and Offsider could not read whether Fake (emulator-5554) has a PIN, pattern or password"))
+                #expect(error.hint == "offsider stay-awake on --device emulator-5554")
+            }
+        }
+    }
+
     @Test("nothing to unlock, or a screen already dark or locked, is left alone", arguments: [
         AwakeReading(screen: .on, lockScreen: .hidden, credential: "none"),
         AwakeReading(screen: .on, lockScreen: .swipe, credential: "none"),

@@ -18,6 +18,12 @@ extension AppLifecycleControlling {
     }
 }
 
+/// Optional capability: the screen and lock state with whether the device was unlocked since it started up, which `awakeState` leaves out to stay quick.
+@MainActor
+public protocol FirstUnlockReading: DeviceBackend {
+    func firstUnlockState(on id: DeviceID) async throws -> AwakeReading
+}
+
 /// What one installed app reports about itself; nil wherever the platform does not say.
 public struct AppInfo: Equatable, Sendable {
     public var app: String
@@ -82,10 +88,12 @@ public struct AppLaunch: Equatable, Sendable {
     public var linkHandled: Bool?
     /// Android: whether the screen was on with no lock screen over the app as the start was sent; nil when it was not read, as on iOS, or could not be.
     public var screenReady: Bool?
+    /// Android: `am start` stopped waiting for the app behind a screen that was not usable; the failure to report if that screen has cleared since.
+    public var unfinished: AppLifecycleError?
 
     public init(
         app: String, start: AppStart?, restarted: Bool, milliseconds: Int? = nil, waitMilliseconds: Int? = nil, launchState: String? = nil, pid: Int? = nil,
-        linkHandled: Bool? = nil, screenReady: Bool? = nil
+        linkHandled: Bool? = nil, screenReady: Bool? = nil, unfinished: AppLifecycleError? = nil
     ) {
         self.app = app
         self.start = start
@@ -96,6 +104,7 @@ public struct AppLaunch: Equatable, Sendable {
         self.pid = pid
         self.linkHandled = linkHandled
         self.screenReady = screenReady
+        self.unfinished = unfinished
     }
 }
 

@@ -122,6 +122,24 @@ struct DoctorUnattendedTests {
         #expect(outcome.steps.isEmpty)
     }
 
+    @Test("a lock Offsider could not read warns that it could not tell, never passes, and offers no code to save")
+    func lockNotRead() throws {
+        var noState = Self.phone(nil, code: nil)
+        noState.awake = nil
+        for facts in [Self.phone(nil, code: nil), noState] {
+            var device = Self.device()
+            device.uncodedLock = UnattendedFacts.UncodedLock(facts)
+            let outcome = UnattendedRules.outcome(Self.facts(devices: [device]))
+            #expect(Self.statuses(outcome, .unattendedDevice) == [.warn])
+            let check = try #require(outcome.checks.first { $0.id == .unattendedDevice })
+            #expect(check.detail.contains("Offsider could not read whether it has a PIN, pattern or password"))
+            #expect(check.hint == "Run `offsider stay-awake on --device ZY22FAKE01`.")
+            #expect(outcome.steps.isEmpty)
+        }
+        noState.state = .offline
+        #expect(UnattendedFacts.UncodedLock(noState) == nil)
+    }
+
     @Test("a saved code, no lock, or a Keychain that could not say gives no such warning", arguments: [
         ("pin", UnlockCodeFact(saved: true, lastAttempt: nil)), ("none", nil),
         ("pin", UnlockCodeFact(saved: false, lastAttempt: nil, unreadable: "the login Keychain is locked")),
