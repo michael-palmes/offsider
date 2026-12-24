@@ -32,9 +32,7 @@ public struct FrozenDisplayRecord: Equatable, Sendable {
         hex(SHA256.hash(data: pixels))
     }
 
-    /// The text on screen and where it sits, to the point, in any order: ids, roles and unlabelled containers stay out, as a relaunch onto the same screen can build them afresh.
-    /// Values stay out, as they can hold what a person typed, and so does a screen beneath a page, which draws nothing.
-    /// Elements wholly inside the bands, in points from the top and bottom, stay out too, as the picture's digest leaves those rows out.
+    /// Labels and whole-point frames only: a relaunch rebuilds ids and roles, values can hold typed text, and the picture's digest leaves the bands out too.
     public static func digest(tree: UITree, leavingOut bands: (top: Double, bottom: Double) = (0, 0)) -> String {
         let viewport = tree.viewport.map { UIFrame(x: $0.x, y: $0.y + bands.top, width: $0.width, height: max(0, $0.height - bands.top - bands.bottom)) }
         let lines = LiveText.withoutBeneath(tree).roots.flatMap { $0.flattened() }.compactMap { node -> String? in
