@@ -237,7 +237,7 @@ final class HelperSession {
         }
     }
 
-    /// An error reply throws `HelperErrorBody`; an idle `bye` restarts and resends each time; a lost or silent helper is replaced once, except under `inject`.
+    /// An error reply throws `HelperErrorBody`; an idle `bye` restarts and resends each time; a lost helper is replaced once, except under `inject`; a silent one is, only under a screen read.
     func request<Reply: Decodable>(_ request: HelperRequest, as type: Reply.Type, timeout: Duration) async throws -> Reply {
         try Self.decodeReply(try await send(request, timeout: timeout, expectingPayload: false).reply, as: type)
     }
@@ -290,7 +290,7 @@ final class HelperSession {
         }
     }
 
-    /// The helper never answered: it is ended, and once per command a fresh one takes a read again, for the time this returns; an `inject` may have landed, so it never goes twice.
+    /// The helper never answered: it is ended, and once per command a fresh one takes a screen read again, for the time this returns; input or text may have landed, so nothing else goes twice.
     private func replaceWedged(_ wedged: HelperConnection, on request: HelperRequest, began: ContinuousClock.Instant, timeout: Duration) async throws -> Duration {
         let seconds = Int(timeout.components.seconds)
         await end(wedged)
@@ -298,7 +298,7 @@ final class HelperSession {
             throw AndroidError.helperTimedOutAgain(serial, op: request.op, seconds: seconds)
         }
         wedge = (request.op, seconds)
-        guard request.op != "inject" else {
+        guard request.isScreenRead else {
             throw AndroidError.helperTimedOut(serial, op: request.op, seconds: seconds)
         }
         try await restart()

@@ -283,6 +283,24 @@ struct HelperSessionTests {
         await session.close()
     }
 
+    @Test("text, a paste, a slider move or a wait for events a helper never answers is never sent again either", arguments: ["setText", "paste", "setProgress", "events"])
+    func wedgedWriteIsNotResent(op: String) async throws {
+        let device = FakeHelperDevice()
+        device.answer = { process, asked, _ in asked == op && process == 1 ? .silence : nil }
+        let session = try await Self.start(device)
+
+        let error = await #expect(throws: AndroidError.self) {
+            _ = try await session.request(HelperRequest(op: op, fields: [:]), as: HelperEmpty.self, timeout: .seconds(1))
+        }
+
+        #expect(error?.kind == .helperTimedOut)
+        #expect(device.ops == ["hello", op])
+        #expect(device.kills == [4001])
+        _ = try await Self.read(session)
+        #expect(device.ops == ["hello", op, "hello", "dump"])
+        await session.close()
+    }
+
     @Test("a pid that no longer runs the helper is never ended, and the read still goes to a fresh helper")
     func reusedPidIsLeftAlone() async throws {
         let device = FakeHelperDevice()
