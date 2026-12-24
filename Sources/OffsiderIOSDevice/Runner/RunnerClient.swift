@@ -87,6 +87,8 @@ public enum RunnerProbe: Equatable, Sendable {
 public struct RunnerClient: Sendable {
     public static let protocolVersion = "5"
     public static let timeout: TimeInterval = 5
+    /// The runner's routes that send input, so a lost answer from one may still have landed.
+    static let inputRoutes: Set<String> = ["/tap-point", "/tap-element", "/type", "/swipe", "/home", "/lock", "/alert-tap"]
 
     public let udid: String
     public let token: String
@@ -114,6 +116,8 @@ public struct RunnerClient: Sendable {
                 try transport.exchange(method: "GET", path: "/ping", token: token, body: nil, timeout: timeout)
             }.value
         } catch UsbmuxError.timedOut {
+            return .busy
+        } catch let lost as RunnerAnswerLost where lost.cause == .timedOut {
             return .busy
         } catch {
             return .unreachable
@@ -248,18 +252,22 @@ public struct RunnerClient: Sendable {
         let payload = try body.map { try JSONSerialization.data(withJSONObject: $0) }
         let transport = transport
         let token = token
-        let udid = udid
         let response: UsbmuxHTTPResponse
         do {
             response = try await Task.detached {
                 try transport.exchange(method: method, path: path, token: token, body: payload, timeout: timeout)
             }.value
-        } catch UsbmuxError.timedOut {
-            throw onTimeout ?? (testDevice ? IOSDeviceError.runnerTimedOutOnTestDevice(udid) : transport.error(for: .timedOut, udid: udid))
+        } catch let lost as RunnerAnswerLost {
+            if lost.cause == .timedOut, let onTimeout { throw onTimeout }
+            throw Self.inputRoutes.contains(path) ? IOSDeviceError.runnerInputUnanswered(udid) : failure(lost.cause)
         } catch let error as UsbmuxError {
-            throw transport.error(for: error, udid: udid)
+            throw failure(error)
         }
         return try Self.unwrap(response, path: path, udid: udid, testDevice: testDevice, app: body?["app"] as? String)
+    }
+
+    private func failure(_ error: UsbmuxError) -> IOSDeviceError {
+        error == .timedOut && testDevice ? .runnerTimedOutOnTestDevice(udid) : transport.error(for: error, udid: udid)
     }
 
     static func unwrap(_ response: UsbmuxHTTPResponse, path: String, udid: String, testDevice: Bool = false, app: String? = nil) throws -> Any? {
@@ -267,6 +275,7 @@ public struct RunnerClient: Sendable {
             throw IOSDeviceError(.runnerUnavailable, "The runner on \(udid) refused Offsider's session token, so nothing was sent. Run `offsider runner stop --device \(udid)` and retry.")
         }
         guard let envelope = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any], let ok = envelope["ok"] as? Bool else {
+            if inputRoutes.contains(path) { throw IOSDeviceError.runnerInputUnanswered(udid) }
             throw IOSDeviceError(.runnerUnavailable, "The runner on \(udid) sent a reply Offsider could not read for \(path). Run `offsider runner stop --device \(udid)` and retry.")
         }
         if ok { return envelope["data"] }

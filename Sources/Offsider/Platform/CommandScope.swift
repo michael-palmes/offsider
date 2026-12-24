@@ -100,6 +100,11 @@ final class CommandScope {
         let managed = policy.managed.present
         let whole = policy.drivesWhole(allowance)
         noteAllowed(allowance, policy: policy)
+        printBanner(allowance, managed: managed, whole: whole)
+        if !whole { noteHeldIdle(allowance) }
+    }
+
+    private func printBanner(_ allowance: DeviceAllowance, managed: Bool, whole: Bool) {
         let line = Self.banner(for: allowance, managed: managed, wholeDevice: whole)
         if let bannerNote {
             bannerNote(line)
@@ -111,6 +116,21 @@ final class CommandScope {
         guard err.profile == .person || Self.bannerFirstTime(line, live: console.isLive) else { return }
         // Never a notice: a safety line is never capped, and an agent session reads it once per device.
         console.data(err.profile == .person ? Self.personBanner(for: allowance, managed: managed, wholeDevice: whole, now: Date(), timeZone: .current, canvas: err.canvas) : line + "\n", to: .err)
+    }
+
+    /// Where `noteHeldIdle` reads the idle variables; tests set it.
+    var idleEnvironment: () -> [String: String] = { ProcessInfo.processInfo.environment }
+
+    /// A longer idle variable is held to the limit on a phone in personal use; an agent session reads that once per device, as it does the banner.
+    private func noteHeldIdle(_ allowance: DeviceAllowance) {
+        guard let line = SessionIdleOption.heldNote(environment: idleEnvironment(), platform: allowance.platform, device: allowance.key) else { return }
+        if let bannerNote {
+            bannerNote(line)
+            return
+        }
+        let console = Console.current
+        guard console.err.profile == .person || Self.bannerFirstTime(line, live: console.isLive) else { return }
+        console.notice(.note("Warm sessions here end after \(SessionIdleOption.limit(allowance.platform, testDevice: false)) seconds", agent: line))
     }
 
     /// False when this agent session has already read this exact banner; a person at a terminal reads it on every command.

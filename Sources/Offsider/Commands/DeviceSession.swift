@@ -29,6 +29,8 @@ struct DeviceSessionServe: AsyncParsableCommand {
         }
         let key = canonical.uppercased()
         let allowance = try DeviceRouter.requireAllowed(platform: .ios, key: key, rawID: udid, gate: DevicePolicyGate.current)
+        let policy = DevicePolicyGate.current.policy()
+        let idleSeconds = Self.idleSeconds(for: allowance, policy: policy, environment: ProcessInfo.processInfo.environment)
         let audit = CommandScope.current.audit
         let store = DeviceSessionStore(root: OffsiderPrivateDirectory.root)
         let socket = try store.socketPath(udid: udid)
@@ -56,7 +58,7 @@ struct DeviceSessionServe: AsyncParsableCommand {
             socketPath: socket,
             hardware: CoreDeviceSessionHardware(udid: udid, host: host, log: log),
             store: store,
-            idleTimeout: .seconds(DeviceSessionServer.idleSeconds(ProcessInfo.processInfo.environment)),
+            idleTimeout: .seconds(idleSeconds),
             recheck: recheck,
             idleSleep: { await Self.sleepTestDevice(udid: udid, key: key, store: store, gate: Self.freshGate) },
             log: log
@@ -69,8 +71,21 @@ struct DeviceSessionServe: AsyncParsableCommand {
             return source
         }
         defer { signals.forEach { $0.cancel() } }
-        SessionAudit.noteBroker(allowance, policy: DevicePolicyGate.current.policy(), audit: audit)
+        SessionAudit.noteBroker(allowance, policy: policy, audit: audit)
+        let idleWatch = Task { @MainActor in
+            await SessionIdleWatch.run(platform: .ios, key: key, idleSeconds: idleSeconds, gate: Self.freshGate) {
+                log(.info, "Stopping: \(udid) is no longer a test device, so its next session is shorter")
+                server.requestStop()
+            }
+        }
+        defer { idleWatch.cancel() }
         try await server.run()
+    }
+
+    /// How long the broker stays idle: what the environment asks for, held to the limit on a phone in personal use.
+    @MainActor
+    static func idleSeconds(for allowance: DeviceAllowance, policy: PhysicalDevicePolicy, environment: [String: String]) -> Int {
+        min(DeviceSessionServer.idleSeconds(environment), SessionIdleOption.limit(.ios, testDevice: policy.drivesWhole(allowance)))
     }
 
     /// Reads the allow-list, its seal and managed policy afresh on every call, unlike the once-per-process gate a command uses.

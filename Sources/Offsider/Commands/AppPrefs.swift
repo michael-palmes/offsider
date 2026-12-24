@@ -7,14 +7,16 @@ struct AppPrefsCommand: AsyncParsableCommand {
         commandName: "prefs",
         abstract: "List an app's preference and AsyncStorage key names, never their values.",
         discussion: """
-        Android only. Lists each file in the app's shared_prefs folder with its key names and types, then the key names in \
+        Android and iOS simulators. On Android, lists each file in the app's shared_prefs folder with its key names and types, then the key names in \
         its React Native AsyncStorage database (RKStorage, or AsyncStorage for the library's Room storage). Values never \
         leave the device: its own `grep -o` prints only each preference key's opening tag, the database is read a page at a \
         time and the device prints only its schema page and key index pages, never a row, and no option asks for a value, \
         a length or a hash. It needs a debuggable build, as `run-as` does; a release build exits 1 with not_debuggable. An \
         active evidence run gets one manifest line with the key count, and nothing goes in the tree cache. A key name \
         shaped like a token is masked. A database that could not be read is named with one word (`unread` in --json) and \
-        the preference files still print. DataStore, MMKV and other stores are not read.
+        the preference files still print. DataStore, MMKV and other stores are not read. On a simulator, lists the \
+        AsyncStorage key names in the app's data container (RCTAsyncLocalStorage_V1/manifest.json, under Application \
+        Support or Documents), never a value, though the manifest holds small values inline. Not on an iPhone or iPad.
 
         Example:
           offsider app prefs --app com.example.app --device DEVICE_ID --json
@@ -32,13 +34,18 @@ struct AppPrefsCommand: AsyncParsableCommand {
 
     @MainActor
     func run() async throws {
-        try AppManagementSupport.requireAndroid(deviceOption.id, command: "app prefs")
+        if case .iosDevice = DeviceIDClassifier.classify(deviceOption.id) {
+            throw CLIError(errorDescription: "app prefs runs on Android and iOS simulators, not on an iPhone or iPad. Nothing was sent.", reason: .notSupported)
+        }
         let route = try await DeviceRouter.route(deviceOption.id, logger: OffsiderLogger())
         let app = try AppTarget.resolve(appOption, route: route, command: "prefs")
         let recorder = EvidenceRecorder.current
         let token = try recorder.begin(device: route.device, kind: "prefs")
         let preferences = try await Console.current.progress("Reading \(app)'s preference names") {
-            let backend = try AppTarget.manager(route, app: app)
+            guard let backend = route.backend as? any AppPreferenceReading else {
+                throw CLIError(errorDescription: "app prefs runs on Android and iOS simulators, and \(route.device.rawValue) is neither.", reason: .notSupported)
+            }
+            (route.backend as? any AppTargetSelecting)?.selectApp(app, on: route.device)
             try await route.backend.prepare()
             let id = try await route.backend.requireBootedDevice(route.device).id
             return try await backend.appPreferences(app, on: id)

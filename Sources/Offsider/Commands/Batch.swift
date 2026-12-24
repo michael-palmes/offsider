@@ -199,7 +199,7 @@ struct Batch: AsyncParsableCommand {
 
         if stepLines.contains(where: { Self.readsTree($0, maskSecure: maskSecure) }) { try? await watchdog.guardingTreeStart(on: route) }
         await watchdog.guarding(bound: DeviceWatchdog.treeStartBound, of: device) { await Self.prepareScreenshots(stepLines, maskSecure: maskSecure, backend: backend, device: device) }
-        let session = try await watchdog.guardingSetup(device: device.rawValue) { try await backend.openInputSession(for: device) }
+        let session = try await watchdog.guarding(bound: DeviceWatchdog.setupBound, of: device) { try await backend.openInputSession(for: device) }
         let output = BatchOutput.console(json: json, compact: compact)
         let clock = ContinuousClock()
         let started = clock.now

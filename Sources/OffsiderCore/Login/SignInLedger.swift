@@ -136,6 +136,18 @@ public struct SignInLedger: Sendable {
         return removed ?? []
     }
 
+    /// Removes every record on one device made through `foreground`, whichever app owns the logins, as when that app's data is wiped; returns those removed.
+    @discardableResult
+    public func clear(platform: DevicePlatform, device: String, foreground: String) -> [SignInRecord] {
+        let removed = try? locked { directory in
+            records(in: directory).filter { $0.record.platform == platform && $0.record.device == device && $0.record.foreground == foreground }.map { entry in
+                OffsiderPrivateDirectory.removeFile(named: entry.name, in: directory)
+                return entry.record
+            }
+        }
+        return removed ?? []
+    }
+
     /// The app's sign-ins grouped by raw key, newest first; `bootMarker` gives a device's current marker, or nil when unknown.
     public func signIns(app: String, bootMarker: (DevicePlatform, String) -> String?) -> [String: [LoginSignIn]] {
         guard let directory = try? existingDirectory() else { return [:] }

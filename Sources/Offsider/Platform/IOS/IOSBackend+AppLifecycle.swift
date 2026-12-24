@@ -1,7 +1,7 @@
 import Foundation
 import OffsiderCore
 
-extension IOSBackend: AppLifecycleControlling {
+extension IOSBackend: AppLaunchingWithInputs {
     func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         let bundleID = try ExpoDevClient.validate(appID: app)
         let result = try await Self.simctl(SimulatorApps.appInfoArguments(udid: id.rawValue, bundleID: bundleID))
@@ -28,6 +28,14 @@ extension IOSBackend: AppLifecycleControlling {
         let pid = SimulatorApps.launchedPID(result.stdout, bundleID: bundleID)
         let start: AppStart = restart ? .cold : (running != nil && running == pid ? .warm : .cold)
         return AppLaunch(app: bundleID, start: start, restarted: restart, pid: pid)
+    }
+
+    func launchApp(_ app: String, inputs: AppLaunchInputs, on id: DeviceID) async throws -> AppLaunch {
+        let bundleID = try ExpoDevClient.validate(appID: app)
+        guard inputs.extras.isEmpty else { throw AppLaunchInputError("--extra is Android only; on iOS pass --arg.") }
+        let result = try await Self.simctl(SimulatorApps.launchArguments(udid: id.rawValue, bundleID: bundleID, restart: true, arguments: inputs.arguments))
+        guard result.status == 0 else { throw Self.failure(result, bundleID: bundleID, on: id, doing: "launch") }
+        return AppLaunch(app: bundleID, start: .cold, restarted: true, pid: SimulatorApps.launchedPID(result.stdout, bundleID: bundleID))
     }
 
     func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop {
@@ -142,5 +150,22 @@ extension IOSBackend: AppLifecycleControlling {
         }
         let line = result.stderr.split(whereSeparator: \.isNewline).first.map(String.init) ?? "exit status \(result.status)"
         return AppLifecycleError(.failed, "Could not \(doing) \(bundleID) on simulator \(id.rawValue): \(TerminalText.line(line, cap: 300))")
+    }
+}
+
+extension IOSBackend: AppMemoryReading {
+    /// The resident size of the app's own host process, read with `proc_pidinfo`; iOS reports no Java or native heap.
+    func appMemory(_ app: String, on id: DeviceID) async throws -> AppMemory? {
+        let bundleID = try ExpoDevClient.validate(appID: app)
+        guard let pid = await Self.runningPID(bundleID, on: id) else { return nil }
+        return AppMemory(resident: Self.residentKilobytes(pid: pid))
+    }
+
+    static func residentKilobytes(pid: Int) -> Int? {
+        guard let pid = Int32(exactly: pid), pid > 0 else { return nil }
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
+        return Int(info.pti_resident_size / 1024)
     }
 }

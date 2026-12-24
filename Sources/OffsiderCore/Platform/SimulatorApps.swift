@@ -6,8 +6,9 @@ public enum SimulatorApps {
         ["simctl", "appinfo", udid, bundleID]
     }
 
-    public static func launchArguments(udid: String, bundleID: String, restart: Bool) -> [String] {
-        ["simctl", "launch"] + (restart ? ["--terminate-running-process"] : []) + [udid, bundleID]
+    /// `arguments` follow the bundle ID, where simctl hands every word to the app and reads none as its own option.
+    public static func launchArguments(udid: String, bundleID: String, restart: Bool, arguments: [String] = []) -> [String] {
+        ["simctl", "launch"] + (restart ? ["--terminate-running-process"] : []) + [udid, bundleID] + arguments
     }
 
     public static func installArguments(udid: String, path: String) -> [String] {
