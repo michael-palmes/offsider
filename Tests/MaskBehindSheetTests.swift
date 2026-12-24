@@ -57,13 +57,21 @@ struct MaskBehindSheetTests {
         FakeDeviceBackend(trees: [tree], screenshots: [try sheetPNG()], screen: ScreenshotMaskTests.screen)
     }
 
+    /// `body` under a tree cache of its own, so a record another test or run left for the fake device cannot change what it paints.
+    static func isolated<T>(_ body: () async throws -> T) async throws -> T {
+        let fixture = try TreeCacheFixture()
+        return try await fixture.run(body)
+    }
+
     static func agentCapture(
         _ arguments: [String], tree: UITree = rootSheet(), environment: [String: String] = ["OFFSIDER_MASK_SECURE": "0"]
     ) async throws -> (report: ScreenshotReport, image: CGImage, err: String) {
         let capture = ConsoleCapture()
         let backend = try backend(tree)
-        let (report, image, _) = try await Console.$current.withValue(AgentOutputTests.agentConsole(capture)) {
-            try await ScreenshotMaskTests.capture(arguments, on: backend, environment: environment)
+        let (report, image, _) = try await isolated {
+            try await Console.$current.withValue(AgentOutputTests.agentConsole(capture)) {
+                try await ScreenshotMaskTests.capture(arguments, on: backend, environment: environment)
+            }
         }
         return (report, image, capture.err)
     }
@@ -194,8 +202,10 @@ struct MaskBehindSheetTests {
     func personWarning() async throws {
         let capture = ConsoleCapture()
         let backend = try Self.backend(Self.rootSheet())
-        _ = try await Console.$current.withValue(capture.console(out: .person(), err: .person())) {
-            try await ScreenshotMaskTests.capture(["--mask-emails"], on: backend)
+        _ = try await Self.isolated {
+            try await Console.$current.withValue(capture.console(out: .person(), err: .person())) {
+                try await ScreenshotMaskTests.capture(["--mask-emails"], on: backend)
+            }
         }
         #expect(capture.err.contains("An email address shows that the tree does not list; check the image"), "\(capture.err)")
         #expect(!capture.err.contains("maskUnproven"))
@@ -218,8 +228,10 @@ struct MaskBehindSheetTests {
         let backend = try Self.backend(Self.rootSheet())
         let capture = ConsoleCapture()
         var report: ScreenshotReport?
-        try await Console.$current.withValue(AgentOutputTests.agentConsole(capture)) {
-            try await fixture.command(fixture.recorder("screenshot")) { report = try await RunTests.screenshot([], on: backend) }
+        try await Self.isolated {
+            try await Console.$current.withValue(AgentOutputTests.agentConsole(capture)) {
+                try await fixture.command(fixture.recorder("screenshot")) { report = try await RunTests.screenshot([], on: backend) }
+            }
         }
 
         #expect(report?.maskUnproven == "modal")
@@ -231,8 +243,10 @@ struct MaskBehindSheetTests {
     @Test("video warns at the start when a backdrop hides the screen")
     func videoBehindSheet() async throws {
         let capture = ConsoleCapture()
-        try await Console.$current.withValue(AgentOutputTests.agentConsole(capture)) {
-            try await VideoMaskOptions.requireNoSecureField(command: "record-video", backend: FakeDeviceBackend(trees: [Self.rootSheet()]), device: ScreenshotMaskTests.device)
+        try await Self.isolated {
+            try await Console.$current.withValue(AgentOutputTests.agentConsole(capture)) {
+                try await VideoMaskOptions.requireNoSecureField(command: "record-video", backend: FakeDeviceBackend(trees: [Self.rootSheet()]), device: ScreenshotMaskTests.device)
+            }
         }
         #expect(capture.err.contains("(maskUnproven)") && capture.err.contains("the video"), "\(capture.err)")
     }
