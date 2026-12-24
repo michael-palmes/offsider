@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import OffsiderCore
 
-struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
+struct AppLaunchCommand: AsyncParsableCommand, UnlocksBeforeStart {
     static let configuration = CommandConfiguration(
         commandName: "launch",
         abstract: "Launch an installed app, or bring it to the front.",
@@ -14,20 +14,23 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
         launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked. An Android app started behind a \
         lock screen, a screen saver or a dark screen is still started, but the command exits 7 with device_locked and \
         the step that clears the screen; on a phone not unlocked since it started up nothing opens, and it exits the same \
-        way. The start returns before \
+        way. --unlock clears the screen first, as `offsider wake --unlock` does and with its refusals: it types the PIN or \
+        password saved with `offsider unlock-code set` once, on an emulator or a test device only, and launches nothing \
+        when the lock screen stays up. The start returns before \
         the first screen can be used: --wait-for <id> then waits, as `wait --id` does, until that element is on screen \
         and holds still, within --timeout (default 10 s), and exits 5 if it never does.
 
         --arg (iOS process arguments) and --extra key=value (Android string extras) choose a debug or fixture build's \
         test mode, and always start it cold. Refused on a phone in personal use and on a copy an app store installed. \
         Their values are never printed or recorded: an evidence run shows <redacted>, and a test device's audit record \
-        reads `app launch arg` or `app launch extra`.
+        reads `app launch arg` or `app launch extra`, as --unlock reads `app launch unlock`.
 
         Examples:
           offsider app launch --cold --json --app com.example.app --device DEVICE_ID
           offsider app launch --restart --wait-for home-title --app com.example.app --device DEVICE_ID
           offsider app launch --arg -SeedFixture --arg YES --app com.example.app --device SIMULATOR_UDID
           offsider app launch --extra mode=fixture --app com.example.app --device emulator-5554
+          offsider app launch --unlock --app com.example.app --device emulator-5554
         """
     )
 
@@ -44,6 +47,9 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
     var extras: [String] = []
 
     @OptionGroup
+    var unlockOption: LaunchUnlockOption
+
+    @OptionGroup
     var readyOption: LaunchReadyOption
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
@@ -54,7 +60,7 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
 
     /// The test-mode options the launch carried, by name only: `--arg <redacted>` is recorded as `app launch arg`.
     var auditedAction: String? {
-        let named = (arguments.isEmpty ? [] : ["arg"]) + (extras.isEmpty ? [] : ["extra"])
+        let named = (arguments.isEmpty ? [] : ["arg"]) + (extras.isEmpty ? [] : ["extra"]) + (unlockOption.unlock ? ["unlock"] : [])
         return named.isEmpty ? nil : named.joined(separator: " ")
     }
 
@@ -64,6 +70,7 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
         } catch let error as AppLaunchInputError {
             throw ValidationError(error.message)
         }
+        try unlockOption.validate(for: deviceOption.id)
     }
 
     @MainActor
@@ -72,26 +79,36 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
         try AppLaunchSteering.requirePlatform(inputs, deviceOption.id)
         let route = try await DeviceRouter.routeForInput(deviceOption, logger: OffsiderLogger())
         let app = try AppTarget.resolve(appOption, route: route, command: "launch")
-        if !inputs.isEmpty { try AppLaunchSteering.requireTestDevice(route) }
-        let cold = restart || !inputs.isEmpty
-        let launch = try await Console.current.progress(cold ? "Restarting \(app)" : "Launching \(app)") {
-            let backend = try await AppTarget.backend(route, app: app)
-            try await route.backend.prepare()
-            let id = try await route.backend.requireBootedDevice(route.device).id
-            return try await ScreenStateHint.starting("launch \(app)", on: route) {
-                guard !inputs.isEmpty else { return try await backend.launchApp(app, restart: restart, on: id) }
-                return try await AppLaunchSteering.launch(app, inputs: inputs, backend: backend, on: id)
-            }
-        }
-        await DeviceActivityLedger.current.recordInput(on: route.device)
-        let verb = cold ? "Restarted" : "Launched"
-        try await ScreenStateHint.requireUsable(after: "\(verb) \(app)", launch: launch, on: route)
+        let (launch, verb) = try await start(app, inputs: inputs, on: route)
         let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let text = json
             ? AppReport.launch(launch, action: "launch", ready: ready?.report, on: route.device)
             : AppTarget.launchLine(verb, launch, ready: ready?.line)
         DevicePersonView.emit(text, json: json, person: DevicePersonView.receipt("\(verb) \(app)", aside: AppTarget.launchAside(launch), [ready?.line]), console: .current)
         try await LaunchReadyOption.finish(ready)
+    }
+
+    /// Unlocks the screen when asked, starts the app, then fails while a lock screen, a screen saver or a dark screen is in front of it.
+    @MainActor
+    func start(_ app: String, inputs: AppLaunchInputs, on route: DeviceRouter.Route) async throws -> (launch: AppLaunch, verb: String) {
+        if !inputs.isEmpty { try AppLaunchSteering.requireTestDevice(route) }
+        try unlockOption.authorise(on: route)
+        let cold = restart || !inputs.isEmpty
+        let doing = cold ? "Restarting \(app)" : "Launching \(app)"
+        let launch = try await Console.current.progress(doing) {
+            let backend = try AppTarget.backend(route, app: app)
+            try await route.backend.prepare()
+            let booted = try await route.backend.requireBootedDevice(route.device)
+            try await unlockOption.unlockFirst("app launch", booted, on: route, then: doing)
+            return try await ScreenStateHint.starting("launch \(app)", on: route) {
+                guard !inputs.isEmpty else { return try await backend.launchApp(app, restart: restart, on: booted.id) }
+                return try await AppLaunchSteering.launch(app, inputs: inputs, backend: backend, on: booted.id)
+            }
+        }
+        await DeviceActivityLedger.current.recordInput(on: route.device)
+        let verb = cold ? "Restarted" : "Launched"
+        try await ScreenStateHint.requireUsable(after: "\(verb) \(app)", launch: launch, on: route)
+        return (launch, verb)
     }
 }
 

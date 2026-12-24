@@ -551,6 +551,26 @@ struct WakeCommandTests {
         }
     }
 
+    @Test("an alarm over the lock screen settles nothing: a code with no result is never typed again once the alarm has gone, whether it came before the code or just after it")
+    func coveredLockKeepsMarker() async throws {
+        let alarm = AwakeReading(screen: .on, lockScreen: .hidden, credential: "pin", coveredLock: .secure)
+        let locked = AwakeReading(screen: .on, lockScreen: .secure, credential: "pin")
+        for typesFirst in [false, true] {
+            try await Self.withLedger { (ledger: UnlockAttemptLedger) async throws in
+                let store = try Self.store("2580")
+                let backend = Self.backend(typesFirst ? locked : alarm)
+                backend.afterCode = alarm
+                if !typesFirst { try ledger.record(UnlockAttemptRecord(outcome: .started, at: Date(), credential: "pin"), for: "ZY22FAKE01") }
+                _ = try await Self.wake(backend, unlock: true, store: store, ledger: ledger)
+                #expect(ledger.lastAttempt("ZY22FAKE01")?.outcome == .started)
+
+                backend.awake = locked
+                await #expect(throws: CLIError.self) { try await Self.wake(backend, unlock: true, store: store, ledger: ledger) }
+                #expect(backend.enteredCodes.count == (typesFirst ? 1 : 0))
+            }
+        }
+    }
+
     @Test("--unlock refuses a pattern lock and a saved password on a PIN pad without typing")
     func wakeRefusesMismatch() async throws {
         try await Self.withLedger { (ledger: UnlockAttemptLedger) async throws in

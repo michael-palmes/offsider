@@ -61,6 +61,8 @@ class FakeDeviceBackend: DeviceBackend {
     var bootMarkerValue: String?
     /// What screen reads serve; on and unlocked unless a test sets otherwise.
     var awake = AwakeReading(screen: .on, lockScreen: .hidden)
+    /// Runs as `openURL` records the link.
+    var onOpenURL: (() -> Void)?
     /// Thrown by `openURL` once the link is recorded, as an `am start` that opened nothing would.
     var openURLError: (any Error)?
     /// Thrown by `awakeState` when set, as a dump Offsider cannot read would.
@@ -79,6 +81,7 @@ class FakeDeviceBackend: DeviceBackend {
     var listedDeviceName: String?
     /// Foreground reads in order, holding the last.
     var foregrounds: [ForegroundActivities] = []
+    private(set) var foregroundReads = 0
     /// Thrown by every foreground read when set.
     var foregroundError: (any Error)?
     /// What the HOME intent brings to the front; nil changes nothing.
@@ -483,8 +486,10 @@ extension FakeDeviceBackend: ExpoDevClientOpening {
     func openURL(_ url: String, appID: String, on id: DeviceID) async throws -> Bool? {
         openedURLs.append(url)
         devClientCalls.append("open \(url)")
+        onOpenURL?()
         if let openURLError { throw openURLError }
-        return id.platform == .android ? awake.isUsable : nil
+        // As Android's start does, which reads the lock screen whatever covers it.
+        return id.platform == .android ? awake.isUsable && awake.coveredLock == .hidden : nil
     }
 
     func stopApp(_ appID: String, on id: DeviceID) async throws { devClientCalls.append("stop \(appID)") }
@@ -521,6 +526,7 @@ extension FakeDeviceBackend: ReactNativeDevMenuOpening {
 
 extension FakeDeviceBackend: ForegroundReading {
     func foreground(on id: DeviceID) async throws -> ForegroundActivities {
+        foregroundReads += 1
         if let foregroundError { throw foregroundError }
         if homeIntents > 0, let foregroundAfterIntent { return foregroundAfterIntent }
         let reading = foregrounds.first ?? ForegroundActivities(top: nil, home: nil)

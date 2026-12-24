@@ -55,15 +55,19 @@ enum ScreenStateHint {
 
     /// After a command has sent an app's start to an Android device: `device_locked` when a lock screen, a screen saver or a dark screen is in front of it.
     /// `ready` is what the start's own round trip read; anything but true reads the state once more, so a screen still clearing passes and the failure names what is there now.
-    /// `sent` opens the message, as in `Launched com.example.app`.
+    /// `sent` opens the message, as in `Launched com.example.app`, and `app` is what was started: another app in front over a lock screen still up, such as an alarm, fails too.
     @MainActor
     static func requireUsable(
-        after sent: String, ready: Bool?, on route: DeviceRouter.Route, records: UnlockRecords = .current, note: (String) -> Void = { writeNote($0) }
+        after sent: String, app: String, ready: Bool?, on route: DeviceRouter.Route, records: UnlockRecords = .current, note: (String) -> Void = { writeNote($0) }
     ) async throws {
         guard route.device.platform == .android, ready != true else { return }
         let serial = route.device.rawValue
         let state = await screenState([route], store: records.store, ledger: records.ledger)
-        if state?.reading.isUsable == true { return }
+        if let state, state.reading.isUsable {
+            guard let front = await appOverLock(state, started: app) else { return }
+            await DeviceActivityLedger.current.recordInput(on: route.device)
+            throw await overLock(front, after: sent, on: route, reading: state.reading, records: records)
+        }
         guard state != nil || ready == false else {
             return note("Note: \(sent), but Offsider could not read whether the screen of \(serial) is on and unlocked. Run `offsider doctor --device \(serial)`.")
         }
@@ -87,8 +91,35 @@ enum ScreenStateHint {
     static func requireUsable(
         after sent: String, launch: AppLaunch, on route: DeviceRouter.Route, records: UnlockRecords = .current, note: (String) -> Void = { writeNote($0) }
     ) async throws {
-        try await requireUsable(after: sent, ready: launch.screenReady, on: route, records: records, note: note)
+        try await requireUsable(after: sent, app: launch.app, ready: launch.screenReady, on: route, records: records, note: note)
         if let unfinished = launch.unfinished { throw unfinished }
+    }
+
+    /// The app in front over a lock screen that is still up; nil when the lock screen has gone, the started app is in front, or the app in front cannot be read. A permission dialog is the started app's own question, so it is never put down to the lock.
+    @MainActor
+    private static func appOverLock(_ state: State, started app: String) async -> String? {
+        guard state.reading.coveredLock != .hidden, let foreground = state.route.backend as? any ForegroundReading,
+              let top = (try? await foreground.foreground(on: state.route.device))?.top else { return nil }
+        let front = AppNotResponding.package(of: top)
+        return front == app || SystemAppDenyList.isPermissionDialog(front, platform: .android) ? nil : front
+    }
+
+    /// `wake` sends nothing while an app covers the lock screen, so closing that app is the first step: an agent's on an emulator or a test device, else a person's.
+    @MainActor
+    private static func overLock(_ front: String, after sent: String, on route: DeviceRouter.Route, reading covered: AwakeReading, records: UnlockRecords) async -> CLIError {
+        let serial = route.device.rawValue
+        var reading = covered
+        reading.lockScreen = reading.coveredLock
+        guard let backend = route.backend as? any AwakeControlling else { return CLIError(errorDescription: "\(sent), but \(front) is in front of it.", reason: .deviceLocked) }
+        let state = await state(of: route, reading: reading, backend: backend, store: records.store, ledger: records.ledger)
+        ErrorReporter.noteDeviceName(state.name)
+        let lock = reading.lockScreen == .secure ? "\(reading.credentialName) lock screen" : "lock screen"
+        let needsPerson = state.needsPerson || !route.isWhole
+        return CLIError(
+            errorDescription: "\(sent), but \(front) is in front of it, over the \(lock) of \(state.name), so input and screen reads do not reach the app. Close \(front) first. \(state.fix.text)",
+            reason: .deviceLocked, hint: needsPerson ? state.fix.hint : "offsider describe-ui --device \(serial)",
+            ask: "Can you close the app over the lock screen on \(PersonAsk.devicePlaceholder) and unlock it?", asksPerson: needsPerson
+        )
     }
 
     /// Runs `start`, and says so when a lock is why Android found nothing to open: until a phone's first unlock since it started up, Android hides almost every app's screens, so the app and the link are not at fault.

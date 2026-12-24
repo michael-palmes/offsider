@@ -74,6 +74,8 @@ public struct AwakeReading: Equatable, Sendable {
     public var userUnlocked: Bool?
     /// `MemTotal` from `/proc/meminfo`; nil when not read.
     public var memTotalKB: Int?
+    /// The lock screen still up beneath an app shown over it, such as an alarm or a call; `.hidden` when nothing covers one.
+    public var coveredLock: LockScreen
 
     public init(
         screen: ScreenPower,
@@ -86,7 +88,8 @@ public struct AwakeReading: Equatable, Sendable {
         maker: String? = nil,
         userUnlocked: Bool? = nil,
         memTotalKB: Int? = nil,
-        keyguardSecure: Bool? = nil
+        keyguardSecure: Bool? = nil,
+        coveredLock: LockScreen = .hidden
     ) {
         self.screen = screen
         self.lockScreen = lockScreen
@@ -99,6 +102,7 @@ public struct AwakeReading: Equatable, Sendable {
         self.maker = maker
         self.userUnlocked = userUnlocked
         self.memTotalKB = memTotalKB
+        self.coveredLock = coveredLock
     }
 
     /// A PIN, pattern or password is set: named by lock settings, else said by the keyguard.

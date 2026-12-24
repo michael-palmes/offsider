@@ -26,7 +26,7 @@ struct LaunchBehindLockScreenTests {
         var notes: [String] = []
         do {
             try await ScreenStateHint.requireUsable(
-                after: "Launched com.example.app", ready: ready, on: DeviceRouter.Route(backend: backend, device: device), records: UnlockRecords(store: store, ledger: ledger)
+                after: "Launched com.example.app", app: "com.example.app", ready: ready, on: DeviceRouter.Route(backend: backend, device: device), records: UnlockRecords(store: store, ledger: ledger)
             ) { notes.append($0) }
             return (nil, notes)
         } catch {
@@ -43,12 +43,72 @@ struct LaunchBehindLockScreenTests {
         }
     }
 
-    @Test("a screen that cleared, or an app shown over the lock screen, passes on the second read")
+    @Test("a screen that cleared passes on the second read, with no look at the app in front: a permission prompt or a sign-in page there is not the lock's doing")
     func clearedPasses() async throws {
         try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
             let backend = WakeCommandTests.backend()
+            backend.foregrounds = [Self.front(Self.permissionPrompt)]
             #expect(await Self.check(backend, ready: false, ledger: ledger).error == nil)
-            #expect(backend.stateCalls == ["awake read"])
+            #expect(backend.stateCalls == ["awake read"] && backend.foregroundReads == 0)
+        }
+    }
+
+    // MARK: An app over the lock screen
+
+    nonisolated static let clock = "com.example.clock/com.example.clock.AlarmActivity"
+    nonisolated static let permissionPrompt = "com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity"
+
+    nonisolated static func front(_ activity: String?) -> ForegroundActivities { ForegroundActivities(top: activity, home: "com.example.home/com.example.home.Main") }
+
+    nonisolated static func covered(_ lock: LockScreen, _ credential: String) -> AwakeReading {
+        AwakeReading(screen: .on, lockScreen: .hidden, credential: credential, maker: "motorola", coveredLock: lock)
+    }
+
+    @Test("an alarm still in front over the lock screen is device_locked, naming the alarm's app: an agent looks at it on an emulator, a person closes it on a phone", arguments: [
+        (covered(.swipe, "none"), "over the lock screen of"), (covered(.secure, "pin"), "over the PIN lock screen of"),
+    ])
+    func alarmOverLock(_ reading: AwakeReading, says: String) async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            for (device, hint, asks) in [
+                (Self.phone, reading.credential == "pin" ? "offsider unlock-code set --device ZY22FAKE01" : Self.wake, true),
+                (Self.emulator, reading.credential == "pin" ? "offsider unlock-code set --device Fake" : "offsider describe-ui --device emulator-5554", reading.credential == "pin"),
+            ] {
+                let backend = WakeCommandTests.backend(reading)
+                backend.foregrounds = [Self.front(Self.clock)]
+                let error = try #require(await Self.check(backend, ready: false, device: device, ledger: ledger).error)
+                #expect(error.reason == .deviceLocked && error.exitCode.rawValue == 7)
+                #expect(error.userFacingDescription.hasPrefix("Launched com.example.app, but com.example.clock is in front of it, \(says) "))
+                #expect(error.userFacingDescription.contains("Close com.example.clock first. "))
+                #expect(error.hint == hint)
+                #expect(error.ask == (asks ? "Can you close the app over the lock screen on \(PersonAsk.devicePlaceholder) and unlock it?" : nil))
+                #expect(backend.foregroundReads == 1)
+            }
+        }
+    }
+
+    @Test("over a lock screen, the started app itself, a permission prompt and an app nobody could name all pass", arguments: [
+        "com.example.app/com.example.app.CallActivity", permissionPrompt, nil,
+    ])
+    func startedAppOverLock(_ activity: String?) async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let backend = WakeCommandTests.backend(Self.covered(.secure, "pin"))
+            backend.foregrounds = [Self.front(activity)]
+            #expect(await Self.check(backend, ready: false, ledger: ledger).error == nil)
+            backend.foregroundError = CLIError(errorDescription: "no resumed activity line")
+            #expect(await Self.check(backend, ready: false, ledger: ledger).error == nil)
+        }
+    }
+
+    @Test("rn open fails behind an alarm over the lock screen, and passes when its own app is the one shown there")
+    func rnOpenBehindAlarm() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            for (activity, reason) in [(Self.clock, FailureReason.deviceLocked), ("com.example.app/com.example.app.MainActivity", nil)] as [(String, FailureReason?)] {
+                let backend = FakeDeviceBackend(platform: .android, trees: [RNOpenCommandTests.app])
+                backend.awake = Self.covered(.swipe, "none")
+                backend.foregrounds = [Self.front(activity)]
+                #expect(await Self.rnOpen(backend, ledger: ledger)?.reason == reason)
+                #expect(backend.openedURLs.count == 1)
+            }
         }
     }
 

@@ -82,11 +82,12 @@ enum AndroidAwakeState {
         // Android 9 prints no CredentialType; the keyguard still says whether one is set.
         let named = values["CredentialType"].flatMap(credential)
         let secure = keyguardSecure ?? (simLocked == true ? true : named.map { $0 != "none" })
-        let lockScreen: LockScreen = showing && values["occluded"] != "true" ? (secure == true ? .secure : .swipe) : .hidden
+        let lock: LockScreen = showing ? (secure == true ? .secure : .swipe) : .hidden
+        let covered = values["occluded"] == "true"
         let powered = values["mIsPowered"] == "true"
         return AwakeReading(
             screen: screen,
-            lockScreen: lockScreen,
+            lockScreen: covered ? .hidden : lock,
             credential: named ?? (keyguardSecure == false ? "none" : nil),
             stayAwake: PowerSources(rawValue: values["mStayOnWhilePluggedInSetting"].flatMap { Int($0) } ?? 0),
             charging: powered ? PowerSources(rawValue: values["mPlugType"].flatMap { Int($0) } ?? 0) : [],
@@ -95,7 +96,8 @@ enum AndroidAwakeState {
             maker: values["maker"].flatMap { $0.isEmpty ? nil : $0 },
             userUnlocked: userUnlocked(state: values["user_state"], ceAvailable: values["ce_available"]),
             memTotalKB: values["memtotal_kb"].flatMap(kilobytes),
-            keyguardSecure: keyguardSecure
+            keyguardSecure: keyguardSecure,
+            coveredLock: covered ? lock : .hidden
         )
     }
 

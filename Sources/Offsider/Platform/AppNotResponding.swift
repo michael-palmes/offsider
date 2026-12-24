@@ -25,7 +25,7 @@ enum AppNotResponding {
         return CLIError(errorDescription: "\(cause) Wait a moment and retry; if it lasts, run `\(restart)`.", reason: .appNotResponding, hint: restart)
     }
 
-    private static func package(of component: String) -> String {
+    static func package(of component: String) -> String {
         String(component.split(separator: "/").first ?? Substring(component))
     }
 }
