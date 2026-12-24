@@ -127,8 +127,48 @@ struct BiometricCommand: AsyncParsableCommand, DeclaresEffect, AuditsAction {
         return [DevicePersonView.lasting("Stays \(action == .enrol ? "enrolled" : "unenrolled") after this command", undo: undo)]
     }
 
+    /// The process that draws iOS's Face ID and Touch ID sheet over the app that asked.
+    static let sheetProcesses: Set<String> = ["LocalAuthenticationUIService"]
+    /// A match takes the sheet down within a second; a second read follows only while it is still up.
+    static let sheetWaits: [Duration] = [.milliseconds(800), .milliseconds(1200)]
+
+    /// The sheet and the app beneath it, when the sheet is still up after every wait; nil once it has gone, and on anything but a simulator.
     @MainActor
-    static func report(_ action: BiometricAction, modality: BiometricModality?, fingerID: Int?, json: Bool, on device: DeviceID, backend: any BiometricControlling) async throws -> (output: String, warning: String?, name: String, person: [Block], enrolled: Bool?) {
+    static func sheetStillUp(
+        on backend: any DeviceBackend,
+        device: DeviceID,
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        appOf: (Int) -> String? = ForegroundAppLookup.bundleIdentifier(pid:)
+    ) async -> (prompt: SystemPrompt, app: String?)? {
+        guard case .iosSimulator = DeviceIDClassifier.classify(device.rawValue) else { return nil }
+        var found: (prompt: SystemPrompt, app: String?)?
+        for wait in sheetWaits {
+            try? await sleep(wait)
+            guard let tree = try? await backend.accessibilityTree(for: device),
+                  let prompt = await SystemPromptProbe.find(in: tree, backend: backend, device: device),
+                  let process = prompt.process, sheetProcesses.contains(process) else { return nil }
+            found = (prompt, SimulatorAppLiveness.applicationPID(in: tree).flatMap(appOf).flatMap { try? AppID.parse($0) })
+        }
+        return found
+    }
+
+    /// `not_verified`, naming the relaunch that brings the sheet back answering.
+    static func sheetStayed(app: String?, name: String, on device: DeviceID) -> CLIError {
+        let restart = app.map { "offsider app launch --restart --app \($0) --device \(device.rawValue)" }
+        let step = restart.map { "Run `\($0)`, let it ask again, then send the match again." } ?? "Stop the app that asked and launch it again, then send the match again."
+        let reboot = "If the sheet stays up again, run `offsider shutdown \(device.rawValue)`, then `offsider boot \(device.rawValue)`."
+        return CLIError(
+            errorDescription: "Sent a match, but the \(name) sheet is still up after 2 s, so the app never took it. \(step) \(reboot)",
+            reason: .notVerified,
+            hint: restart
+        )
+    }
+
+    @MainActor
+    static func report(
+        _ action: BiometricAction, modality: BiometricModality?, fingerID: Int?, json: Bool, on device: DeviceID, backend: any BiometricControlling,
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) async throws -> (output: String, warning: String?, name: String, person: [Block], enrolled: Bool?) {
         let defaultModality = modality == nil ? try await backend.defaultBiometricModality(on: device) : nil
         let modality = modality ?? defaultModality ?? .face
         let name = device.platform == .android ? "Fingerprint" : modality.displayName
@@ -153,6 +193,9 @@ struct BiometricCommand: AsyncParsableCommand, DeclaresEffect, AuditsAction {
             let outcome: BiometricOutcome = action == .match ? .match : .noMatch
             let enrolled = try? await backend.biometricEnrolled(on: device)
             let sent = try await backend.sendBiometric(outcome, modality: modality, fingerID: fingerID, on: device)
+            if outcome == .match, let stuck = await sheetStillUp(on: backend, device: device, sleep: sleep) {
+                throw sheetStayed(app: stuck.app, name: name, on: device)
+            }
             let warning = enrolled == false && device.platform == .ios
                 ? "\(name) is not enrolled, so apps see no biometrics. Run `offsider biometric enrol --device \(device.rawValue)` first."
                 : nil
