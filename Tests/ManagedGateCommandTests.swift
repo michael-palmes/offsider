@@ -81,15 +81,13 @@ struct ManagedGateCommandTests {
         #expect(source.keys.isEmpty)
     }
 
-    @Test("allowFileInput false refuses --allow-path on a file --file protects, before anyone is asked, and never touches a plain file")
+    @Test("allowFileInput false refuses --allow-path on a file --file protects, before anyone is asked, and never touches a plain file", .ownConsent)
     func allowFileInput() async throws {
         let folder = (NSTemporaryDirectory() as NSString).appendingPathComponent("offsider-managed-file-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: folder) }
         try Data("TOKEN=x".utf8).write(to: URL(fileURLWithPath: folder + "/.env"))
         try Data("hello".utf8).write(to: URL(fileURLWithPath: folder + "/text.txt"))
-        AllowPathConsent.confirmed = nil
-        defer { AllowPathConsent.confirmed = nil }
 
         let presence = FakePresence()
         let error = await Self.refusal(under: Self.forced(.allowFileInput)) {

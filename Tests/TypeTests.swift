@@ -393,7 +393,7 @@ struct TypeSecureFieldTests {
         #expect(throws: (any Error).self) { try Type.parse(["--allow-path", "abc", "--device", Self.android.rawValue]) }
     }
 
-    @Test("--file reads through the file checks and refuses a secret's file name; --allow-path reads it only once a person confirms")
+    @Test("--file reads through the file checks and refuses a secret's file name; --allow-path reads it only once a person confirms", .ownConsent)
     func fileRefused() async throws {
         let folder = (NSTemporaryDirectory() as NSString).appendingPathComponent("offsider-type-file-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -403,7 +403,6 @@ struct TypeSecureFieldTests {
 
         #expect(throws: TextFileInput.Refused.self) { try Type.parse(["--file", folder + "/.env", "--device", Self.android.rawValue]).resolvedText() }
         let allowing = try Type.parse(["--file", folder + "/.env", "--allow-path", "--device", Self.android.rawValue])
-        AllowPathConsent.confirmed = nil
         #expect(throws: TextFileInput.Refused.self) { try allowing.resolvedText() }
 
         let nobody = FakePresence()
@@ -428,10 +427,12 @@ struct TypeSecureFieldTests {
         try await PersonPresence.$terminal.withValue({ true }) {
             try await PersonPresence.$current.withValue(person) { try await AllowPathConsent.confirm(path: folder + "/.env", allowPath: true, command: "type") }
         }
-        defer { AllowPathConsent.confirmed = nil }
         let resolved = try #require(TextFileInput.sensitive(folder + "/.env")?.resolvedPath)
         #expect(person.reasons == ["let type read \(resolved)"])
         #expect(try allowing.resolvedText() == "TOKEN=x")
+        AllowPathConsent.$record.withValue(AllowPathConsent.Record()) {
+            _ = #expect(throws: TextFileInput.Refused.self, "a confirmation reached another record") { try allowing.resolvedText() }
+        }
 
         let plain = FakePresence()
         try await PersonPresence.$current.withValue(plain) { try await AllowPathConsent.confirm(path: folder + "/text.txt", allowPath: true, command: "type") }

@@ -19,12 +19,14 @@ extension Trait where Self == OutputProfileTrait {
     static var agentOutput: Self { OutputProfileTrait(profile: .agent) }
 }
 
-/// Gives each test its own consent record, so a person's confirmation in one never opens the gate in another running beside it.
+/// Gives each test its own consent records, so a person's confirmation in one never opens a gate in another running beside it.
 struct OwnConsentTrait: TestTrait, SuiteTrait, TestScoping {
     var isRecursive: Bool { true }
 
     func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
-        try await UnmaskedConsent.$record.withValue(UnmaskedConsent.Record()) { try await function() }
+        try await UnmaskedConsent.$record.withValue(UnmaskedConsent.Record()) {
+            try await AllowPathConsent.$record.withValue(AllowPathConsent.Record()) { try await function() }
+        }
     }
 }
 
