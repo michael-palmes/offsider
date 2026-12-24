@@ -243,6 +243,22 @@ public struct RunnerClient: Sendable {
         _ = try await call("POST", "/stop", [:], timeout: timeout)
     }
 
+    /// `/stop`, which waits behind whatever the runner is doing; false when that outlasted `timeout`, and the runner still stops once it is done.
+    func stopInTurn(timeout: TimeInterval) async -> Bool {
+        let transport = transport
+        let token = token
+        do {
+            _ = try await Task.detached {
+                try transport.exchange(method: "POST", path: "/stop", token: token, body: Data("{}".utf8), timeout: timeout)
+            }.value
+            return true
+        } catch UsbmuxError.timedOut {
+            return false
+        } catch {
+            return true
+        }
+    }
+
     /// The envelope's `data`, or the runner's error as an `IOSDeviceError`; `onTimeout` names what a request the runner took but did not finish may have done.
     func call(_ method: String, _ path: String, _ body: [String: Any]?, timeout: TimeInterval = RunnerClient.timeout, onTimeout: IOSDeviceError? = nil) async throws -> Any? {
         let payload = try body.map { try JSONSerialization.data(withJSONObject: $0) }

@@ -22,6 +22,8 @@ final class FakeRunnerTransport: RunnerTransport, @unchecked Sendable {
     var failure: (path: String, status: Int, code: String)?
     var refuseConnections = false
     var pingTimesOut = false
+    /// How long the request the runner is running still takes: one that waits less times out, one that waits longer is answered after it.
+    var busyFor: TimeInterval?
     /// The bundle id `/foreground` reports as active; nil reports none.
     var foregroundApp: String?
     /// The title `/foreground` reports for a system alert over the app.
@@ -63,6 +65,10 @@ final class FakeRunnerTransport: RunnerTransport, @unchecked Sendable {
             waits[path] = timeout
         }
         if timesOut == path { throw UsbmuxError.timedOut }
+        if let busyFor {
+            guard timeout > busyFor else { throw UsbmuxError.timedOut }
+            self.busyFor = nil
+        }
         if let promptOverApp, object["app"] != nil, !["/foreground", "/alert", "/alert-tap"].contains(path) {
             return Self.response(409, ["ok": false, "error": ["code": "system_prompt", "message": promptOverApp]])
         }

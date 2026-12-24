@@ -249,6 +249,8 @@ public final class RunnerSessionManager {
     static let exitedLogLimit = 1024 * 1024
     /// A snapshot can hold the runner's main thread for seconds, so a slow ping means busy, not gone.
     static let reuseTimeout: TimeInterval = 5
+    /// How long a runner over the idle limit may take to finish its request; typing, the longest, is waited on for 60 s.
+    static let retireTimeout: TimeInterval = 65
     static let defaultIdleSeconds = 300
     static let maxIdleSeconds = 3600
     /// A runner session this old is restarted rather than reused.
@@ -344,9 +346,12 @@ public final class RunnerSessionManager {
         if record.state == .starting, !holdingLock { return nil }
         if now().timeIntervalSince(record.startedAt) >= Self.maxLifetime {
             log(.debug, "Restarting the Offsider runner on \(destination.udid): it has run for 12 hours")
+        } else if !isWithinIdleLimit(record) {
+            guard holdingLock else { return nil }
+            try await finishRequest(record, destination: destination, deviceName: deviceName)
         } else if record.version == RunnerClient.protocolVersion, record.buildKey == build.key {
             switch await client(for: record).probe(timeout: Self.reuseTimeout) {
-            case .answered(let ping) where ping.version == record.version && ping.buildKey == record.buildKey && isWithinIdleLimit(record):
+            case .answered(let ping) where ping.version == record.version && ping.buildKey == record.buildKey:
                 return keep(&record)
             case .busy:
                 log(.debug, "The Offsider runner on \(destination.udid) is busy; queueing behind it")
@@ -361,6 +366,18 @@ public final class RunnerSessionManager {
         log(.debug, "Restarting the Offsider runner on \(destination.udid): its session is stale")
         await stop(record)
         return nil
+    }
+
+    /// Tells a runner over the idle limit to stop after the request it is running, so replacing it cuts nothing short; one that outlasts the wait fails this command instead.
+    private func finishRequest(_ record: RunnerSessionRecord, destination: RunnerDestination, deviceName: String) async throws {
+        if let failure = await usbmuxFailure(destination, deviceName: deviceName) { throw failure }
+        log(.debug, "The Offsider runner on \(record.udid) stays up longer than this device now allows; replacing it once its request is done")
+        guard await client(for: record).stopInTurn(timeout: Self.retireTimeout) else {
+            throw IOSDeviceError(
+                .runnerUnavailable,
+                "The runner on \(record.udid) must be replaced, as it stays up longer than this device now allows, but it is still running an earlier request, so nothing was read or sent. It stops when that request ends: retry then, or run `offsider runner stop --device \(record.udid)`."
+            )
+        }
     }
 
     private func keep(_ record: inout RunnerSessionRecord) -> RunnerClient {

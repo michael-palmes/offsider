@@ -380,6 +380,35 @@ struct RunnerSessionTests {
         #expect(processes.launches.map { $0.environment["TEST_RUNNER_OFFSIDER_RUNNER_IDLE_SECONDS"] } == (replaced ? ["300"] : []))
     }
 
+    @Test("a busy runner over a phone in personal use's idle time is replaced once its request is done, or left to finish it when that outlasts the wait, whichever build started it", arguments: [(60, "key", true), (60, "older-key", true), (600, "key", false)])
+    func busyLongIdleRunner(requestSeconds: TimeInterval, buildKey: String, replaced: Bool) async throws {
+        let root = RunnerTestPaths.temporaryRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let store = RunnerSessionStore(root: root)
+        try store.write(Self.record(buildKey: buildKey, idleSeconds: 900))
+        let processes = FakeRunnerProcesses(alive: [4242])
+        let busy = FakeRunnerTransport()
+        busy.busyFor = requestSeconds
+        let fresh = FakeRunnerTransport()
+        let manager = RunnerSessionManager(
+            store: store, builder: FakeRunnerBuilder(), processes: processes, environment: [:],
+            developerDirectory: nil, transport: { _, port in port == 31337 ? busy : fresh }, log: { _, _ in }, usbmux: FakeUsbmuxListing.onUSB(Self.udid)
+        )
+
+        if replaced {
+            let client = try await manager.connect(.device(udid: Self.udid), deviceName: "iPhone")
+            #expect(client.token != "old-token")
+            #expect(busy.busyFor == nil)
+            #expect(processes.launches.map { $0.environment["TEST_RUNNER_OFFSIDER_RUNNER_IDLE_SECONDS"] } == ["300"])
+        } else {
+            let error = await #expect(throws: IOSDeviceError.self) { try await manager.connect(.device(udid: Self.udid), deviceName: "iPhone") }
+            #expect(error?.kind == .runnerUnavailable)
+            #expect(busy.calls.contains { $0.path == "/stop" })
+            #expect(processes.terminations.isEmpty && processes.launches.isEmpty)
+            #expect(try store.read(udid: Self.udid)?.pid == 4242)
+        }
+    }
+
     @Test("a backend's runner is held to a phone in personal use's idle time unless its device is a test device", arguments: [(false, 300), (true, 3600)])
     func backendIdleLimit(testDevice: Bool, limit: Int) async throws {
         var host = IOSDeviceHost.fake(try FakeDevicectl.listing("devicectl-list-xcode26.json"))
