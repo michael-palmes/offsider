@@ -13,6 +13,7 @@ struct AndroidShadeTests {
     nonisolated static let app = AndroidSystemWindowTests.app
     nonisolated static let systemUI = "com.android.systemui"
     nonisolated static let shade = AndroidSystemWindowTests.focus(title: "NotificationShade", owner: systemUI)
+    nonisolated static let passwordSheet = AndroidSystemWindowTests.focus(title: AndroidPasswordSheetTests.sheetTitle)
     nonisolated static let appInFront = AndroidSystemWindowTests.focus(title: "\(app)/\(app).MainActivity", owner: app)
     nonisolated static let permissionDialog = AndroidSystemWindowTests.focus(
         title: "com.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity", owner: "com.android.permissioncontroller"
@@ -153,6 +154,47 @@ struct AndroidShadeTests {
         let read = await #expect(throws: AndroidError.self) { _ = try await backend.requireReadableWindows(tree, on: Self.phone.rawValue) }
         #expect(read?.ask == ask)
         #expect(Self.sent(server).isEmpty)
+    }
+
+    // MARK: The shade and Android's saved-password sheet
+
+    @Test("with the saved-password sheet and the shade both listed, the one that holds the focus is named, in one focus read", arguments: [
+        (shade, "offsider wake --device R58M123ABC"),
+        (passwordSheet, "offsider alert deny --app \(app) --device R58M123ABC"),
+    ])
+    func sheetAndShadeListed(focus: String, hint: String) async throws {
+        let (backend, server) = try await Self.phoneBackend(focus: [focus], scope: Self.testDevice)
+        backend.holdToApp(Self.app, on: Self.phone.rawValue)
+        let tree = try AndroidPhoneScopeTests.tree(AndroidPasswordSheetTests.sheetWindow + "," + AndroidPhoneScopeTests.shade)
+
+        let error = await #expect(throws: AndroidError.self) { _ = try await backend.requireReadableWindows(tree, on: Self.phone.rawValue) }
+
+        #expect(error?.hint == hint)
+        #expect(AndroidSystemWindowTests.focusReads(server) == 1)
+        #expect(Self.sent(server).isEmpty)
+    }
+
+    @Test("a lock screen over the saved-password sheet is taken for neither")
+    func lockScreenOverSheet() async throws {
+        let (backend, _) = try await Self.phoneBackend(focus: [Self.shade], awake: AndroidAwakeStateTests.state(showing: true), scope: Self.testDevice)
+        backend.holdToApp(Self.app, on: Self.phone.rawValue)
+        let tree = try AndroidPhoneScopeTests.tree(AndroidPasswordSheetTests.sheetWindow + "," + AndroidPhoneScopeTests.shade)
+
+        let error = await #expect(throws: AndroidError.self) { _ = try await backend.requireReadableWindows(tree, on: Self.phone.rawValue) }
+
+        #expect(error?.isOtherAppInFront == true)
+        #expect(error?.hint == nil)
+    }
+
+    @Test("wake leaves the saved-password sheet up: it is not a shade to close")
+    func wakeLeavesSheet() async throws {
+        let (emulator, emulatorServer) = try Self.emulatorBackend(focus: [Self.passwordSheet])
+        #expect(try await emulator.wake(on: Self.emulator).sent.isEmpty)
+        #expect(Self.sent(emulatorServer).isEmpty)
+
+        let (phone, phoneServer) = try await Self.phoneBackend(focus: [Self.passwordSheet], scope: Self.testDevice)
+        #expect(try await phone.wake(on: Self.phone).sent.isEmpty)
+        #expect(Self.sent(phoneServer).isEmpty)
     }
 
     // MARK: wake
