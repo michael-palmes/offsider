@@ -72,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `wait`, `assert`, and `app launch` and `app open` with `--wait-for`, with `--json`, list `error.hint` in `untrusted` when it names the nearest element on screen.
 - A phone that shows no window says to unlock the phone, not the emulator.
 - `batch` on a USB phone no longer ends with `the device did not answer within 60 s` while it opens its input session, which on an iPhone or iPad driven through the runner can build, start or replace that runner. A phone keeps the limits of its own there, as its reads already did; simulators and emulators are unchanged.
+- iPhone and iPad: when the device runner takes an input and its answer is lost, as when `runner stop`, `session stop` or `devices remove` ends the runner halfway through, the error says some or all of the input may have landed and names `offsider describe-ui --summary --device <UDID>` to check the screen first. It said no input was sent and to retry, so a retry could tap or type twice. An input the runner never took still says no input was sent.
 
 ## [0.19.0] - 2026-12-03
 

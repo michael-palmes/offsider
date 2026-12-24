@@ -1,4 +1,5 @@
 import Foundation
+@testable import Offsider
 import OffsiderCore
 @testable import OffsiderIOSDevice
 import Testing
@@ -908,6 +909,97 @@ struct RunnerClientTests {
             _ = try await RunnerClient(udid: "U", token: "t", transport: transport).snapshot(app: nil)
         }
         #expect(failed?.reason == .treeReadFailed)
+    }
+
+    /// Every way the client sends input, one runner request each.
+    static func inputs(_ client: RunnerClient) -> [@MainActor () async throws -> Void] {
+        [
+            { try await client.tapPoint(x: 1, y: 2, app: "com.example.demo") },
+            { try await client.type("hello", replace: false, app: "com.example.demo") },
+            { try await client.swipe(fromX: 1, fromY: 2, toX: 3, toY: 4, duration: 0.2, app: "com.example.demo") },
+            { try await client.tapAlert(app: "com.example.demo", title: "Allow?", label: "Allow", frame: UIFrame(x: 0, y: 0, width: 10, height: 10)) },
+            { try await client.home() },
+            { try await client.pressLock() },
+        ]
+    }
+
+    @Test("input whose answer is lost once the runner has it may have landed: check the screen, never a plain retry", arguments: [UsbmuxError.closed, .timedOut, .malformed("x"), nil], [false, true])
+    func lostInputMayHaveLanded(cause: UsbmuxError?, testDevice: Bool) async throws {
+        let transport = FakeRunnerTransport()
+        transport.answerLost = cause
+        if cause == nil { transport.rawReply = "not the runner's envelope" }
+        var client = RunnerClient(udid: "U", token: "t", transport: transport)
+        client.testDevice = testDevice
+        for input in Self.inputs(client) {
+            let error = await #expect(throws: IOSDeviceError.self) { try await input() }
+            let route = transport.calls.last?.path ?? ""
+            let stillTyping = route == "/type" && cause == .timedOut
+            #expect(error?.message.contains(stillTyping ? "may hold part of the text" : "some or all of it may have landed") == true, "\(route): \(error?.message ?? "")")
+            #expect(error?.message.contains("no input was sent") == false && error?.message.localizedCaseInsensitiveContains("retry") == false, "\(route): \(error?.message ?? "")")
+            #expect(error?.hint == "offsider describe-ui --summary --device U", "\(route)")
+            #expect(error?.reason == .runnerUnavailable, "\(route)")
+        }
+        #expect(transport.calls.count == 6, "nothing is sent twice")
+    }
+
+    @Test("input the runner was never handed still says no input was sent", arguments: [UsbmuxError.result(3), .closed, .timedOut])
+    func unsentInputSaysSo(cause: UsbmuxError) async throws {
+        let transport = FakeRunnerTransport()
+        transport.notHandedOver = cause
+        for input in Self.inputs(RunnerClient(udid: "U", token: "t", transport: transport)) {
+            let error = await #expect(throws: IOSDeviceError.self) { try await input() }
+            #expect(error?.message.contains("no input was sent") == true, "\(error?.message ?? "")")
+            #expect(error?.message.localizedCaseInsensitiveContains("retry") == true, "\(error?.message ?? "")")
+        }
+    }
+
+    @Test("a read whose answer is lost sent no input, so it says to retry")
+    func lostReadRetries() async throws {
+        let transport = FakeRunnerTransport()
+        transport.answerLost = .closed
+        let error = await #expect(throws: IOSDeviceError.self) { _ = try await RunnerClient(udid: "U", token: "t", transport: transport).snapshot(app: nil) }
+        #expect(error?.message.contains("no input was sent. Retry") == true, "\(error?.message ?? "")")
+    }
+
+    @Test("over a real socket, a runner that hangs up on a tap may have run it, and one that is gone was never asked")
+    func hangUpOverASocket() async throws {
+        let server = try FakeRunnerHTTPServer(token: "t") { _ in nil }
+        defer { server.stop() }
+        let lost = await #expect(throws: IOSDeviceError.self) {
+            try await RunnerClient(udid: "U", token: "t", transport: LoopbackRunnerTransport(port: server.port)).tapPoint(x: 1, y: 2, app: nil)
+        }
+        #expect(lost?.message.contains("some or all of it may have landed") == true, "\(lost?.message ?? "")")
+
+        let refused = await #expect(throws: IOSDeviceError.self) {
+            try await RunnerClient(udid: "U", token: "t", transport: LoopbackRunnerTransport(port: 1)).tapPoint(x: 1, y: 2, app: nil)
+        }
+        #expect(refused?.message.contains("no input was sent") == true, "\(refused?.message ?? "")")
+    }
+
+    @Test("a tap whose answer is lost reports dispatched unknown and is not sent again")
+    func lostTapIsDispatchedUnknown() async throws {
+        let transport = FakeRunnerTransport()
+        let (backend, _) = try Self.backend(transport)
+        let session = TrackedInputSession.wrapping(try await backend.openInputSession(for: Self.phone))
+        transport.answerLost = .closed
+        let tracker = DispatchTracker()
+        let error = await #expect(throws: IOSDeviceError.self) {
+            try await DispatchTracker.$current.withValue(tracker) { try await session.perform(.tapAt(x: 5, y: 6)) }
+        }
+        #expect(tracker.state == .unknown)
+        #expect(error?.message.contains("may have landed") == true)
+        #expect(transport.calls.filter { $0.path == "/tap-point" }.count == 1)
+    }
+
+    @Test("every route the runner treats as input is one the client reports as possibly landed")
+    func inputRoutesMatchRunner() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Offsider/Resources/runner/UITests/Commands.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let line = try #require(text.split(separator: "\n").first { $0.contains("static let inputRoutes: Set<String> = [") })
+        let routes = Set(line.split(separator: "\"").map(String.init).filter { $0.hasPrefix("/") })
+        #expect(routes.count > 1)
+        #expect(RunnerClient.inputRoutes == routes.union(["/alert-tap"]))
     }
 
     @Test("the runner snapshot maps through the iOS mapper with roles, ids, state and a masked secure value")

@@ -54,14 +54,18 @@ public enum UsbmuxHTTP {
         return UsbmuxHTTPResponse(status: status, headers: headers, body: Data(data[bodyStart..<(bodyStart + length)]))
     }
 
-    /// Writes one request on a usbmux stream and reads its response; the socket's timeouts bound both.
+    /// Writes one request on a usbmux stream and reads its response; the socket's timeouts bound both. A failure once the whole request is written throws `RunnerAnswerLost`.
     public static func exchange(on descriptor: Int32, method: String, path: String, token: String, body: Data?) throws -> UsbmuxHTTPResponse {
         try UsbmuxSocket.writeAll(request(method: method, path: path, token: token, body: body), to: descriptor)
-        var received = Data()
-        while true {
-            if let response = try parseResponse(received) { return response }
-            guard let chunk = try UsbmuxSocket.readSome(from: descriptor, limit: readChunk) else { throw UsbmuxError.closed }
-            received.append(chunk)
+        do {
+            var received = Data()
+            while true {
+                if let response = try parseResponse(received) { return response }
+                guard let chunk = try UsbmuxSocket.readSome(from: descriptor, limit: readChunk) else { throw UsbmuxError.closed }
+                received.append(chunk)
+            }
+        } catch let error as UsbmuxError {
+            throw RunnerAnswerLost(cause: error)
         }
     }
 

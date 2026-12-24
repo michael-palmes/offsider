@@ -216,7 +216,7 @@ extension IOSDeviceError {
         )
     }
 
-    /// A failure on the stream to the device runner, after usbmuxd connected it; nothing was sent to the app.
+    /// A failure to hand the device runner a request, or to read one's answer when it sends no input; nothing was sent to the app.
     public static func runner(_ error: UsbmuxError, udid: String) -> IOSDeviceError {
         switch error {
         case .timedOut:
@@ -257,6 +257,11 @@ extension IOSDeviceError {
             "The runner on \(udid) was still typing when Offsider stopped waiting, so \(field). Read it with `offsider describe-ui --summary --device \(udid)` before typing again.",
             hint: "offsider describe-ui --summary --device \(udid)"
         )
+    }
+
+    /// The runner was handed the input and its answer was lost, as when another command stops it halfway.
+    static func runnerInputUnanswered(_ udid: String) -> IOSDeviceError {
+        IOSDeviceError(.runnerUnavailable, "Offsider sent the input to the runner on \(udid) but got no answer it could read, so some or all of it may have landed. Check the screen with `offsider describe-ui --summary --device \(udid)` before trying again.")
     }
 
     static func runnerNotListening(_ udid: String) -> IOSDeviceError {

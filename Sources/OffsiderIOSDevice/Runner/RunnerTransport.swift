@@ -2,7 +2,12 @@ import Darwin
 import Foundation
 import OffsiderCore
 
-/// One HTTP exchange with the runner on a fresh connection; blocking, bounded by `timeout`.
+/// The runner was handed the whole request and no answer Offsider could read came back, so it may have acted on it.
+public struct RunnerAnswerLost: Error, Equatable, Sendable {
+    public let cause: UsbmuxError
+}
+
+/// One HTTP exchange with the runner on a fresh connection; blocking, bounded by `timeout`. Throws a `UsbmuxError` before the request is handed over, `RunnerAnswerLost` after.
 public protocol RunnerTransport: Sendable {
     func exchange(method: String, path: String, token: String, body: Data?, timeout: TimeInterval) throws -> UsbmuxHTTPResponse
     /// Maps a transport failure to what the user sees.
