@@ -44,20 +44,45 @@ public enum KeyboardStrip {
     static func rowsTop(in listed: [UINode], rule: KeyboardText.Rule) -> Double? {
         let keys = listed.filter { isRowKey($0, rule: rule) }.compactMap(\.frame)
         guard !rule.byID else { return keys.map(\.y).min() }
-        let rows = keys.map { key in (top: key.y, count: keys.count(where: { abs($0.center.y - key.center.y) < key.height / 2 })) }
+        let rows = keys.map { key in (top: key.y, count: Set(keys.filter { abs($0.center.y - key.center.y) < key.height / 2 }.map { $0.center.x.rounded() }).count) }
         let fullest = rows.map(\.count).max() ?? 0
         return rows.filter { $0.count * 2 >= fullest }.map(\.top).min()
+    }
+
+    private static func screen(of tree: UITree) -> UIFrame? {
+        UIFrame.union(of: (tree.windows ?? []).compactMap(\.bounds).filter(hasArea))
+    }
+
+    /// The windows that name nothing, painted whole; one that spans the screen only while no keyboard lists a view, as the app shows through the rest.
+    static func unread(in tree: UITree) -> [UIFrame] {
+        let listsViews = tree.roots.contains { $0.role == .keyboard && !$0.children.isEmpty }
+        let screen = screen(of: tree)
+        return windows(in: tree).filter { window in
+            guard window.root.map({ listed(in: $0).isEmpty }) ?? true else { return false }
+            return !listsViews || screen.map { KeyboardDismiss.isBackdrop(window.bounds, in: $0) } != true
+        }.map(\.bounds)
+    }
+
+    /// The outermost views smaller than the screen, without Android's own back button.
+    private static func shown(in node: UINode, screen: UIFrame) -> [UIFrame] {
+        guard node.normalizedID?.hasPrefix(KeyboardText.navigationID) != true else { return [] }
+        if let frame = node.frame, hasArea(frame), !KeyboardDismiss.isBackdrop(frame, in: screen) { return [frame] }
+        return node.children.flatMap { shown(in: $0, screen: screen) }
     }
 
     /// One frame for each keyboard with room above its keys, or as far as one with no keys lists anything; `unplaced` where nothing listed says where the strip is.
     public static func placement(in tree: UITree) -> KeyboardBar.Placement {
         var placement = KeyboardBar.Placement()
-        guard let screen = UIFrame.union(of: (tree.windows ?? []).compactMap(\.bounds).filter(hasArea)) else { return placement }
-        for case (let bounds, let root?) in windows(in: tree) {
+        guard let screen = screen(of: tree) else { return placement }
+        let whole = unread(in: tree)
+        for (bounds, root) in windows(in: tree) where !whole.contains(bounds) {
+            guard let root, let box = UIFrame.union(of: listed(in: root).compactMap(\.frame)) else {
+                placement.frames += (root?.children ?? []).flatMap { shown(in: $0, screen: screen) }
+                placement.unplaced = true
+                continue
+            }
             let listed = listed(in: root)
-            guard let box = UIFrame.union(of: listed.compactMap(\.frame)) else { continue }
-            let rule = KeyboardText.Rule(root)
-            let rows = rowsTop(in: listed, rule: rule)
+            let rows = rowsTop(in: listed, rule: KeyboardText.Rule(root))
             let backdrop = KeyboardDismiss.isBackdrop(bounds, in: screen)
             let docked = box.width >= 0.8 * bounds.width
             let wide = docked || (rows != nil && !backdrop)

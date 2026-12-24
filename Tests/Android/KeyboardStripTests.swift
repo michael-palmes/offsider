@@ -121,6 +121,16 @@ struct KeyboardStripTests {
         #expect(strip == KeyboardBar.Placement(frames: [Self.frame(0, 590, 390, 50)]))
     }
 
+    @Test("three one-letter suggestions each listed twice, as a wrapper and its text, are still not a row of keys")
+    func suggestionsListedTwice() {
+        let suggestions = ["a", "A", "à"].enumerated().map { index, word in
+            let frame = Self.frame(20 + Double(index) * 120, 590, 100, 40)
+            return Self.view(word, frame, children: [Self.view(text: word, className: "android.widget.TextView", role: .text, frame)])
+        }
+        let strip = KeyboardStrip.placement(in: Self.tree(suggestions + Self.keys(y: 640), package: "com.example.keyboard"))
+        #expect(strip == KeyboardBar.Placement(frames: [Self.frame(0, 590, 390, 50)]))
+    }
+
     @Test("outside Gboard, a number pad's first row of three stays visible")
     func numberPad() {
         let pad = ["1", "2", "3", "4", "5", "6"].enumerated().map { index, key in
@@ -194,6 +204,34 @@ struct KeyboardStripTests {
             #expect(KeyboardText.unreadWindows(in: Self.tree(children)) == [Self.docked])
         }
         #expect(Self.isBlack(try Self.masked(Self.tree(containers)), 195, 800))
+    }
+
+    @Test("a keyboard window over the whole screen that names nothing never blacks out the app: what it draws is painted, and the rest is unproven")
+    func screenWideNamesNothing() throws {
+        let back = Self.view("Back", id: "android:id/input_method_nav_back", Self.frame(10, 810, 40, 30))
+        let panel = Self.view(role: .group, Self.frame(80, 400, 230, 200))
+        let tree = Self.tree([Self.view(role: .group, Self.portrait, children: [panel]), back], window: Self.portrait)
+        let result = try Self.masked(tree)
+
+        #expect(result.painted[.keyboard] == 1 && result.unproven == "keyboard")
+        #expect(Self.isBlack(result, 195, 500))
+        #expect(!Self.isBlack(result, 195, 300) && !Self.isBlack(result, 25, 825))
+    }
+
+    @Test("an empty keyboard window over the whole screen beside one that was read leaves the app and the keys visible, reported as unproven")
+    func emptyOverlay() throws {
+        var tree = Self.tree(Self.keys(y: 640))
+        tree.windows?.append(Self.info("inputMethod", layer: 3, Self.portrait))
+        let result = try Self.masked(tree)
+
+        #expect(result.unproven == "keyboard")
+        #expect(Self.isBlack(result, 195, 610))
+        #expect(!Self.isBlack(result, 195, 300) && !Self.isBlack(result, 25, 660))
+    }
+
+    @Test("a keyboard window over the whole screen with no views at all is painted whole, as before")
+    func screenWideNoViews() {
+        #expect(KeyboardText.unreadWindows(in: Self.tree([], window: Self.portrait)) == [Self.portrait])
     }
 
     @Test("of two keyboard windows, the one read keeps its keys and the one not read is painted whole")

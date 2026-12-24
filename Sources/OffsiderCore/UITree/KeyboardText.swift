@@ -148,7 +148,7 @@ public enum KeyboardText {
 
     /// Android's keyboard windows whose tree names no key, button or text: their whole bounds are painted, as nothing tells their keys from their text.
     public static func unreadWindows(in tree: UITree) -> [UIFrame] {
-        KeyboardStrip.windows(in: tree).filter { $0.root.map { KeyboardStrip.listed(in: $0).isEmpty } ?? true }.map(\.bounds)
+        KeyboardStrip.unread(in: tree)
     }
 }
 

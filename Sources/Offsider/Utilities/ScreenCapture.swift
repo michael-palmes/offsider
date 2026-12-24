@@ -167,8 +167,8 @@ enum ScreenCapture {
             return rememberedNotice([], subject: subject)
         case "keyboard":
             return .warning(
-                "Painted a band for the keyboard's suggestions; check \(subject)",
-                agent: "a keyboard is up and its suggestion bar is not in the tree, so a band was painted where one would be; check \(subject), or close the keyboard first with `offsider keyboard hide` (maskUnproven)."
+                "Keyboard suggestions may still show; check \(subject)",
+                agent: "a keyboard is up and the tree does not say where its suggestions are, so a band was painted where they would be, if it could be placed; check \(subject), or close the keyboard first with `offsider keyboard hide` (maskUnproven)."
             )
         default:
             return .warning(
