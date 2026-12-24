@@ -279,20 +279,19 @@ struct FrozenDisplayTests {
         let before = FakeDeviceBackend(trees: [Self.tree("Log in")], screenshots: [png], screen: Self.screen)
         let after = WakeCommandTests.SimulatorLockFake(trees: [Self.tree("Home")], screenshots: [png], screen: Self.screen)
         #expect(FrozenDisplay.restart(on: after, device: Self.simulator) != nil)
-        let unmet = BatchReadResult(WaitOutcome(met: false, elapsed: 1, reason: "not found"), success: "", failure: "State is not Open.")
 
-        let result = try await TreeCacheEnvironment.$current.withValue(environment) {
+        let path = try await TreeCacheEnvironment.$current.withValue(environment) {
             try await Console.$current.withValue(harness.console.console(out: .agent, err: .agent)) {
                 try await Screenshot.$unnamedFolder.withValue({ directory }) {
                     let first = BatchContext(backend: before, device: Self.simulator, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 200)
                     _ = try await Screenshot.parse(["--device", Self.simulator.rawValue]).runInBatch(context: first, logger: OffsiderLogger())
                     let failing = BatchContext(backend: after, device: Self.simulator, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 200)
-                    return await failing.withFailureScreenshot(unmet, when: true)
+                    return await failing.failureScreenshot()
                 }
             }
         }
 
-        #expect(result.screenshot?.hasPrefix(directory) == true)
+        #expect(path?.hasPrefix(directory) == true)
         #expect(after.session.calls.isEmpty)
         #expect(harness.err.contains("so the simulator's display may be frozen. Run `offsider button lock --device \(Self.simulator.rawValue)`"))
         #expect(!harness.err.contains("recovered: display"))

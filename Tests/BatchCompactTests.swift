@@ -224,6 +224,78 @@ struct BatchCompactTests {
         #expect((lines.dropFirst().first??["error"] as? [String: Any])?["screenshot"] == nil)
     }
 
+    /// A device whose next `failing` tree reads throw; one that is `lost` captures nothing either.
+    private final class FailingReads: FakeDeviceBackend {
+        var failing = 1
+        var lost = false
+
+        override func accessibilityTree(for id: DeviceID, point: UIPoint?) async throws -> UITree {
+            guard failing == 0, !lost else {
+                failing = max(0, failing - 1)
+                throw CLIError(errorDescription: "The device did not answer.", reason: .deviceUnresponsive)
+            }
+            return try await super.accessibilityTree(for: id, point: point)
+        }
+    }
+
+    @Test("a check that stops with an error saves its capture too, and only with --screenshot-on-fail", arguments: [
+        "assert --id state --has-value Open", "wait --id sheet-title --timeout 0",
+    ])
+    func thrownCheckScreenshot(step: String) async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let errors = { (step: String) async throws -> [String: Any] in
+            let backend = FailingReads(trees: [Self.closed], screenshots: [try Self.png()], screen: Self.screen)
+            let captured = Captured()
+            await #expect(throws: ReportedFailure.self) {
+                try await Screenshot.$unnamedFolder.withValue({ directory.path }) { try await Self.run([step], on: backend, json: true, captured: captured) }
+            }
+            #expect(backend.session.calls.isEmpty)
+            return try #require(try captured.object()["error"] as? [String: Any])
+        }
+
+        let with = try await errors(step + " --screenshot-on-fail")
+        #expect(with["reason"] as? String == "device_unresponsive")
+        let path = try #require(with["screenshot"] as? String)
+        #expect(path.hasPrefix(directory.path) && FileManager.default.fileExists(atPath: path))
+        #expect(try await errors(step)["screenshot"] == nil)
+    }
+
+    @Test("a check that loses the device keeps its own error, and says no failure screenshot was saved")
+    func lostDeviceSavesNothing() async throws {
+        let backend = FailingReads(trees: [Self.closed], screenshots: [try Self.png()], screen: Self.screen)
+        backend.lost = true
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await Self.run(["assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: captured)
+        }
+
+        let error = try #require(try captured.object()["error"] as? [String: Any])
+        #expect(error["reason"] as? String == "device_unresponsive" && error["screenshot"] == nil)
+        #expect(captured.err.contains("No failure screenshot was saved: The device did not answer."))
+    }
+
+    @Test("while a run records, a stopped check's capture goes into it with the run's masks and the step's own reason")
+    func thrownCheckRecordsIntoRun() async throws {
+        let fixture = try RunFixture()
+        _ = try fixture.start(masks: .defaults)
+        let email = try RunTests.emailBackend()
+        let backend = FailingReads(trees: email.trees, screenshots: email.screenshots, screen: email.screen)
+
+        await #expect(throws: ReportedFailure.self) {
+            try await fixture.command(fixture.recorder("batch")) {
+                try await Self.run(["assert --id state --has-value Open --screenshot-on-fail"], on: backend, json: true, captured: Captured())
+            }
+        }
+
+        let line = try #require(fixture.manifest().first)
+        #expect(fixture.manifest().count == 1)
+        #expect(line.command == "batch" && line.step == 1 && line.reason == "device_unresponsive" && line.masked == 1 && line.args == nil)
+        let picture = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: fixture.folder() + "/" + (line.file ?? ""))))
+        #expect(ScreenshotMaskTests.point(picture, 100, 120) == ScreenshotMaskTests.black, "the email is readable")
+    }
+
     @Test("with --json --compact, the failure screenshot is in the one object")
     func compactFailureScreenshot() async throws {
         let directory = try Self.temporaryDirectory()

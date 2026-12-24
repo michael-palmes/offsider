@@ -320,6 +320,7 @@ struct Batch: AsyncParsableCommand {
         var parsedTokens: [String]?
         var readResult: BatchReadResult?
         var sendsInput = true
+        var screenshotOnFail = false
         var changed: Bool?
         DispatchTracker.current.reset()
         do {
@@ -337,6 +338,7 @@ struct Batch: AsyncParsableCommand {
                 try await runner.run(BatchPlan(primitives: primitives))
             case .read(let step):
                 sendsInput = false
+                screenshotOnFail = step.screenshotOnFail
                 if step.awaitsInputDrawn {
                     try await context.awaitInputDrawn()
                 }
@@ -346,7 +348,7 @@ struct Batch: AsyncParsableCommand {
                 output.report(result)
                 if let unmet = result.unmet {
                     var payload = ErrorPayload(reason: result.unmetReason, message: unmet)
-                    payload.screenshot = result.screenshot
+                    if screenshotOnFail { payload.screenshot = await context.failureScreenshot() }
                     failure = .init(error: payload)
                 }
             }
@@ -356,6 +358,7 @@ struct Batch: AsyncParsableCommand {
                 let secrets = [line] + BatchStepRedaction.textTokens(parsedTokens ?? [])
                 payload = payload.scrubbed { BatchStepRedaction.scrub($0, removing: secrets) }
             }
+            if screenshotOnFail { payload.screenshot = await context.failureScreenshot() }
             failure = .init(error: payload)
         }
         let shownLine = BatchStepRedaction.redactedLine(line, tokens: parsedTokens)

@@ -95,6 +95,31 @@ struct HungReadTests {
         }
     }
 
+    @Test("a batch check's failure capture stops waiting on a device that hung")
+    func batchFailureCapture() async throws {
+        final class HangsAfterError: FakeDeviceBackend {
+            private var reads = 0
+
+            override func accessibilityTree(for id: DeviceID, point: UIPoint?) async throws -> UITree {
+                reads += 1
+                guard reads > 1 else { throw CLIError(errorDescription: "The device did not answer.", reason: .deviceUnresponsive) }
+                try await Task.sleep(for: .seconds(3600))
+                throw CancellationError()
+            }
+        }
+        let fired = Fired()
+        let backend = HangsAfterError(trees: [])
+        let context = BatchContext(
+            backend: backend, device: Self.simulator, axCachePolicy: .perBatch, typeSubmissionMode: .chunked, typeChunkSize: 200, watchdog: watchdog(fired)
+        )
+        try await firesWhile(fired) {
+            _ = try await Batch.runSteps(
+                ["assert --id state --screenshot-on-fail"], context: context, session: backend.session, continueOnError: false, logger: OffsiderLogger()
+            )
+        }
+        #expect(backend.session.calls.isEmpty)
+    }
+
     @Test("rn logbox status stops waiting on a tree read that never returns")
     func logBoxStatus() async throws {
         let fired = Fired()
