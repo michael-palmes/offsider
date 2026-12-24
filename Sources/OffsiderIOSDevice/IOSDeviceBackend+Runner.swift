@@ -94,7 +94,8 @@ extension IOSDeviceBackend {
             environment: host.environment,
             developerDirectory: xcode.developerDirectory,
             log: log,
-            usbmux: host.usbmux
+            usbmux: host.usbmux,
+            idleLimit: SessionIdleOption.limit(.ios, testDevice: state.drivesWhole)
         )
         state.connector = manager
         return manager

@@ -9,7 +9,8 @@ struct DeviceSettingsCommand: AsyncParsableCommand {
         discussion: """
         Read only: it takes no device lock and changes nothing. It reads a fixed list, never a setting you name: \
         appearance, text size, Android's font scale, its three animation scales, reduce motion, increase contrast, \
-        high contrast text, colour inversion, colour correction and its mode, stay awake and whether the screen is on. \
+        high contrast text, colour inversion, colour correction and its mode, stay awake, whether the screen is on, \
+        and Android's auto-rotate and the rotation it holds. \
         `--json` prints every key, null where the platform does not report it.
 
         Android reads them all in one round trip. An iOS simulator reports appearance, text size, reduce motion, \

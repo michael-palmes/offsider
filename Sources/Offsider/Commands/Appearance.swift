@@ -9,15 +9,17 @@ struct AppearanceCommand: AsyncParsableCommand {
         discussion: """
         Without a value, prints the current appearance. On Android this is night mode (`cmd uimode night`), \
         which can also read auto or custom when it follows a schedule; setting light or dark replaces that \
-        schedule, and the result then shows no previous value.
+        schedule, and the result then shows no previous value. On Android, auto hands it back to the system's \
+        automatic night mode (`cmd uimode night auto`); iOS refuses auto before anything is sent.
 
         Examples:
           offsider appearance --device DEVICE_ID
           offsider appearance dark --device DEVICE_ID
+          offsider appearance auto --device emulator-5554
         """
     )
 
-    @Argument(help: ArgumentHelp("light or dark; omit to read the current appearance.", valueName: "light|dark"))
+    @Argument(help: ArgumentHelp("light, dark or (Android) auto; omit to read the current appearance.", valueName: "light|dark|auto"))
     var value: String?
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout.")
@@ -27,18 +29,22 @@ struct AppearanceCommand: AsyncParsableCommand {
     var deviceOption: DeviceOption
 
     func validate() throws {
+        guard !isAuto else { return }
         _ = try target()
     }
 
+    var isAuto: Bool { value?.trimmingCharacters(in: .whitespaces).lowercased() == "auto" }
+
     func target() throws -> Appearance? {
-        guard let value else { return nil }
+        guard let value, !isAuto else { return nil }
         guard let appearance = Appearance(rawValue: value.trimmingCharacters(in: .whitespaces).lowercased()) else {
-            throw ValidationError("Unknown appearance '\(value)'. Use light or dark.")
+            throw ValidationError("Unknown appearance '\(value)'. Use light, dark or (Android) auto.")
         }
         return appearance
     }
 
     func run() async throws {
+        if isAuto { return try await runAuto() }
         let target = try target()
         let logger = OffsiderLogger()
         let route = try await DeviceRouter.routeForInput(deviceOption, logger: logger, locking: target != nil)
@@ -54,6 +60,39 @@ struct AppearanceCommand: AsyncParsableCommand {
             return (Self.text(result, target: target, json: json), person)
         }
         DevicePersonView.emit(text, json: json, person: person, console: console)
+    }
+
+    /// Before routing, iOS is refused: `simctl ui` and the iPhone settings take light or dark only.
+    func runAuto() async throws {
+        if DeviceIDClassifier.classify(deviceOption.id).platform == .ios {
+            throw CLIError(errorDescription: "appearance auto is Android only. Nothing was sent. On iOS set light or dark.", reason: .notSupported)
+        }
+        let route = try await DeviceRouter.routeForInput(deviceOption, logger: OffsiderLogger(), locking: true)
+        let console = Console.current
+        let (text, person) = try await console.progress("Switching to auto") {
+            try await route.backend.prepare()
+            let device = try await route.backend.requireBootedDevice(route.device).id
+            guard let settings = route.backend as? any DeviceSettingsControlling, let auto = route.backend as? any AutoAppearanceSetting else {
+                throw CLIError(errorDescription: "appearance auto is Android only, and \(deviceOption.id) is not an Android device. Nothing was sent.", reason: .notSupported)
+            }
+            let before = try await Self.applyAuto(on: device, settings: settings, auto: auto)
+            let previous = before?.appearance
+            let text = json ? DeviceSettingsReport.appearance(.scheduled("auto"), previous: previous) : Self.autoLine(previous: previous)
+            return (text, DevicePersonView.receipt(Self.autoLine(previous: previous)))
+        }
+        DevicePersonView.emit(text, json: json, person: person, console: console)
+    }
+
+    /// What the device read before; a device already on auto is left as it is.
+    @MainActor
+    static func applyAuto(on device: DeviceID, settings: any DeviceSettingsControlling, auto: any AutoAppearanceSetting) async throws -> AppearanceReading? {
+        let before = try? await settings.appearance(on: device)
+        if before != .scheduled("auto") { try await auto.setAutoAppearance(on: device) }
+        return before
+    }
+
+    static func autoLine(previous: Appearance?) -> String {
+        "Appearance: auto (follows the system schedule)" + (previous.map { ", was \($0.rawValue)" } ?? "")
     }
 
     /// What the device read before and after; `before` is nil when reading only, or when the read failed.

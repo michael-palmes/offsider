@@ -119,7 +119,7 @@ struct AppCommandTests {
         let backend = FakeAppBackend(platform: .android, trees: [])
         backend.info = AppInfo(app: "com.example.app", running: false, front: false)
         let route = DeviceRouter.Route(backend: backend, device: Self.phone)
-        #expect(try await AppInfoCommand.read("com.example.app", route: route).running == false)
+        #expect(try await AppInfoCommand.read("com.example.app", route: route).info.running == false)
         _ = try await backend.appInfo("com.example.app", on: Self.phone)
         #expect(backend.processReads == [true, false])
     }

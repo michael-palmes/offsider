@@ -13,11 +13,13 @@ public enum DevicectlAppProcess {
     }
 
     /// `--payload-url` hands the link to this app alone, as an open-URL call.
-    public static func launchArguments(udid: String, bundleID: String, restart: Bool, url: String? = nil) -> [String] {
+    /// `--` ends devicectl's options, so an argument such as `-x` reaches the app and never retargets the launch.
+    public static func launchArguments(udid: String, bundleID: String, restart: Bool, url: String? = nil, arguments: [String] = []) -> [String] {
         ["device", "process", "launch", "--device", udid]
             + (restart ? ["--terminate-existing"] : [])
             + (url.map { ["--payload-url", $0] } ?? [])
-            + ["--timeout", "30", "--json-output", "-", "-q", bundleID]
+            + ["--timeout", "30", "--json-output", "-", "-q"]
+            + (arguments.isEmpty ? [bundleID] : ["--", bundleID] + arguments)
     }
 
     public static func terminateArguments(udid: String, pid: Int) -> [String] {

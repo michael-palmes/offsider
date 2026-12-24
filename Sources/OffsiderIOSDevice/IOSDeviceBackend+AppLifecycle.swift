@@ -2,7 +2,7 @@ import Foundation
 import OffsiderCore
 
 /// Each call reaches the device through `devicectl` alone, so no runner or session broker starts; USB is checked first, as for input.
-extension IOSDeviceBackend: AppLifecycleControlling {
+extension IOSDeviceBackend: AppLaunchingWithInputs {
     /// The process list is read beside the app's row, so `running` costs no extra wait; which app is in front needs the runner, so `front` stays nil while it runs.
     public func appInfo(_ app: String, process: Bool, on id: DeviceID) async throws -> AppInfo {
         guard process else { return try await requireApp(app, on: id).info }
@@ -25,6 +25,11 @@ extension IOSDeviceBackend: AppLifecycleControlling {
 
     public func launchApp(_ app: String, restart: Bool, on id: DeviceID) async throws -> AppLaunch {
         try await launch(app, restart: restart, url: nil, on: id)
+    }
+
+    public func launchApp(_ app: String, inputs: AppLaunchInputs, on id: DeviceID) async throws -> AppLaunch {
+        guard inputs.extras.isEmpty else { throw AppLaunchInputError("--extra is Android only; on iOS pass --arg.") }
+        return try await launch(app, restart: true, url: nil, arguments: inputs.arguments, on: id)
     }
 
     public func terminateApp(_ app: String, on id: DeviceID) async throws -> AppStop {
@@ -52,11 +57,14 @@ extension IOSDeviceBackend: AppLifecycleControlling {
         try await launch(app, restart: restart, url: try AppLink.validate(url), on: id)
     }
 
-    private func launch(_ app: String, restart: Bool, url: String?, on id: DeviceID) async throws -> AppLaunch {
+    private func launch(_ app: String, restart: Bool, url: String?, arguments: [String] = [], on id: DeviceID) async throws -> AppLaunch {
         let installed = try await requireApp(app, on: id)
+        if !arguments.isEmpty, installed.info.installer != "developer" {
+            throw AppLifecycleError(.failed, "\(app) on \(id.rawValue) is not a developer build (it came from the App Store or TestFlight), so Offsider will not launch it with --arg. Nothing was sent. Install a debug or test build of \(app), then retry.")
+        }
         let before: Running = restart ? .notRunning : try await running(installed, on: id)
         let output = try await devicectl(
-            DevicectlAppProcess.launchArguments(udid: id.rawValue, bundleID: app, restart: restart, url: url),
+            DevicectlAppProcess.launchArguments(udid: id.rawValue, bundleID: app, restart: restart, url: url, arguments: arguments),
             label: "device process launch", on: id, app: app
         )
         let pid = DevicectlAppProcess.launchedPID(Data(output.utf8))

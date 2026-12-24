@@ -206,8 +206,10 @@ public enum AppReport {
 
     static let infoUntrusted = ["name", "appVersion", "build", "installer", "activity"]
 
-    public static func info(_ info: AppInfo, on device: DeviceID) -> String {
+    /// `memory` adds the `memory` object, null when the app is not running or the platform does not say.
+    public static func info(_ info: AppInfo, memory: AppMemory?? = nil, on device: DeviceID) -> String {
         let date: (Date?) -> OrderedJSON = { value in .optional(value) { .string(ProcessStamp.timestamp($0)) } }
+        let read: [(String, OrderedJSON)] = memory.map { [("memory", .optional($0) { $0.json })] } ?? []
         let document = OrderedJSON.object(header("info", app: info.app, device: device) + [
             ("name", .optional(info.name) { .string($0) }),
             ("appVersion", .optional(info.version) { .string($0) }),
@@ -221,7 +223,7 @@ public enum AppReport {
             ("pid", .optional(info.pid) { .integer($0) }),
             ("front", .optional(info.front) { .bool($0) }),
             ("activity", .optional(info.activity) { .string($0) }),
-        ])
+        ] + read)
         return UntrustedPaths.marked(document, infoUntrusted).rendered(compact: true)
     }
 

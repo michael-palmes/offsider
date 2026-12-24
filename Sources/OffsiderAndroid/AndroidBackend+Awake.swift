@@ -45,8 +45,35 @@ extension AndroidBackend: AwakeControlling {
         return (before, current)
     }
 
-    /// Sends nothing when the screen is on and unlocked; otherwise wakes it, dismisses the lock screen and waits for the result.
+    /// About 2 s for System UI's shade to give up focus after the collapse.
+    static let shadePolls = 10
+
+    /// Wakes and unlocks as `wakeScreen` does; then, on an unlocked screen, closes System UI's notification shade or quick settings on an emulator or a test device.
     public func wake(on id: DeviceID) async throws -> WakeOutcome {
+        let outcome = try await wakeScreen(on: id)
+        guard outcome.current.isUsable, try await closeShade(on: id.rawValue, settling: !outcome.sent.isEmpty) else { return outcome }
+        return WakeOutcome(previous: outcome.previous, current: outcome.current, sent: outcome.sent + [WakeOutcome.shadeCollapse])
+    }
+
+    /// True once an open shade has closed; false when none was open. A phone in personal use is sent nothing: its refusal asks a person.
+    func closeShade(on serial: String, settling: Bool = false) async throws -> Bool {
+        guard try await windowFocus(serial)?.isShade == true else { return false }
+        if settling {
+            // The lock screen leaves through the same window, so focus just after an unlock is read once more.
+            try await host.sleep(Self.awakePollInterval * 2)
+            guard try await windowFocus(serial)?.isShade == true else { return false }
+        }
+        guard closesShade(serial) else { throw AndroidError.shadeOpen(serial, wakeCloses: false) }
+        _ = try await settingsShell(AndroidWindowFocus.collapseShade, on: serial)
+        for _ in 1...Self.shadePolls {
+            try await host.sleep(Self.awakePollInterval)
+            if try await windowFocus(serial)?.isShade != true { return true }
+        }
+        throw AndroidError.shadeStayedOpen(serial)
+    }
+
+    /// Sends nothing when the screen is on and unlocked; otherwise wakes it, dismisses the lock screen and waits for the result.
+    private func wakeScreen(on id: DeviceID) async throws -> WakeOutcome {
         let serial = id.rawValue
         let before = try await awakeState(on: id)
         guard let (script, firstSent) = AndroidAwakeState.wakeScript(screenOn: before.screen == .on, lockScreen: before.lockScreen) else {

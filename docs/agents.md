@@ -113,6 +113,7 @@ Auto mode also lets a plain `offsider` call run without asking, but may block a 
 | `OFFSIDER_WAIT_LOCK` | `--wait-lock <seconds>` |
 | `timeout` or a `perl` alarm | `--deadline <seconds>` (every command), exit 124 |
 | `OFFSIDER_TIMINGS=1` | `--timings` (every command) |
+| `OFFSIDER_SIMULATOR_SESSION_IDLE`, `OFFSIDER_ANDROID_SESSION_IDLE`, `OFFSIDER_IOS_SESSION_IDLE` | `--session-idle <seconds>` (every command; a phone in personal use takes at most 60 on Android and 300 on iOS, from the option or the variables) |
 | `DEVELOPER_DIR` | `offsider xcode use <Xcode.app>`, once |
 | a pipe that picks or cuts output | `--json`, `describe-ui --summary` or `--diff` |
 | raw `adb`, `simctl` or `devicectl` | `offsider devices --json`, `boot`, `app info`, `app stop`, `app launch --restart`, `screenshot --output <path> --region x,y,w,h` and the rest |

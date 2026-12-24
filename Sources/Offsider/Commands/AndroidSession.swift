@@ -47,6 +47,9 @@ struct AndroidSessionServe: AsyncParsableCommand {
             FileHandle.standardOutput.write(Data("\(stamp) \(message)\n".utf8))
         }
         let backend = AndroidBackend(host: host, log: log)
+        if let allowance {
+            backend.appScopes[serial] = DeviceRouter.appScope(for: allowance, policy: DevicePolicyGate.current.policy(), profilePackage: { nil })
+        }
         // Only a binary that satisfies this broker's own designated requirement gets a byte; a refusal is one line in its log.
         let broker = try await backend.warmHelperBroker(for: serial, admits: { client in
             let verdict = PeerCodeIdentity.check(peer: client, requirement: requirement)
@@ -64,6 +67,7 @@ struct AndroidSessionServe: AsyncParsableCommand {
         }
         defer { signals.forEach { $0.cancel() } }
         var watch: Task<Void, Never>?
+        var idleWatch: Task<Void, Never>?
         if let allowance {
             let audit = CommandScope.current.audit
             SessionAudit.noteBroker(allowance, policy: DevicePolicyGate.current.policy(), audit: audit)
@@ -73,8 +77,17 @@ struct AndroidSessionServe: AsyncParsableCommand {
                     broker.requestStop()
                 }
             }
+            idleWatch = Task { @MainActor in
+                await SessionIdleWatch.run(platform: .android, key: serial, idleSeconds: broker.idleSeconds, gate: DeviceSessionServe.freshGate) {
+                    log(.info, "Stopping: \(serial) is no longer a test device, so its next session is shorter")
+                    broker.requestStop()
+                }
+            }
         }
-        defer { watch?.cancel() }
+        defer {
+            watch?.cancel()
+            idleWatch?.cancel()
+        }
         try await broker.run()
         await backend.close()
     }

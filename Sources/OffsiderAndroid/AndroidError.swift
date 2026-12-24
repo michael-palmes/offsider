@@ -83,11 +83,14 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     public let message: String
     /// The command to run next, when the message does not quote it.
     public let explicitHint: String?
+    /// What to ask the user when only their hands can clear this and the reason alone does not say so.
+    public let explicitAsk: String?
 
-    public init(_ kind: Kind, _ message: String, hint: String? = nil) {
+    public init(_ kind: Kind, _ message: String, hint: String? = nil, ask: String? = nil) {
         self.kind = kind
         self.message = message
         self.explicitHint = hint
+        self.explicitAsk = ask
     }
 
     public var errorDescription: String? { message }
@@ -537,14 +540,35 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
     static func helperLostInput(_ serial: String, detail: String) -> AndroidError {
         AndroidError(
             .helperCrashed,
-            "The UiAutomation helper on \(serial) stopped while sending input (\(detail)). The input may have reached the device, so Offsider did not send it again; check the screen with `offsider describe-ui --device \(serial)` before retrying."
+            "The UiAutomation helper on \(serial) stopped while sending input (\(detail)). \(checkBeforeRetrying(serial))"
         )
     }
 
-    static func helperTimedOut(_ serial: String, op: String, seconds: Int) -> AndroidError {
-        AndroidError(
+    private static func checkBeforeRetrying(_ serial: String) -> String {
+        "The input may have reached the device, so Offsider did not send it again; check the screen with `offsider describe-ui --device \(serial)` before retrying."
+    }
+
+    /// `replaced`: a fresh helper already runs in its place, too late for this request to go again; `mayHaveLanded`: it was input or text.
+    static func helperTimedOut(_ serial: String, op: String, seconds: Int, replaced: Bool = false, mayHaveLanded: Bool = false) -> AndroidError {
+        let advice = if mayHaveLanded {
+            ". \(checkBeforeRetrying(serial))"
+        } else if replaced {
+            ", so Offsider ended it and started a fresh one. Retry."
+        } else {
+            ". The emulator may be overloaded; retry when it responds."
+        }
+        return AndroidError(.helperTimedOut, "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s\(advice)")
+    }
+
+    /// The second helper of one command to stop answering: Offsider replaces one, never two.
+    static func helperTimedOutAgain(_ serial: String, op: String, seconds: Int, mayHaveLanded: Bool = false) -> AndroidError {
+        let advice = mayHaveLanded
+            ? "Run `offsider session stop --device \(serial)` first. \(checkBeforeRetrying(serial))"
+            : "The device may be overloaded: run `offsider session stop --device \(serial)`, then retry when it responds."
+        return AndroidError(
             .helperTimedOut,
-            "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s. The emulator may be overloaded; retry when it responds."
+            "The UiAutomation helper on \(serial) did not answer `\(op)` within \(seconds) s, after Offsider had already replaced one that stopped answering in this command. \(advice)",
+            hint: "offsider session stop --device \(serial)"
         )
     }
 
@@ -672,6 +696,28 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
         return AndroidError(
             .otherAppInFront,
             "A system window \(name)covers the app on \(serial), so Offsider did nothing. Only `describe-ui` and `screenshot` read over it, and nothing taps it. Can you close it on \(serial)?"
+        )
+    }
+
+    /// System UI's notification shade or quick settings is open over the app: `wake` closes it on an emulator or a test device, a person on any other phone.
+    static func shadeOpen(_ serial: String, wakeCloses: Bool) -> AndroidError {
+        let lead = "The notification shade or quick settings is open on \(serial), over the app, so Offsider did nothing."
+        guard wakeCloses else {
+            return AndroidError(
+                .otherAppInFront,
+                "\(lead) Offsider never closes it on a phone in personal use.",
+                ask: "Can you close the notification shade on \(PersonAsk.devicePlaceholder)?"
+            )
+        }
+        let wake = "offsider wake --device \(serial)"
+        return AndroidError(.otherAppInFront, "\(lead) Run `\(wake)`, which closes it, then retry.", hint: wake)
+    }
+
+    static func shadeStayedOpen(_ serial: String) -> AndroidError {
+        AndroidError(
+            .inputFailed,
+            "The notification shade on \(serial) stayed open after `cmd statusbar collapse`. Check the device with `offsider screenshot --device \(serial)`, then retry.",
+            hint: "offsider screenshot --device \(serial)"
         )
     }
 
@@ -941,6 +987,8 @@ extension AndroidError: OffsiderFailure {
     }
 
     public var failureMessage: String { message }
+
+    public var ask: String? { explicitAsk ?? reason.personAsk }
 
     /// The message's first backticked Offsider or adb command; never the failed command itself, which can carry typed text.
     public var hint: String? {

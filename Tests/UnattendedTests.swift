@@ -81,6 +81,7 @@ struct UnattendedTests {
         let ask = Unattended.$arguments.withValue({ ["screenshot", "--mask-text", "jane@example.com"] }) { Unattended.runAsk(then: "confirm with Touch ID") }
         #expect(ask == "Can you run this Offsider step again at the Mac and confirm with Touch ID?")
         #expect(Unattended.$arguments.withValue({ ["tap", "--label", "Sign in"] }) { Unattended.currentCommand() } == "offsider tap --label 'Sign in'")
+        #expect(Unattended.$arguments.withValue({ ["--lease", "one", "type", "typed words"] }) { Unattended.currentCommand() } == nil)
     }
 
     @Test("wake --unlock on a phone in personal use asks the person to unlock it, not to rerun", arguments: [true])
