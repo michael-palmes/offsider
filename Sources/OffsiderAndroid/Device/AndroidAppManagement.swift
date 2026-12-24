@@ -80,6 +80,27 @@ extension AndroidAppPackage {
         preamble(ExpoDevClient.shellQuote(package), stop: false) + "\npm uninstall \"$p\""
     }
 
+    // MARK: Clear
+
+    /// The preamble, then `pm clear`, which stops the app and deletes its data and caches; the package is quoted and validated first.
+    static func clearScript(package: String) -> String {
+        preamble(ExpoDevClient.shellQuote(package), stop: false) + "\npm clear \"$p\""
+    }
+
+    enum ClearReply: Equatable {
+        case success
+        case failed
+        case unknown
+    }
+
+    /// `pm clear` prints `Success` or `Failed`, and nothing else is kept.
+    static func clearReply(_ output: String) -> ClearReply {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        if lines.contains("Success") { return .success }
+        if lines.contains(where: { $0 == "Failed" || $0.hasPrefix("Failed ") || $0.hasPrefix("Error:") }) { return .failed }
+        return .unknown
+    }
+
     // MARK: Preferences
 
     static let prefsDoneMarker = "\(marker) done"

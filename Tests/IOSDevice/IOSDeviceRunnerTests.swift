@@ -1,4 +1,5 @@
 import Foundation
+@testable import Offsider
 import OffsiderCore
 @testable import OffsiderIOSDevice
 import Testing
@@ -12,24 +13,25 @@ struct RunnerSessionTests {
 
     static func record(
         pid: Int32 = 4242, buildKey: String = "key", version: String = RunnerClient.protocolVersion,
-        process: RunnerProcessIdentity? = FakeRunnerProcesses.identity, state: RunnerSessionRecord.State = .running
+        process: RunnerProcessIdentity? = FakeRunnerProcesses.identity, state: RunnerSessionRecord.State = .running, idleSeconds: Int? = 300
     ) -> RunnerSessionRecord {
         RunnerSessionRecord(
             udid: udid, pid: pid, port: 31337, token: "old-token",
             startedAt: started, lastUsed: started.addingTimeInterval(30),
-            buildKey: buildKey, version: version, transport: .usbmux, process: process, state: state
+            buildKey: buildKey, version: version, transport: .usbmux, process: process, state: state, idleSeconds: idleSeconds
         )
     }
 
     static func manager(
         root: String, processes: FakeRunnerProcesses, transport: FakeRunnerTransport, builder: FakeRunnerBuilder = FakeRunnerBuilder(),
         environment: [String: String] = [:], now: @escaping @Sendable () -> Date = { Date() }, startTimeout: TimeInterval = 150, lockTimeout: TimeInterval = 180,
-        usbmux: any UsbmuxListing = FakeUsbmuxListing.onUSB(udid), usbmuxCheckInterval: TimeInterval = 2, usbmuxGrace: TimeInterval = 10
+        usbmux: any UsbmuxListing = FakeUsbmuxListing.onUSB(udid), usbmuxCheckInterval: TimeInterval = 2, usbmuxGrace: TimeInterval = 10,
+        idleLimit: Int = 300
     ) -> RunnerSessionManager {
         RunnerSessionManager(
             store: RunnerSessionStore(root: root), builder: builder, processes: processes, environment: environment,
             developerDirectory: "/Xcode.app/Contents/Developer", transport: { _, _ in transport }, log: { _, _ in }, now: now,
-            startTimeout: startTimeout, lockTimeout: lockTimeout, usbmux: usbmux, usbmuxCheckInterval: usbmuxCheckInterval, usbmuxGrace: usbmuxGrace
+            startTimeout: startTimeout, lockTimeout: lockTimeout, usbmux: usbmux, usbmuxCheckInterval: usbmuxCheckInterval, usbmuxGrace: usbmuxGrace, idleLimit: idleLimit
         )
     }
 
@@ -105,7 +107,7 @@ struct RunnerSessionTests {
         let token = try #require(launch.environment["TEST_RUNNER_OFFSIDER_RUNNER_TOKEN"])
         #expect(token.count == 64 && token.allSatisfy(\.isHexDigit) && token == client.token)
         let saved = try #require(try RunnerSessionStore(root: root).read(udid: Self.udid))
-        #expect(saved.pid == 5151 && saved.token == token && saved.buildKey == "key")
+        #expect(saved.pid == 5151 && saved.token == token && saved.buildKey == "key" && saved.idleSeconds == 45)
         #expect(String(saved.port) == launch.environment["TEST_RUNNER_OFFSIDER_RUNNER_PORT"])
         #expect(transport.calls.last?.token == token)
     }
@@ -349,10 +351,64 @@ struct RunnerSessionTests {
         #expect(processes.launches.count == 1)
     }
 
-    @Test("OFFSIDER_IOS_RUNNER_IDLE is clamped to 1 to 3600 seconds", arguments: [("999999", 3600), ("45", 45), ("0", 300), ("x", 300)])
-    func idleClamp(value: String, seconds: Int) {
-        let manager = Self.manager(root: "/nonexistent", processes: FakeRunnerProcesses(), transport: FakeRunnerTransport(), environment: ["OFFSIDER_IOS_RUNNER_IDLE": value])
-        #expect(manager.idleSeconds == seconds)
+    @Test("OFFSIDER_IOS_RUNNER_IDLE takes up to 3600 seconds on a test device and up to 300 on a phone in personal use", arguments: [
+        ("999999", 3600, 300), ("900", 900, 300), ("45", 45, 45), ("0", 300, 300), ("x", 300, 300),
+    ])
+    func idleClamp(value: String, testDevice: Int, personal: Int) {
+        for (limit, seconds) in [(3600, testDevice), (300, personal)] {
+            let manager = Self.manager(
+                root: "/nonexistent", processes: FakeRunnerProcesses(), transport: FakeRunnerTransport(), environment: ["OFFSIDER_IOS_RUNNER_IDLE": value], idleLimit: limit
+            )
+            #expect(manager.idleSeconds == seconds)
+        }
+    }
+
+    @Test("a runner started with a longer idle time, or one that does not say, is replaced on a phone in personal use and kept on a test device", arguments: [
+        (900, 300, true), (nil, 300, true), (300, 300, false), (900, 3600, false), (nil, 3600, false),
+    ] as [(Int?, Int, Bool)])
+    func longIdleReplaced(recorded: Int?, limit: Int, replaced: Bool) async throws {
+        let root = RunnerTestPaths.temporaryRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try RunnerSessionStore(root: root).write(Self.record(idleSeconds: recorded))
+        let processes = FakeRunnerProcesses(alive: [4242])
+        let manager = Self.manager(
+            root: root, processes: processes, transport: FakeRunnerTransport(buildKey: "key"), environment: ["OFFSIDER_IOS_RUNNER_IDLE": "900"], idleLimit: limit
+        )
+
+        _ = try await manager.connect(.device(udid: Self.udid), deviceName: "iPhone")
+
+        #expect(processes.terminations == (replaced ? [4242] : []))
+        #expect(processes.launches.map { $0.environment["TEST_RUNNER_OFFSIDER_RUNNER_IDLE_SECONDS"] } == (replaced ? ["300"] : []))
+    }
+
+    @Test("replacing a runner that answered never signals it while a request that reached it just after `/stop` still runs")
+    func replacedRunnerFinishesRequest() async throws {
+        let root = RunnerTestPaths.temporaryRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try RunnerSessionStore(root: root).write(Self.record(idleSeconds: 900))
+        let processes = FakeRunnerProcesses(alive: [4242])
+        let transport = FakeRunnerTransport(buildKey: "key")
+        transport.pingsAfterStop = [nil, .timedOut, .timedOut]
+        var listeningWhenSignalled: Bool?
+        processes.onTerminate = { listeningWhenSignalled = !transport.stoppedListening }
+
+        let client = try await Self.manager(root: root, processes: processes, transport: transport).connect(.device(udid: Self.udid), deviceName: "iPhone")
+
+        #expect(client.token != "old-token")
+        #expect(transport.pingsAfterStop.isEmpty)
+        #expect(listeningWhenSignalled == false)
+        #expect(processes.terminations == [4242])
+        #expect(processes.launches.count == 1)
+    }
+
+    @Test("a backend's runner is held to a phone in personal use's idle time unless its device is a test device", arguments: [(false, 300), (true, 3600)])
+    func backendIdleLimit(testDevice: Bool, limit: Int) async throws {
+        var host = IOSDeviceHost.fake(try FakeDevicectl.listing("devicectl-list-xcode26.json"))
+        host.runnerSource = URL(fileURLWithPath: "/nonexistent/runner")
+        let backend = IOSDeviceBackend(host: host) { _, _ in }
+        backend.drivesWhole = testDevice
+        let manager = try #require(try await backend.runnerConnector() as? RunnerSessionManager)
+        #expect(manager.idleLimit == limit)
     }
 
     @Test("xcodebuild for the runner sees only the allowed environment, never the caller's secrets or TEST_RUNNER_ settings")
@@ -371,11 +427,11 @@ struct RunnerSessionTests {
         #expect(launch.environment["TEST_RUNNER_OFFSIDER_RUNNER_BUILD_KEY"] == "key")
     }
 
-    @Test("a runner that accepts the connection but is slow to answer is busy, so it is reused and never stopped")
-    func busyRunnerReused() async throws {
+    @Test("a runner that accepts the connection but is slow to answer is busy, so it is reused and never stopped, even over the idle limit", arguments: [300, 900, nil])
+    func busyRunnerReused(idleSeconds: Int?) async throws {
         let root = RunnerTestPaths.temporaryRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
-        try RunnerSessionStore(root: root).write(Self.record())
+        try RunnerSessionStore(root: root).write(Self.record(idleSeconds: idleSeconds))
         let processes = FakeRunnerProcesses(alive: [4242])
         let transport = FakeRunnerTransport()
         transport.pingTimesOut = true
@@ -853,6 +909,97 @@ struct RunnerClientTests {
             _ = try await RunnerClient(udid: "U", token: "t", transport: transport).snapshot(app: nil)
         }
         #expect(failed?.reason == .treeReadFailed)
+    }
+
+    /// Every way the client sends input, one runner request each.
+    static func inputs(_ client: RunnerClient) -> [@MainActor () async throws -> Void] {
+        [
+            { try await client.tapPoint(x: 1, y: 2, app: "com.example.demo") },
+            { try await client.type("hello", replace: false, app: "com.example.demo") },
+            { try await client.swipe(fromX: 1, fromY: 2, toX: 3, toY: 4, duration: 0.2, app: "com.example.demo") },
+            { try await client.tapAlert(app: "com.example.demo", title: "Allow?", label: "Allow", frame: UIFrame(x: 0, y: 0, width: 10, height: 10)) },
+            { try await client.home() },
+            { try await client.pressLock() },
+        ]
+    }
+
+    @Test("input whose answer is lost once the runner has it may have landed: check the screen, never a plain retry", arguments: [UsbmuxError.closed, .timedOut, .malformed("x"), nil], [false, true])
+    func lostInputMayHaveLanded(cause: UsbmuxError?, testDevice: Bool) async throws {
+        let transport = FakeRunnerTransport()
+        transport.answerLost = cause
+        if cause == nil { transport.rawReply = "not the runner's envelope" }
+        var client = RunnerClient(udid: "U", token: "t", transport: transport)
+        client.testDevice = testDevice
+        for input in Self.inputs(client) {
+            let error = await #expect(throws: IOSDeviceError.self) { try await input() }
+            let route = transport.calls.last?.path ?? ""
+            let stillTyping = route == "/type" && cause == .timedOut
+            #expect(error?.message.contains(stillTyping ? "may hold part of the text" : "some or all of it may have landed") == true, "\(route): \(error?.message ?? "")")
+            #expect(error?.message.contains("no input was sent") == false && error?.message.localizedCaseInsensitiveContains("retry") == false, "\(route): \(error?.message ?? "")")
+            #expect(error?.hint == "offsider describe-ui --summary --device U", "\(route)")
+            #expect(error?.reason == .runnerUnavailable, "\(route)")
+        }
+        #expect(transport.calls.count == 6, "nothing is sent twice")
+    }
+
+    @Test("input the runner was never handed still says no input was sent", arguments: [UsbmuxError.result(3), .closed, .timedOut])
+    func unsentInputSaysSo(cause: UsbmuxError) async throws {
+        let transport = FakeRunnerTransport()
+        transport.notHandedOver = cause
+        for input in Self.inputs(RunnerClient(udid: "U", token: "t", transport: transport)) {
+            let error = await #expect(throws: IOSDeviceError.self) { try await input() }
+            #expect(error?.message.contains("no input was sent") == true, "\(error?.message ?? "")")
+            #expect(error?.message.localizedCaseInsensitiveContains("retry") == true, "\(error?.message ?? "")")
+        }
+    }
+
+    @Test("a read whose answer is lost sent no input, so it says to retry")
+    func lostReadRetries() async throws {
+        let transport = FakeRunnerTransport()
+        transport.answerLost = .closed
+        let error = await #expect(throws: IOSDeviceError.self) { _ = try await RunnerClient(udid: "U", token: "t", transport: transport).snapshot(app: nil) }
+        #expect(error?.message.contains("no input was sent. Retry") == true, "\(error?.message ?? "")")
+    }
+
+    @Test("over a real socket, a runner that hangs up on a tap may have run it, and one that is gone was never asked")
+    func hangUpOverASocket() async throws {
+        let server = try FakeRunnerHTTPServer(token: "t") { _ in nil }
+        defer { server.stop() }
+        let lost = await #expect(throws: IOSDeviceError.self) {
+            try await RunnerClient(udid: "U", token: "t", transport: LoopbackRunnerTransport(port: server.port)).tapPoint(x: 1, y: 2, app: nil)
+        }
+        #expect(lost?.message.contains("some or all of it may have landed") == true, "\(lost?.message ?? "")")
+
+        let refused = await #expect(throws: IOSDeviceError.self) {
+            try await RunnerClient(udid: "U", token: "t", transport: LoopbackRunnerTransport(port: 1)).tapPoint(x: 1, y: 2, app: nil)
+        }
+        #expect(refused?.message.contains("no input was sent") == true, "\(refused?.message ?? "")")
+    }
+
+    @Test("a tap whose answer is lost reports dispatched unknown and is not sent again")
+    func lostTapIsDispatchedUnknown() async throws {
+        let transport = FakeRunnerTransport()
+        let (backend, _) = try Self.backend(transport)
+        let session = TrackedInputSession.wrapping(try await backend.openInputSession(for: Self.phone))
+        transport.answerLost = .closed
+        let tracker = DispatchTracker()
+        let error = await #expect(throws: IOSDeviceError.self) {
+            try await DispatchTracker.$current.withValue(tracker) { try await session.perform(.tapAt(x: 5, y: 6)) }
+        }
+        #expect(tracker.state == .unknown)
+        #expect(error?.message.contains("may have landed") == true)
+        #expect(transport.calls.filter { $0.path == "/tap-point" }.count == 1)
+    }
+
+    @Test("every route the runner treats as input is one the client reports as possibly landed")
+    func inputRoutesMatchRunner() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Offsider/Resources/runner/UITests/Commands.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let line = try #require(text.split(separator: "\n").first { $0.contains("static let inputRoutes: Set<String> = [") })
+        let routes = Set(line.split(separator: "\"").map(String.init).filter { $0.hasPrefix("/") })
+        #expect(routes.count > 1)
+        #expect(RunnerClient.inputRoutes == routes.union(["/alert-tap"]))
     }
 
     @Test("the runner snapshot maps through the iOS mapper with roles, ids, state and a masked secure value")

@@ -23,7 +23,7 @@ final class PersonStepQueue {
     func record(ask: String, exit: Int32, reason: String?, device: DeviceID?) {
         guard let environment, let run = try? RunRegistry.active(in: environment, device: device.map(RunDevice.init)) else { return }
         let now = environment.now()
-        let args = Unattended.typedTextCommands.contains(command) ? nil : SelectorRedaction.redacted(arguments).map { LogRedactor.redact($0).text }
+        let args = EvidenceRecorder.recordedArguments(arguments, of: command)
         let line = RunManifestLine(
             command: command, device: device?.rawValue, platform: device?.platform.rawValue, time: start, ms: Int((now.timeIntervalSince(start) * 1000).rounded()),
             exit: Int(exit), reason: reason, args: args, ask: LogRedactor.redact(ask).text

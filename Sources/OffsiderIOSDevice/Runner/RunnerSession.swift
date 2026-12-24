@@ -56,10 +56,12 @@ public struct RunnerSessionRecord: Codable, Equatable, Sendable {
     /// Nil in a record that predates it, which is then never signalled.
     public var process: RunnerProcessIdentity?
     public var state: State
+    /// How long the runner stays after its last request; nil in a record that predates it.
+    public var idleSeconds: Int?
 
     public init(
         udid: String, pid: Int32, port: UInt16, token: String, startedAt: Date, lastUsed: Date, buildKey: String, version: String, transport: Transport,
-        process: RunnerProcessIdentity?, state: State = .running
+        process: RunnerProcessIdentity?, state: State = .running, idleSeconds: Int? = nil
     ) {
         self.udid = udid
         self.pid = pid
@@ -72,6 +74,7 @@ public struct RunnerSessionRecord: Codable, Equatable, Sendable {
         self.transport = transport
         self.process = process
         self.state = state
+        self.idleSeconds = idleSeconds
     }
 
     public init(from decoder: any Decoder) throws {
@@ -87,6 +90,7 @@ public struct RunnerSessionRecord: Codable, Equatable, Sendable {
         transport = try container.decode(Transport.self, forKey: .transport)
         process = try container.decodeIfPresent(RunnerProcessIdentity.self, forKey: .process)
         state = try container.decodeIfPresent(State.self, forKey: .state) ?? .running
+        idleSeconds = try container.decodeIfPresent(Int.self, forKey: .idleSeconds)
     }
 }
 
@@ -245,6 +249,9 @@ public final class RunnerSessionManager {
     static let exitedLogLimit = 1024 * 1024
     /// A snapshot can hold the runner's main thread for seconds, so a slow ping means busy, not gone.
     static let reuseTimeout: TimeInterval = 5
+    /// How long a runner being replaced may take to finish a request; typing, the longest, is waited on for 60 s.
+    static let finishTimeout: TimeInterval = 65
+    static let defaultIdleSeconds = 300
     static let maxIdleSeconds = 3600
     /// A runner session this old is restarted rather than reused.
     static let maxLifetime: TimeInterval = 12 * 3600
@@ -264,6 +271,8 @@ public final class RunnerSessionManager {
     let usbmuxCheckInterval: TimeInterval
     /// How long a starting runner's device may be missing from usbmuxd, which can drop it briefly while xcodebuild installs and launches.
     let usbmuxGrace: TimeInterval
+    /// The longest a runner on this device may stay idle; a phone in personal use's unless the caller knows it drives a test device.
+    let idleLimit: Int
 
     public init(
         store: RunnerSessionStore,
@@ -278,7 +287,8 @@ public final class RunnerSessionManager {
         lockTimeout: TimeInterval = 180,
         usbmux: any UsbmuxListing = UsbmuxClient(),
         usbmuxCheckInterval: TimeInterval = 2,
-        usbmuxGrace: TimeInterval = 10
+        usbmuxGrace: TimeInterval = 10,
+        idleLimit: Int = SessionIdleOption.limit(.ios, testDevice: false)
     ) {
         self.store = store
         self.builder = builder
@@ -293,6 +303,7 @@ public final class RunnerSessionManager {
         self.usbmux = usbmux
         self.usbmuxCheckInterval = usbmuxCheckInterval
         self.usbmuxGrace = usbmuxGrace
+        self.idleLimit = idleLimit
     }
 
     public nonisolated static func defaultTransport(_ destination: RunnerDestination, _ port: UInt16) -> any RunnerTransport {
@@ -302,10 +313,15 @@ public final class RunnerSessionManager {
         }
     }
 
-    /// `OFFSIDER_IOS_RUNNER_IDLE` seconds, 300 when unset or not a positive number, clamped to 1 to 3600.
+    /// `OFFSIDER_IOS_RUNNER_IDLE` seconds, 300 when unset or not a positive number, at most 3600 and never past `idleLimit`.
     var idleSeconds: Int {
-        let seconds = environment[Self.idleVariable].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? 300
-        return min(max(seconds, 1), Self.maxIdleSeconds)
+        let seconds = environment[Self.idleVariable].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? Self.defaultIdleSeconds
+        return min(seconds, Self.maxIdleSeconds, idleLimit)
+    }
+
+    /// False for a runner started with a longer idle time than this device now takes, or one whose record does not say.
+    private func isWithinIdleLimit(_ record: RunnerSessionRecord) -> Bool {
+        record.idleSeconds ?? Self.maxIdleSeconds <= idleLimit
     }
 
     public func connect(_ destination: RunnerDestination, deviceName: String) async throws -> RunnerClient {
@@ -332,7 +348,7 @@ public final class RunnerSessionManager {
             log(.debug, "Restarting the Offsider runner on \(destination.udid): it has run for 12 hours")
         } else if record.version == RunnerClient.protocolVersion, record.buildKey == build.key {
             switch await client(for: record).probe(timeout: Self.reuseTimeout) {
-            case .answered(let ping) where ping.version == record.version && ping.buildKey == record.buildKey:
+            case .answered(let ping) where ping.version == record.version && ping.buildKey == record.buildKey && isWithinIdleLimit(record):
                 return keep(&record)
             case .busy:
                 log(.debug, "The Offsider runner on \(destination.udid) is busy; queueing behind it")
@@ -341,12 +357,24 @@ public final class RunnerSessionManager {
                 // A restart could not reach the runner either; the session is kept for when usbmuxd lists the device again.
                 if let failure = await usbmuxFailure(destination, deviceName: deviceName) { throw failure }
             case .answered:
-                break
+                guard holdingLock else { return nil }
+                await finishRequests(record)
             }
         }
         log(.debug, "Restarting the Offsider runner on \(destination.udid): its session is stale")
         await stop(record)
         return nil
+    }
+
+    /// Tells a runner that just answered to stop, then waits until it no longer listens: another command's request can reach it in that moment, and `stop` would signal xcodebuild halfway through it.
+    private func finishRequests(_ record: RunnerSessionRecord) async {
+        let runner = client(for: record)
+        try? await runner.stop(timeout: Self.finishTimeout)
+        let deadline = Date().addingTimeInterval(Self.finishTimeout)
+        while processes.isRunning(record), Date() < deadline {
+            if case .unreachable = await runner.probe(timeout: Self.reuseTimeout) { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private func keep(_ record: inout RunnerSessionRecord) -> RunnerClient {
@@ -390,7 +418,7 @@ public final class RunnerSessionManager {
         var record = RunnerSessionRecord(
             udid: udid, pid: pid, port: port, token: token, startedAt: started, lastUsed: started,
             buildKey: build.key, version: RunnerClient.protocolVersion, transport: destination.isSimulator ? .loopback : .usbmux,
-            process: processes.identity(of: pid), state: .starting
+            process: processes.identity(of: pid), state: .starting, idleSeconds: idleSeconds
         )
         if record.process != nil { try store.write(record) }
         let client = RunnerClient(udid: udid, token: token, transport: transport(destination, port))

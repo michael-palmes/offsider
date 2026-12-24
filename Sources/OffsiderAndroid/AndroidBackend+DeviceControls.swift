@@ -4,6 +4,7 @@ import OffsiderCore
 /// Shell commands and parsers for appearance, font scale and rotation.
 enum AndroidDeviceSettings {
     static let readNightMode = "cmd uimode night"
+    static let autoNightMode = "cmd uimode night auto"
     static let readFontScale = "settings get system font_scale"
 
     static func setNightMode(_ appearance: Appearance) -> String {
@@ -117,5 +118,11 @@ extension AndroidBackend: OrientationControlling {
         let natural = try await geometry(for: id.rawValue).naturalIsLandscape
         _ = try await settingsShell(AndroidDeviceSettings.setRotation(orientation, naturalIsLandscape: natural), on: id.rawValue)
         geometries[id.rawValue] = nil
+    }
+}
+
+extension AndroidBackend: AutoAppearanceSetting {
+    public func setAutoAppearance(on id: DeviceID) async throws {
+        _ = try await settingsShell(AndroidDeviceSettings.autoNightMode, on: id.rawValue)
     }
 }

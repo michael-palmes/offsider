@@ -362,11 +362,17 @@ extension AndroidBackend {
         return HelperBrokerSettings.keepsWarm(try HelperBrokerSettings.mode(host: host), isEmulator: isEmulator)
     }
 
+    /// How long `serial`'s warm helper may stay idle: what the environment asks for, held to the limit on a phone in personal use, or one no policy vouches for.
+    func warmIdleSeconds(_ serial: String) -> Int {
+        let testDevice = !DeviceID(rawValue: serial, platform: .android).isPhysicalAndroidDevice || appScopes[serial]?.wholeDevice == true
+        return min(HelperBrokerSettings.idleSeconds(host.environment), SessionIdleOption.limit(.android, testDevice: testDevice))
+    }
+
     func brokerClient(_ serial: String, dex: HelperDex) -> HelperBrokerClient? {
         guard let broker = host.helperBroker else { return nil }
         do {
             return try HelperBrokerClient(
-                serial: serial, dexSha256: dex.sha256, idleSeconds: HelperBrokerSettings.idleSeconds(host.environment), host: broker, log: log,
+                serial: serial, dexSha256: dex.sha256, idleSeconds: warmIdleSeconds(serial), host: broker, log: log,
                 timing: host.timing
             )
         } catch {

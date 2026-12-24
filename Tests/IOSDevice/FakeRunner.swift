@@ -22,6 +22,11 @@ final class FakeRunnerTransport: RunnerTransport, @unchecked Sendable {
     var failure: (path: String, status: Int, code: String)?
     var refuseConnections = false
     var pingTimesOut = false
+    /// How each ping after `/stop` ends, a nil error answering it, before the stopped runner no longer listens.
+    var pingsAfterStop: [UsbmuxError?] = []
+    private var stoppedToken: String?
+    /// True once a stopped runner has refused a connection.
+    private(set) var stoppedListening = false
     /// The bundle id `/foreground` reports as active; nil reports none.
     var foregroundApp: String?
     /// The title `/foreground` reports for a system alert over the app.
@@ -30,6 +35,12 @@ final class FakeRunnerTransport: RunnerTransport, @unchecked Sendable {
     var promptOverApp: String?
     /// The route that times out, as one behind a stuck read does.
     var timesOut: String?
+    /// How every route's answer is lost once the runner has the request.
+    var answerLost: UsbmuxError?
+    /// How every request fails before the runner has it.
+    var notHandedOver: UsbmuxError?
+    /// What every route answers in place of the runner's envelope.
+    var rawReply: String?
     /// What `/screen` reports; `/lock` darkens and locks, `/home` lights a dark screen, then clears the lock screen unless a passcode holds it.
     var screenOn = true
     var screenLocked = false
@@ -56,13 +67,24 @@ final class FakeRunnerTransport: RunnerTransport, @unchecked Sendable {
 
     func exchange(method: String, path: String, token: String, body: Data?, timeout: TimeInterval) throws -> UsbmuxHTTPResponse {
         if refuseConnections { throw UsbmuxError.result(3) }
-        if pingTimesOut, path == "/ping" { throw UsbmuxError.timedOut }
+        if let notHandedOver { throw notHandedOver }
+        if pingTimesOut, path == "/ping" { throw RunnerAnswerLost(cause: .timedOut) }
         let object = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: AnyHashable] } ?? [:]
         lock.withLock {
             recorded.append(RunnerCall(method: method, path: path, token: token, body: object))
             waits[path] = timeout
         }
-        if timesOut == path { throw UsbmuxError.timedOut }
+        if timesOut == path { throw RunnerAnswerLost(cause: .timedOut) }
+        if let answerLost { throw RunnerAnswerLost(cause: answerLost) }
+        if let rawReply { return UsbmuxHTTPResponse(status: 200, headers: [:], body: Data(rawReply.utf8)) }
+        if stoppedToken == token {
+            guard path == "/ping", !pingsAfterStop.isEmpty else {
+                stoppedListening = true
+                throw UsbmuxError.result(3)
+            }
+            if let error = pingsAfterStop.removeFirst() { throw error }
+        }
+        if path == "/stop" { stoppedToken = token }
         if let promptOverApp, object["app"] != nil, !["/foreground", "/alert", "/alert-tap"].contains(path) {
             return Self.response(409, ["ok": false, "error": ["code": "system_prompt", "message": promptOverApp]])
         }
@@ -120,9 +142,10 @@ final class FakeRunnerHTTPServer: @unchecked Sendable {
     let port: UInt16
     private let listener: Int32
     private let token: String
-    private let reply: @Sendable (String) -> (Int, Data)
+    private let reply: @Sendable (String) -> (Int, Data)?
 
-    init(token: String, reply: @escaping @Sendable (String) -> (Int, Data)) throws {
+    /// A nil reply hangs up with no answer, as a runner stopped halfway through a request does.
+    init(token: String, reply: @escaping @Sendable (String) -> (Int, Data)?) throws {
         self.token = token
         self.reply = reply
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
@@ -162,7 +185,10 @@ final class FakeRunnerHTTPServer: @unchecked Sendable {
             let head = String(decoding: received, as: UTF8.self)
             let path = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             let authorised = head.lowercased().contains("x-offsider-token: \(token)\r\n")
-            let (status, body) = authorised ? reply(path) : (401, Data(#"{"ok":false,"error":{"code":"unauthorised","message":"token"}}"#.utf8))
+            guard let (status, body) = authorised ? reply(path) : (401, Data(#"{"ok":false,"error":{"code":"unauthorised","message":"token"}}"#.utf8)) else {
+                close(connection)
+                continue
+            }
             let response = Data("HTTP/1.1 \(status) X\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
             _ = response.withUnsafeBytes { write(connection, $0.baseAddress, $0.count) }
             close(connection)
@@ -218,6 +244,7 @@ final class FakeRunnerProcesses: RunnerProcessControlling, @unchecked Sendable {
     private let nextPID: Int32
     private let launchLog: Data?
     private let exitsOnLaunch: Bool
+    var onTerminate: (() -> Void)?
 
     init(alive: Set<Int32> = [], startTimes: [Int32: UInt64] = [:], nextPID: Int32 = 5151, launchLog: Data? = nil, exitsOnLaunch: Bool = false) {
         liveSet = alive
@@ -250,6 +277,7 @@ final class FakeRunnerProcesses: RunnerProcessControlling, @unchecked Sendable {
     }
 
     func terminate(_ pid: Int32, identity: RunnerProcessIdentity) {
+        onTerminate?()
         lock.withLock {
             terminated.append(pid)
             liveSet.remove(pid)

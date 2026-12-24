@@ -28,7 +28,7 @@ struct DeviceSettingsCommandTests {
         {"version":1,"device":"00000000-0000-0000-0000-000000000001","platform":"ios","settings":{"appearance":"dark","contentSize":"large",\
         "fontScale":null,"windowAnimationScale":null,"transitionAnimationScale":null,"animatorDurationScale":null,"reduceMotion":true,\
         "increaseContrast":false,"highTextContrast":null,"colourInversion":false,"colourCorrection":null,"colourCorrectionMode":null,\
-        "stayAwake":null,"screen":null},"unreadable":[]}
+        "stayAwake":null,"screen":null,"autoRotate":null,"userRotation":null},"unreadable":[]}
         """)
     }
 
@@ -56,7 +56,7 @@ struct DeviceSettingsCommandTests {
         snapshot.set(.fontScale, .bool(true))
         #expect(snapshot[.fontScale] == nil)
         snapshot.set(.fontScale, .number(1.15))
-        #expect(DeviceSettingsReport.snapshot(snapshot, on: Self.emulator).hasSuffix(#""stayAwake":null,"screen":null},"unreadable":["stayAwake"]}"#))
+        #expect(DeviceSettingsReport.snapshot(snapshot, on: Self.emulator).hasSuffix(#""screen":null,"autoRotate":null,"userRotation":null},"unreadable":["stayAwake"]}"#))
     }
 
     @Test("a simulator's switches read off when never written, on when set, and unreadable when odd")

@@ -18,6 +18,8 @@ enum AndroidSettingsSnapshot {
         Source(setting: .colourCorrection, namespace: "secure", key: "accessibility_display_daltonizer_enabled"),
         Source(setting: .colourCorrectionMode, namespace: "secure", key: "accessibility_display_daltonizer"),
         Source(setting: .fontScale, namespace: "system", key: "font_scale"),
+        Source(setting: .autoRotate, namespace: "system", key: "accelerometer_rotation"),
+        Source(setting: .userRotation, namespace: "system", key: "user_rotation"),
     ]
 
     static let marker = "offsider-setting."
@@ -42,6 +44,10 @@ enum AndroidSettingsSnapshot {
         }
         for source in sources where source.setting != .colourCorrectionMode {
             let value = raw[source.setting] ?? nil
+            if source.setting == .userRotation {
+                snapshot.set(.userRotation, rotation(value).map { .number(Double($0)) })
+                continue
+            }
             switch source.setting.kind {
             case .number: snapshot.set(source.setting, scale(value, positive: source.setting == .fontScale).map { .number($0) })
             case .bool: snapshot.set(source.setting, flag(value).map { .bool($0) })
@@ -80,6 +86,14 @@ enum AndroidSettingsSnapshot {
         case "0", "null": return false
         default: return nil
         }
+    }
+
+    /// `Surface.ROTATION_*` counted from the panel's natural orientation: `null` (never written) is 0, anything but 0 to 3 is unreadable.
+    static func rotation(_ value: String?) -> Int? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if value == "null" { return 0 }
+        guard let number = Int(value), (0...3).contains(number) else { return nil }
+        return number
     }
 
     static func correctionMode(_ value: String?) -> String? {
