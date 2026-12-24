@@ -12,8 +12,6 @@ struct BatchReadResult {
     /// Why the condition was not met; the step then fails with exit 5, or 64 when a mask left a `--gone` unproved.
     var unmet: String?
     var unmetReason = FailureReason.conditionNotMet
-    /// Where the step's `--screenshot-on-fail` saved its masked capture.
-    var screenshot: String?
 
     init(detail: BatchStepRecord.Detail, output: String? = nil, note: String? = nil, unmet: String? = nil) {
         self.detail = detail
@@ -52,11 +50,14 @@ struct BatchReadResult {
 protocol BatchReadable {
     /// Whether the step first waits out `BatchContext.drawGap` after an input step, so it sees what the input drew.
     var awaitsInputDrawn: Bool { get }
+    /// Whether the batch saves a capture when the step's check is not met or stops with an error.
+    var screenshotOnFail: Bool { get }
     func runInBatch(context: BatchContext, logger: OffsiderLogger) async throws -> BatchReadResult
 }
 
 extension BatchReadable {
     var awaitsInputDrawn: Bool { true }
+    var screenshotOnFail: Bool { false }
 }
 
 extension BatchContext {
@@ -80,8 +81,7 @@ extension Wait: BatchReadable {
             context.invalidateTree()
         }
         let sparse = outcome.sparse ? " (nearly empty screen; it may still be loading)" : ""
-        let result = try await BatchReadResult.redacted(outcome, on: context.route, success: successLine(outcome) + sparse, failure: { failureLine($0) }, checked: selector.query == nil ? nil : selector)
-        return await context.withFailureScreenshot(result, when: screenshotOnFail)
+        return try await BatchReadResult.redacted(outcome, on: context.route, success: successLine(outcome) + sparse, failure: { failureLine($0) }, checked: selector.query == nil ? nil : selector)
     }
 }
 
@@ -90,28 +90,30 @@ extension Assert: BatchReadable {
         let outcome = try await context.watchdog.guarding(bound: 0, of: context.device) {
             try await evaluate(on: context.route, logger: logger, tree: context.pollingTreeSource())
         }
-        let result = try await BatchReadResult.redacted(outcome, on: context.route, success: successLine(outcome), failure: failureLine, checked: selector)
-        return await context.withFailureScreenshot(result, when: screenshotOnFail)
+        return try await BatchReadResult.redacted(outcome, on: context.route, success: successLine(outcome), failure: failureLine, checked: selector)
     }
 }
 
 extension BatchContext {
-    /// `result` with the step's `--screenshot-on-fail` capture when its check was not met: masked as a screenshot step masks, once per batch.
-    func withFailureScreenshot(_ result: BatchReadResult, when enabled: Bool) async -> BatchReadResult {
-        guard enabled, result.unmet != nil, !failureScreenshotTaken else { return result }
+    /// A failed step's `--screenshot-on-fail` capture, once per batch and pressing nothing: masked as a screenshot step masks; nil, with a warning, when none can be written.
+    func failureScreenshot() async -> String? {
+        guard !failureScreenshotTaken else { return nil }
         failureScreenshotTaken = true
-        var result = result
+        // The cached tree may be from before the error, and masks must sit where the fields are now.
+        invalidateTree()
         do {
             let step = try Screenshot.parse(["--device", device.rawValue, "--mask-secure"])
-            let shot = try await step.runInBatch(context: self, recover: false)
-            guard case .screenshot(let report) = shot.detail, let path = report.path else { return result }
+            try await watchdog.guardingTreeStart(on: route)
+            let shot = try await watchdog.guardingRead(of: device, extra: DeviceClaims.current.longestWait) { try await step.runInBatch(context: self, recover: false) }
+            guard case .screenshot(let report) = shot.detail, let path = report.path else { return nil }
             CommandScope.current.audit.noteFailureScreenshot()
-            result.screenshot = path
+            failureScreenshotKeptOneDay = report.keptOneDay
+            return path
         } catch {
             let reason = TerminalText.line(OffsiderCommand.message(for: error), cap: TerminalText.maxErrorCharacters)
             Console.current.notice(.warning("No failure screenshot: \(reason)", agent: "No failure screenshot was saved: \(reason)"))
+            return nil
         }
-        return result
     }
 }
 

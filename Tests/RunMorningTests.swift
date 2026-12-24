@@ -251,6 +251,76 @@ struct RunMorningTests {
         #expect(Self.events(fixture).first == RunManifestLine.deviceLeftEvent && Self.events(fixture).last == RunManifestLine.deviceBackEvent)
     }
 
+    static func hasMarker(_ fixture: RunFixture) -> Bool {
+        RunDeviceDropMarker.read(phone, in: fixture.runsDirectory) != nil
+    }
+
+    @Test("a command that works while the drop is still being written waits for it, so device_left always comes first")
+    func returnWaitsForDrop() throws {
+        let fixture = try RunFixture()
+        try Self.startRun(fixture)
+        let looked = DispatchSemaphore(value: 0)
+        let table = fixture.processes.processTable
+        var working = fixture.environment()
+        working.processes = ProcessTable { pid in
+            looked.signal()
+            return table.lookup(pid)
+        }
+        let (phone, failing, succeeding, commands) = (Self.phone, fixture.environment(), working, DispatchGroup())
+        try RunFolder(path: fixture.folder()).locked {
+            DispatchQueue.global().async(group: commands) { RunRegistry.noteDeviceLeft(phone, command: "tap", reason: "device_not_found", in: failing) }
+            let deadline = Date().addingTimeInterval(30)
+            while !Self.hasMarker(fixture), Date() < deadline { usleep(1_000) }
+            DispatchQueue.global().async(group: commands) { RunRegistry.noteDevicesBack([phone], command: "screenshot", in: succeeding) }
+            #expect(looked.wait(timeout: .now() + 30) == .success)
+            #expect(Self.hasMarker(fixture), "the return took the marker before the drop was written")
+        }
+        #expect(commands.wait(timeout: .now() + 30) == .success)
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent, RunManifestLine.deviceBackEvent])
+    }
+
+    @Test("a return whose run cannot be read or written stays owed, and the next command that works records it")
+    func failedReturnStaysOwed() throws {
+        let fixture = try RunFixture()
+        try Self.startRun(fixture)
+        RunRegistry.noteDeviceLeft(Self.phone, command: "tap", reason: "device_not_found", in: fixture.environment())
+        var unreadable = fixture.environment()
+        unreadable.runsDirectory = { throw CLIError(errorDescription: "The run records cannot be read.", reason: .runUnavailable) }
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: unreadable)
+        #expect(Self.hasMarker(fixture))
+
+        let manifest = RunFolder(path: fixture.folder()).file(RunFolder.manifestName)
+        chmod(manifest, 0o400)
+        Console.$current.withValue(ConsoleCapture().console(out: .agent, err: .agent)) { RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: fixture.environment()) }
+        chmod(manifest, 0o600)
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent])
+
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: fixture.environment())
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent, RunManifestLine.deviceBackEvent])
+        #expect(!Self.hasMarker(fixture))
+    }
+
+    @Test("a command from another session leaves the run's open drop alone while the run can record again, and clears it once it cannot")
+    func otherSessionKeepsDrop() throws {
+        let fixture = try RunFixture()
+        fixture.now = Self.start
+        try Self.startRun(fixture)
+        RunRegistry.noteDeviceLeft(Self.phone, command: "tap", reason: "device_not_found", in: fixture.environment())
+        fixture.processes.add(pid: 500, name: "node", parent: 1)
+        fixture.processes.add(pid: 700, name: "offsider", parent: 500)
+        let other = fixture.environment(selfPID: 700, parentPID: 500)
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: other)
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent] && Self.hasMarker(fixture))
+
+        fixture.processes.remove(pid: 100)
+        _ = try RunRegistry.endStale(in: other)
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: other)
+        #expect(Self.hasMarker(fixture), "a new session can still take the run over")
+        fixture.now += EndedRunMarker.keptFor
+        RunRegistry.noteDevicesBack([Self.phone], command: "tap", in: other)
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent] && !Self.hasMarker(fixture))
+    }
+
     @Test("a device the run does not name, nor its manifest, records nothing, so a mistyped id leaves no trace")
     func strangerRecordsNothing() throws {
         let fixture = try RunFixture()
@@ -323,9 +393,35 @@ struct RunMorningTests {
         #expect(fixture.manifest().last?.command == "screenshot")
     }
 
-    @Test("a device that is there but not ready, locked or still booting is no drop", arguments: [
+    /// `login` and `login --fill` wrap what stopped them, and `--json` wraps that again once its report is printed.
+    nonisolated static func stoppedLogin(_ cause: AndroidError, json: Bool = false) -> any Error {
+        let stopped = LoginFailure(report: .stopped(app: "com.example.app", key: "dev", identity: .filled, password: .notFilled), underlying: cause)
+        return json ? ReportedFailure(underlying: stopped, exitCode: stopped.exitCode) : stopped
+    }
+
+    nonisolated static func stoppedFill(_ cause: AndroidError) -> any Error {
+        LoginFillFailure(report: LoginFillReport(app: "com.example.app", key: "dev", target: .password, fields: []), underlying: cause)
+    }
+
+    nonisolated static let offline = AndroidError(.deviceOffline, "Emulator emulator-5554 is offline in adb.")
+
+    @Test("an emulator that goes offline while login types is a drop, and its next working command brings it back", arguments: [
+        stoppedLogin(offline), stoppedLogin(offline, json: true), stoppedFill(offline),
+    ])
+    func offlineMidLogin(_ failure: any Error) async throws {
+        let fixture = try RunFixture()
+        try Self.startRun(fixture, devices: [Self.emulator])
+        await Self.command(fixture, name: "login", device: Self.emulator) { throw failure }
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent])
+        #expect(fixture.manifest().last?.reason == "device_not_ready")
+        await Self.command(fixture, device: Self.emulator) {}
+        #expect(Self.events(fixture) == [RunManifestLine.deviceLeftEvent, RunManifestLine.deviceBackEvent])
+    }
+
+    @Test("a device that is there but not ready, locked or still booting is no drop, a login it stopped included", arguments: [
         CLIError(errorDescription: "Locked.", reason: .deviceLocked) as any Error,
         AndroidError(.stillBooting, "Emulator emulator-5554 is still booting."),
+        stoppedLogin(AndroidError(.stillBooting, "Emulator emulator-5554 is still booting.")),
     ])
     func notADrop(_ failure: any Error) async throws {
         let fixture = try RunFixture()

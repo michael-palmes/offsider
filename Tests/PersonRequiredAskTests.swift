@@ -50,9 +50,8 @@ struct PersonRequiredAskTests {
         #expect(error?.ask == "Can you run `offsider unlock-code set --device ZZ0000000001` in your own terminal?")
     }
 
-    @Test("an agent's capture with the password mask off asks for the capture in the person's terminal")
+    @Test("an agent's capture with the password mask off asks for the capture in the person's terminal", .ownConsent)
     func unmaskedCapture() {
-        UnmaskedConsent.confirmed = false
         let error = Unattended.$arguments.withValue({ ["screenshot", "--no-mask-secure", "--device", "emulator-5554"] }) {
             #expect(throws: CLIError.self) { try UnmaskedConsent.require(profile: .agent) }
         }
@@ -113,9 +112,8 @@ struct PersonRequiredAskTests {
         #expect(lines[1].args == ["--id", "ok"])
     }
 
-    @Test("unattended, a terminal-only refusal lands in the run's manifest and counts as a step for a person")
+    @Test("unattended, a terminal-only refusal lands in the run's manifest and counts as a step for a person", .ownConsent)
     func queuedInRun() async throws {
-        UnmaskedConsent.confirmed = false
         let fixture = try RunFixture()
         _ = try fixture.start()
         let queue = PersonStepQueue(environment: fixture.environment(), command: "unlock-code set", arguments: ["--device", "emulator-5554"])

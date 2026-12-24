@@ -326,7 +326,7 @@ struct OneMaskRuleTests {
         now: PolicyFixtures.now
     )
 
-    @Test("on a test device, an agent turning password masks off still needs a person")
+    @Test("on a test device, an agent turning password masks off still needs a person", .agentOutput, .ownConsent)
     func testDeviceKeepsPersonGate() throws {
         let command = try Screenshot.parse(["--no-mask-secure", "--device", PolicyFixtures.serial])
         let error = #expect(throws: CLIError.self) {

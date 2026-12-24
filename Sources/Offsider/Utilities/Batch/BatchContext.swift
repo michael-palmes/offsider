@@ -48,6 +48,8 @@ final class BatchContext {
     var misses = TapMissLedger()
     /// A step's `--screenshot-on-fail` captured, so no later step captures again.
     var failureScreenshotTaken = false
+    /// That capture went to the private `captures/` folder, which deletes files over a day old.
+    var failureScreenshotKeptOneDay = false
 
     init(
         backend: any DeviceBackend,

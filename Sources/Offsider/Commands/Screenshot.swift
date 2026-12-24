@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import OffsiderCore
+import Synchronization
 
 extension ScreenCompare.Outcome: ExpressibleByArgument {}
 
@@ -213,6 +214,7 @@ struct Screenshot: AsyncParsableCommand {
     ) async throws -> ScreenshotReport {
         var report = try await capture(request, on: route, masks: masks, plain: plain, recover: recover, tree: treeSource)
         report.captureSource = (route.backend as? any CaptureSourceReporting)?.captureSource(for: route.device)
+        report.unnamed = output == nil && report.path != nil
         return report
     }
 
@@ -368,11 +370,13 @@ struct Screenshot: AsyncParsableCommand {
         let rendered = try ScreenCapture.render(capture, request: request)
 
         var path: String?
+        var keptOneDay = false
         if output != nil || (compare == nil && token == nil) {
             let moved = output == nil ? try Self.unnamedFolder() : nil
             let target = try ScreenCapture.outputURL(path: output ?? moved, prefix: ScreenCapture.defaultPrefix(for: booted.id), deviceName: booted.name, format: request.format)
             let url = try ScreenCapture.write(try rendered.encoded(as: request.format), to: target)
             path = url.path
+            keptOneDay = moved != nil
             Self.saved(url.path, width: rendered.image.width, height: rendered.image.height)
             if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
@@ -394,6 +398,7 @@ struct Screenshot: AsyncParsableCommand {
         guard let compare, let baseline else {
             var report = rendered.report(path: path, format: request.format, capture: capture, masks: masked)
             report.runFile = runFile
+            report.keptOneDay = keptOneDay
             report.treeReadMs = treeReadMs
             report.captureMs = captureMs
             report.systemWindow = systemWindow
@@ -473,11 +478,13 @@ struct Screenshot: AsyncParsableCommand {
         token: EvidenceRecorder.Token?, recorder: EvidenceRecorder
     ) throws -> ScreenshotReport {
         var path: String?
+        var keptOneDay = false
         if output != nil || token == nil {
             let moved = output == nil ? try Self.unnamedFolder() : nil
             let target = try ScreenCapture.outputURL(path: output ?? moved, prefix: ScreenCapture.defaultPrefix(for: booted.id), deviceName: booted.name, format: .png)
             let url = try ScreenCapture.write(png, to: target)
             path = url.path
+            keptOneDay = moved != nil
             Self.saved(url.path, width: size.width, height: size.height)
             if moved != nil, Self.announcesSaved { Console.current.notice(Self.outsideCheckoutNotice(url.path)) }
         }
@@ -492,6 +499,7 @@ struct Screenshot: AsyncParsableCommand {
         }
         var report = ScreenshotReport(path: path, width: size.width, height: size.height, pixelsPerPoint: nil, region: nil, orientation: nil, upright: true, format: .png)
         report.runFile = runFile
+        report.keptOneDay = keptOneDay
         return report
     }
 
@@ -639,7 +647,16 @@ extension Screenshot {
 
 /// `--no-mask-secure` and `OFFSIDER_MASK_SECURE=0` show password fields, so for an agent a person confirms them first.
 enum UnmaskedConsent {
-    nonisolated(unsafe) static var confirmed = false
+    /// Whether a person confirmed; only `confirm` can say so.
+    final class Record: Sendable {
+        private let given = Mutex(false)
+        var isGiven: Bool { given.withLock { $0 } }
+        fileprivate func give() { given.withLock { $0 = true } }
+    }
+
+    /// One per process; a test binds its own, so a confirmation in one never opens the gate in another.
+    @TaskLocal static var record = Record()
+    static var confirmed: Bool { record.isGiven }
 
     static let managedOutcome = "Nothing was captured or read."
 
@@ -664,6 +681,6 @@ enum UnmaskedConsent {
         guard profile == .agent, !confirmed else { return }
         guard PersonPresence.terminal() else { throw CLIError.personRequired(refusal, ask: PersonPresence.terminalAsk()) }
         try await PersonPresence.confirm(reason: reason)
-        confirmed = true
+        record.give()
     }
 }

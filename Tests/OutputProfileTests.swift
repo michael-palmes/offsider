@@ -19,6 +19,21 @@ extension Trait where Self == OutputProfileTrait {
     static var agentOutput: Self { OutputProfileTrait(profile: .agent) }
 }
 
+/// Gives each test its own consent records, so a person's confirmation in one never opens a gate in another running beside it.
+struct OwnConsentTrait: TestTrait, SuiteTrait, TestScoping {
+    var isRecursive: Bool { true }
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        try await UnmaskedConsent.$record.withValue(UnmaskedConsent.Record()) {
+            try await AllowPathConsent.$record.withValue(AllowPathConsent.Record()) { try await function() }
+        }
+    }
+}
+
+extension Trait where Self == OwnConsentTrait {
+    static var ownConsent: Self { OwnConsentTrait() }
+}
+
 /// The values at `path` (`devices[].name`, `error.message`, `roots[].children[]**.label`) in a parsed JSON document; empty when the path names nothing.
 func untrustedValues(_ path: String, in object: Any) -> [Any] {
     var values: [Any] = [object]
@@ -134,37 +149,34 @@ struct OutputProfileTests {
 
     @Test("an agent's --raw-source and --no-redact are refused with no terminal, ask on one, and a person at a terminal is never asked")
     func unredactedGates() async throws {
-        UnmaskedConsent.confirmed = false
-        defer { UnmaskedConsent.confirmed = false }
         let gates: [(String, @Sendable (OutputProfile) async throws -> Void)] = [
             ("print the device's unredacted tree", { try await DescribeUI.confirmRawSource(profile: $0) }),
             ("print log messages unredacted", { try await Logs.confirmUnredacted(profile: $0) }),
         ]
         for (reason, gate) in gates {
-            UnmaskedConsent.confirmed = false
-            let nobody = FakePresence()
-            let refused = await #expect(throws: CLIError.self) {
-                try await PersonPresence.$terminal.withValue({ false }) {
-                    try await PersonPresence.$current.withValue(nobody) { try await gate(.agent) }
+            try await UnmaskedConsent.$record.withValue(UnmaskedConsent.Record()) {
+                let nobody = FakePresence()
+                let refused = await #expect(throws: CLIError.self) {
+                    try await PersonPresence.$terminal.withValue({ false }) {
+                        try await PersonPresence.$current.withValue(nobody) { try await gate(.agent) }
+                    }
                 }
-            }
-            #expect(refused?.reason == .personRequired)
-            #expect(nobody.reasons.isEmpty)
-            try await PersonPresence.$current.withValue(nobody) { try await gate(.person) }
-            #expect(nobody.reasons.isEmpty)
+                #expect(refused?.reason == .personRequired)
+                #expect(nobody.reasons.isEmpty)
+                try await PersonPresence.$current.withValue(nobody) { try await gate(.person) }
+                #expect(nobody.reasons.isEmpty)
 
-            let person = FakePresence()
-            try await PersonPresence.$terminal.withValue({ true }) {
-                try await PersonPresence.$current.withValue(person) { try await gate(.agent) }
+                let person = FakePresence()
+                try await PersonPresence.$terminal.withValue({ true }) {
+                    try await PersonPresence.$current.withValue(person) { try await gate(.agent) }
+                }
+                #expect(person.reasons == [reason])
             }
-            #expect(person.reasons == [reason])
         }
     }
 
-    @Test("OFFSIDER_MASK_SECURE=0 on a video needs a person for an agent; --unmasked and a person at a terminal are not asked")
+    @Test("OFFSIDER_MASK_SECURE=0 on a video needs a person for an agent; --unmasked and a person at a terminal are not asked", .ownConsent)
     func videoCheckOffNeedsPerson() async throws {
-        UnmaskedConsent.confirmed = false
-        defer { UnmaskedConsent.confirmed = false }
         let off = ["OFFSIDER_MASK_SECURE": "0"]
         let nobody = FakePresence()
         let plain = try VideoMaskOptions.parse([])
@@ -195,31 +207,49 @@ struct OutputProfileTests {
     }
 }
 
-@Suite("Unmasked capture consent", .serialized)
+@Suite("Unmasked capture consent", .ownConsent)
 struct UnmaskedConsentTests {
+    @Test("a person's confirmation opens the gate for the rest of its own process, and leaves every other record shut")
+    func confirmationStaysInItsRecord() async throws {
+        let person = FakePresence()
+        try await PersonPresence.$terminal.withValue({ true }) {
+            try await PersonPresence.$current.withValue(person) { try await UnmaskedConsent.confirm(command: "batch", profile: .agent) }
+        }
+        try UnmaskedConsent.require(profile: .agent)
+        let step = try Screenshot.parse(["--no-mask-secure", "--device", "emulator-5554"])
+        let plan = try OutputProfile.$override.withValue(.agent) { try step.maskPlan(environment: [:]) }
+        #expect(!plan.secure)
+
+        let beside = UnmaskedConsent.$record.withValue(UnmaskedConsent.Record()) {
+            #expect(throws: CLIError.self) { try UnmaskedConsent.require(profile: .agent) }
+        }
+        #expect(beside?.reason == .personRequired)
+        let unbound = await Task.detached { UnmaskedConsent.confirmed }.value
+        #expect(!unbound, "a test confirmed on the process's own record; give it .ownConsent")
+    }
+
     @Test("--unmasked on a video needs a person for an agent, refused without a terminal; a person at a terminal is not asked")
     func videoUnmaskedNeedsPerson() async throws {
-        defer { UnmaskedConsent.confirmed = false }
         for command in ["record-video", "stream-video"] {
-            UnmaskedConsent.confirmed = false
             let unmasked = try VideoMaskOptions.parse(["--unmasked"])
-            let nobody = FakePresence()
-            let refused = await #expect(throws: CLIError.self) {
-                try await PersonPresence.$terminal.withValue({ false }) {
-                    try await PersonPresence.$current.withValue(nobody) { try await unmasked.confirmUnmasked(command: command, profile: .agent) }
+            try await UnmaskedConsent.$record.withValue(UnmaskedConsent.Record()) {
+                let nobody = FakePresence()
+                let refused = await #expect(throws: CLIError.self) {
+                    try await PersonPresence.$terminal.withValue({ false }) {
+                        try await PersonPresence.$current.withValue(nobody) { try await unmasked.confirmUnmasked(command: command, profile: .agent) }
+                    }
                 }
-            }
-            #expect(refused?.reason == .personRequired)
-            #expect(refused?.failureMessage.hasPrefix("\(command) --unmasked can show password fields, so it needs a person") == true)
-            #expect(nobody.reasons.isEmpty)
+                #expect(refused?.reason == .personRequired)
+                #expect(refused?.failureMessage.hasPrefix("\(command) --unmasked can show password fields, so it needs a person") == true)
+                #expect(nobody.reasons.isEmpty)
 
-            let person = FakePresence()
-            try await PersonPresence.$terminal.withValue({ true }) {
-                try await PersonPresence.$current.withValue(person) { try await unmasked.confirmUnmasked(command: command, profile: .agent) }
+                let person = FakePresence()
+                try await PersonPresence.$terminal.withValue({ true }) {
+                    try await PersonPresence.$current.withValue(person) { try await unmasked.confirmUnmasked(command: command, profile: .agent) }
+                }
+                #expect(person.reasons == ["\(command) with password fields unmasked"])
             }
-            #expect(person.reasons == ["\(command) with password fields unmasked"])
 
-            UnmaskedConsent.confirmed = false
             let unasked = FakePresence()
             try await PersonPresence.$terminal.withValue({ false }) {
                 try await PersonPresence.$current.withValue(unasked) {
@@ -233,8 +263,6 @@ struct UnmaskedConsentTests {
 
     @Test("an agent's --no-mask-secure is refused without a terminal, asks a person on one, and a person at a terminal is never asked")
     func consent() async throws {
-        UnmaskedConsent.confirmed = false
-        defer { UnmaskedConsent.confirmed = false }
         let refused = #expect(throws: CLIError.self) { try UnmaskedConsent.require(profile: .agent) }
         #expect(refused?.reason == .personRequired)
         #expect(refused?.failureMessage.contains("Run it from your own terminal") == true)
@@ -263,16 +291,16 @@ struct UnmaskedConsentTests {
         #expect(person.reasons == ["screenshot with password fields unmasked"])
         try UnmaskedConsent.require(profile: .agent)
 
-        UnmaskedConsent.confirmed = false
         let unasked = FakePresence()
-        try await PersonPresence.$current.withValue(unasked) { try await UnmaskedConsent.confirm(command: "batch", profile: .person) }
-        try UnmaskedConsent.require(profile: .person)
+        try await UnmaskedConsent.$record.withValue(UnmaskedConsent.Record()) {
+            try await PersonPresence.$current.withValue(unasked) { try await UnmaskedConsent.confirm(command: "batch", profile: .person) }
+            try UnmaskedConsent.require(profile: .person)
+        }
         #expect(unasked.reasons.isEmpty)
     }
 
     @Test("for an agent, a screenshot step's --no-mask-secure and OFFSIDER_MASK_SECURE=0 are refused before any capture")
     func screenshotPlan() throws {
-        UnmaskedConsent.confirmed = false
         try OutputProfile.$override.withValue(.agent) {
             let unmasked = try Screenshot.parse(["--no-mask-secure", "--device", "emulator-5554"])
             #expect(throws: CLIError.self) { try unmasked.maskPlan() }
@@ -406,6 +434,15 @@ struct UntrustedSinkTests {
                 candidates: [FailureCandidate(id: "save", label: "Save", role: "button", frame: nil, onScreen: true, window: "Main", screen: "home")]
             )
             #expect(try expectUntrustedPathsResolve(ErrorReporter.envelopeLine(payload, command: "tap")).count == 5)
+        }
+    }
+
+    @Test("docs/commands.md names every path a run's JSON can list as untrusted, beside its command")
+    func runPathsAreDocumented() throws {
+        let page = try String(contentsOf: ErrorContractDocsTests.root.appendingPathComponent("docs/commands.md"), encoding: .utf8)
+        for (command, paths) in [("run stop --json", RunTimeline.untrustedPaths), ("run status --morning --json", RunMorning.untrustedPaths)] {
+            let row = try #require(page.split(separator: "\n").first { $0.hasPrefix("  - `\(command)`:") }, "no untrusted row for \(command)")
+            for path in paths { #expect(row.contains("`\(path)`"), "\(command) leaves out \(path)") }
         }
     }
 
