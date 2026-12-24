@@ -84,13 +84,64 @@ struct AndroidPromptOwnerTests {
         #expect(AndroidPromptOwner.parse("uid=\n").owner == nil)
     }
 
+    nonisolated static let dialogWindow = "59564c u0 \(controller)/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity"
+    nonisolated static let appWindow = "6b8047c u0 \(app)/\(app).MainActivity"
+
+    /// `dumpsys window visible-apps` cut to the lines the window script keeps: the dialog on top of the app, each with its laid-out frame, then `leashes` as `(window, animation type)`.
+    nonisolated static func windows(leashes: [(window: String, type: String)] = []) -> String {
+        func leash(_ window: String) -> [String] {
+            leashes.filter { $0.window == window }.map { "      mLeash=Surface(name=Surface(name=\($0.window.replacingOccurrences(of: " u0", with: "")))/@0x171cf05 - animation-leash of \($0.type))/@0xd66db5a mAnimationType=\($0.type)" }
+        }
+        return ([
+            "  Window #0 Window{\(dialogWindow)}:",
+            "    Frames: parent=[0,0][1080,2424] display=[0,0][1080,2424] frame=[28,757][1052,1745] last=[28,757][1052,1745] insetsChanged=false",
+        ] + leash(dialogWindow) + [
+            "  Window #1 Window{\(appWindow)}:",
+            "    Frames: parent=[0,0][1080,2424] display=[0,0][1080,2424] frame=[0,0][1080,2424] last=[0,0][1080,2424] insetsChanged=false",
+        ] + leash(appWindow)).joined(separator: "\n") + "\n"
+    }
+
+    @Test("a window animation on the dialog's window reads as a move, and the frame Android lays the dialog out at comes with it")
+    func windowMove() throws {
+        let owner = try #require(AndroidPromptOwner.parse(Self.windows(leashes: [(Self.dialogWindow, "window_animation")]) + Self.dump()).owner)
+        #expect(owner.windowMoving)
+        #expect(owner.windowFrame == UIFrame(x: 28, y: 757, width: 1024, height: 988))
+        #expect(owner.token == "122893975")
+    }
+
+    @Test("an insets animation on the dialog, or a window animation on the app beneath it, is no move of the dialog, whose frame is still its own")
+    func otherAnimationsAreNoMove() throws {
+        let owner = try #require(AndroidPromptOwner.parse(Self.windows(leashes: [(Self.dialogWindow, "insets_animation"), (Self.appWindow, "window_animation")]) + Self.dump()).owner)
+        #expect(!owner.windowMoving)
+        #expect(owner.windowFrame == UIFrame(x: 28, y: 757, width: 1024, height: 988))
+        #expect(try #require(AndroidPromptOwner.parse(Self.dump()).owner).windowFrame == nil)
+    }
+
+    @Test("a tree whose dialog sits off its laid-out frame is off its frame, as Android's tree holds a moved window where the move began; within rounding, or where the dump does not say, it is still, and an animation in flight wins")
+    func treeOffTheLaidOutFrame() throws {
+        let owner = try #require(AndroidPromptOwner.parse(Self.windows() + Self.dump()).owner)
+        let scale = 2.625
+        let held = UIFrame(x: 10.67, y: 441.14, width: 390.1, height: 376.38)
+        let rest = UIFrame(x: 10.67, y: 288.38, width: 390.1, height: 376.38)
+        #expect(owner.motion(root: rest, scale: scale) == .still)
+        #expect(owner.motion(root: UIFrame(x: 10.67, y: 289.5, width: 390.1, height: 300), scale: scale) == .still)
+        #expect(owner.motion(root: held, scale: scale) == .offFrame)
+        #expect(owner.motion(root: nil, scale: scale) == .still)
+        #expect(owner.motion(root: held, scale: nil) == .still)
+        #expect(AndroidPromptOwner(component: owner.component, token: owner.token).motion(root: held, scale: scale) == .still)
+        var animating = owner
+        animating.windowMoving = true
+        #expect(animating.motion(root: rest, scale: scale) == .animating)
+        #expect(animating.motion(root: held, scale: nil) == .animating)
+    }
+
     static func backend(top: String, owner: String, scope: AndroidAppScope?) async throws -> (AndroidBackend, FakeAdbServer) {
         // The fake answers every `dumpsys package` script with `dumpsys`, so the owner's dump goes there too.
         let server = AndroidDeviceStateTests.server(dumpsys: owner, devicesList: "R58M123ABC device usb:1-1 model:Pixel_9 transport_id:2\n") { command in
             if command == AndroidForeground.readScript {
                 return FakeAdbServer.shell(stdout: "top=  topResumedActivity=ActivityRecord{1a2b u0 \(top) t12}\nhome=com.example.launcher/.Home\n")
             }
-            if command == AndroidPromptOwner.ownerScript { return FakeAdbServer.shell(stdout: owner) }
+            if command.hasSuffix(AndroidPromptOwner.ownerScript) { return FakeAdbServer.shell(stdout: owner) }
             return FakeAdbServer.shell()
         }
         let backend = try AndroidBackendTests.backend(server)
@@ -209,5 +260,6 @@ struct AndroidPromptOwnerTests {
         let owners = server.services.filter { $0.hasSuffix(AndroidPromptOwner.ownerScript) }
         #expect(owners.count == 2, "\(server.services)")
         #expect(owners.filter { $0.contains("dumpsys package") }.count == 1)
+        #expect(owners.allSatisfy { $0.contains(AndroidPromptOwner.windowScript + "; ") })
     }
 }
