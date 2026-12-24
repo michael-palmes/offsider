@@ -249,8 +249,8 @@ public final class RunnerSessionManager {
     static let exitedLogLimit = 1024 * 1024
     /// A snapshot can hold the runner's main thread for seconds, so a slow ping means busy, not gone.
     static let reuseTimeout: TimeInterval = 5
-    /// How long a runner over the idle limit may take to finish its request; typing, the longest, is waited on for 60 s.
-    static let retireTimeout: TimeInterval = 65
+    /// How long a runner being replaced may take to finish a request; typing, the longest, is waited on for 60 s.
+    static let finishTimeout: TimeInterval = 65
     static let defaultIdleSeconds = 300
     static let maxIdleSeconds = 3600
     /// A runner session this old is restarted rather than reused.
@@ -346,12 +346,9 @@ public final class RunnerSessionManager {
         if record.state == .starting, !holdingLock { return nil }
         if now().timeIntervalSince(record.startedAt) >= Self.maxLifetime {
             log(.debug, "Restarting the Offsider runner on \(destination.udid): it has run for 12 hours")
-        } else if !isWithinIdleLimit(record) {
-            guard holdingLock else { return nil }
-            try await finishRequest(record, destination: destination, deviceName: deviceName)
         } else if record.version == RunnerClient.protocolVersion, record.buildKey == build.key {
             switch await client(for: record).probe(timeout: Self.reuseTimeout) {
-            case .answered(let ping) where ping.version == record.version && ping.buildKey == record.buildKey:
+            case .answered(let ping) where ping.version == record.version && ping.buildKey == record.buildKey && isWithinIdleLimit(record):
                 return keep(&record)
             case .busy:
                 log(.debug, "The Offsider runner on \(destination.udid) is busy; queueing behind it")
@@ -360,7 +357,8 @@ public final class RunnerSessionManager {
                 // A restart could not reach the runner either; the session is kept for when usbmuxd lists the device again.
                 if let failure = await usbmuxFailure(destination, deviceName: deviceName) { throw failure }
             case .answered:
-                break
+                guard holdingLock else { return nil }
+                await finishRequests(record)
             }
         }
         log(.debug, "Restarting the Offsider runner on \(destination.udid): its session is stale")
@@ -368,15 +366,14 @@ public final class RunnerSessionManager {
         return nil
     }
 
-    /// Tells a runner over the idle limit to stop after the request it is running, so replacing it cuts nothing short; one that outlasts the wait fails this command instead.
-    private func finishRequest(_ record: RunnerSessionRecord, destination: RunnerDestination, deviceName: String) async throws {
-        if let failure = await usbmuxFailure(destination, deviceName: deviceName) { throw failure }
-        log(.debug, "The Offsider runner on \(record.udid) stays up longer than this device now allows; replacing it once its request is done")
-        guard await client(for: record).stopInTurn(timeout: Self.retireTimeout) else {
-            throw IOSDeviceError(
-                .runnerUnavailable,
-                "The runner on \(record.udid) must be replaced, as it stays up longer than this device now allows, but it is still running an earlier request, so nothing was read or sent. It stops when that request ends: retry then, or run `offsider runner stop --device \(record.udid)`."
-            )
+    /// Tells a runner that just answered to stop, then waits until it no longer listens: another command's request can reach it in that moment, and `stop` would signal xcodebuild halfway through it.
+    private func finishRequests(_ record: RunnerSessionRecord) async {
+        let runner = client(for: record)
+        try? await runner.stop(timeout: Self.finishTimeout)
+        let deadline = Date().addingTimeInterval(Self.finishTimeout)
+        while processes.isRunning(record), Date() < deadline {
+            if case .unreachable = await runner.probe(timeout: Self.reuseTimeout) { return }
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 

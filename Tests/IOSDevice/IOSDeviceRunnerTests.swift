@@ -380,33 +380,24 @@ struct RunnerSessionTests {
         #expect(processes.launches.map { $0.environment["TEST_RUNNER_OFFSIDER_RUNNER_IDLE_SECONDS"] } == (replaced ? ["300"] : []))
     }
 
-    @Test("a busy runner over a phone in personal use's idle time is replaced once its request is done, or left to finish it when that outlasts the wait, whichever build started it", arguments: [(60, "key", true), (60, "older-key", true), (600, "key", false)])
-    func busyLongIdleRunner(requestSeconds: TimeInterval, buildKey: String, replaced: Bool) async throws {
+    @Test("replacing a runner that answered never signals it while a request that reached it just after `/stop` still runs")
+    func replacedRunnerFinishesRequest() async throws {
         let root = RunnerTestPaths.temporaryRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let store = RunnerSessionStore(root: root)
-        try store.write(Self.record(buildKey: buildKey, idleSeconds: 900))
+        try RunnerSessionStore(root: root).write(Self.record(idleSeconds: 900))
         let processes = FakeRunnerProcesses(alive: [4242])
-        let busy = FakeRunnerTransport()
-        busy.busyFor = requestSeconds
-        let fresh = FakeRunnerTransport()
-        let manager = RunnerSessionManager(
-            store: store, builder: FakeRunnerBuilder(), processes: processes, environment: [:],
-            developerDirectory: nil, transport: { _, port in port == 31337 ? busy : fresh }, log: { _, _ in }, usbmux: FakeUsbmuxListing.onUSB(Self.udid)
-        )
+        let transport = FakeRunnerTransport(buildKey: "key")
+        transport.pingsAfterStop = [nil, .timedOut, .timedOut]
+        var listeningWhenSignalled: Bool?
+        processes.onTerminate = { listeningWhenSignalled = !transport.stoppedListening }
 
-        if replaced {
-            let client = try await manager.connect(.device(udid: Self.udid), deviceName: "iPhone")
-            #expect(client.token != "old-token")
-            #expect(busy.busyFor == nil)
-            #expect(processes.launches.map { $0.environment["TEST_RUNNER_OFFSIDER_RUNNER_IDLE_SECONDS"] } == ["300"])
-        } else {
-            let error = await #expect(throws: IOSDeviceError.self) { try await manager.connect(.device(udid: Self.udid), deviceName: "iPhone") }
-            #expect(error?.kind == .runnerUnavailable)
-            #expect(busy.calls.contains { $0.path == "/stop" })
-            #expect(processes.terminations.isEmpty && processes.launches.isEmpty)
-            #expect(try store.read(udid: Self.udid)?.pid == 4242)
-        }
+        let client = try await Self.manager(root: root, processes: processes, transport: transport).connect(.device(udid: Self.udid), deviceName: "iPhone")
+
+        #expect(client.token != "old-token")
+        #expect(transport.pingsAfterStop.isEmpty)
+        #expect(listeningWhenSignalled == false)
+        #expect(processes.terminations == [4242])
+        #expect(processes.launches.count == 1)
     }
 
     @Test("a backend's runner is held to a phone in personal use's idle time unless its device is a test device", arguments: [(false, 300), (true, 3600)])
@@ -435,11 +426,11 @@ struct RunnerSessionTests {
         #expect(launch.environment["TEST_RUNNER_OFFSIDER_RUNNER_BUILD_KEY"] == "key")
     }
 
-    @Test("a runner that accepts the connection but is slow to answer is busy, so it is reused and never stopped")
-    func busyRunnerReused() async throws {
+    @Test("a runner that accepts the connection but is slow to answer is busy, so it is reused and never stopped, even over the idle limit", arguments: [300, 900, nil])
+    func busyRunnerReused(idleSeconds: Int?) async throws {
         let root = RunnerTestPaths.temporaryRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
-        try RunnerSessionStore(root: root).write(Self.record())
+        try RunnerSessionStore(root: root).write(Self.record(idleSeconds: idleSeconds))
         let processes = FakeRunnerProcesses(alive: [4242])
         let transport = FakeRunnerTransport()
         transport.pingTimesOut = true

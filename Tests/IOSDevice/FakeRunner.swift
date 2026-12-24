@@ -22,8 +22,11 @@ final class FakeRunnerTransport: RunnerTransport, @unchecked Sendable {
     var failure: (path: String, status: Int, code: String)?
     var refuseConnections = false
     var pingTimesOut = false
-    /// How long the request the runner is running still takes: one that waits less times out, one that waits longer is answered after it.
-    var busyFor: TimeInterval?
+    /// How each ping after `/stop` ends, a nil error answering it, before the stopped runner no longer listens.
+    var pingsAfterStop: [UsbmuxError?] = []
+    private var stoppedToken: String?
+    /// True once a stopped runner has refused a connection.
+    private(set) var stoppedListening = false
     /// The bundle id `/foreground` reports as active; nil reports none.
     var foregroundApp: String?
     /// The title `/foreground` reports for a system alert over the app.
@@ -65,10 +68,14 @@ final class FakeRunnerTransport: RunnerTransport, @unchecked Sendable {
             waits[path] = timeout
         }
         if timesOut == path { throw UsbmuxError.timedOut }
-        if let busyFor {
-            guard timeout > busyFor else { throw UsbmuxError.timedOut }
-            self.busyFor = nil
+        if stoppedToken == token {
+            guard path == "/ping", !pingsAfterStop.isEmpty else {
+                stoppedListening = true
+                throw UsbmuxError.result(3)
+            }
+            if let error = pingsAfterStop.removeFirst() { throw error }
         }
+        if path == "/stop" { stoppedToken = token }
         if let promptOverApp, object["app"] != nil, !["/foreground", "/alert", "/alert-tap"].contains(path) {
             return Self.response(409, ["ok": false, "error": ["code": "system_prompt", "message": promptOverApp]])
         }
@@ -224,6 +231,7 @@ final class FakeRunnerProcesses: RunnerProcessControlling, @unchecked Sendable {
     private let nextPID: Int32
     private let launchLog: Data?
     private let exitsOnLaunch: Bool
+    var onTerminate: (() -> Void)?
 
     init(alive: Set<Int32> = [], startTimes: [Int32: UInt64] = [:], nextPID: Int32 = 5151, launchLog: Data? = nil, exitsOnLaunch: Bool = false) {
         liveSet = alive
@@ -256,6 +264,7 @@ final class FakeRunnerProcesses: RunnerProcessControlling, @unchecked Sendable {
     }
 
     func terminate(_ pid: Int32, identity: RunnerProcessIdentity) {
+        onTerminate?()
         lock.withLock {
             terminated.append(pid)
             liveSet.remove(pid)
