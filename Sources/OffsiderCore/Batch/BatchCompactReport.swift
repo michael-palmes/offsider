@@ -31,7 +31,7 @@ public struct BatchCompactReport: Sendable {
             TerminalText.line(path, cap: TerminalText.maxErrorCharacters, keepsTab: false) + (keptOneDay ? " (kept 1 day)" : "")
         }
 
-        static let keptMember: (String, OrderedJSON) = ("kept", .string("1 day"))
+        static let keptFor = "1 day"
     }
 
     public init(steps: Int, records: [BatchStepRecord]) {
@@ -59,7 +59,7 @@ public struct BatchCompactReport: Sendable {
             if !unchanged.isEmpty { members.append(("unchanged", .array(unchanged.map(OrderedJSON.integer)))) }
         }
         if let saved { members.append(("path", .string(saved.path))) }
-        if saved?.keptOneDay == true { members.append(Saved.keptMember) }
+        if saved?.keptOneDay == true { members.append(("kept", .string(Saved.keptFor))) }
         return OrderedJSON.object(members).rendered(compact: true)
     }
 
@@ -105,7 +105,7 @@ public struct BatchCompactReport: Sendable {
                 ("dispatched", .string(dispatched.rawValue)),
             ]
             if let saved { members.append(("path", .string(saved.path))) }
-            if saved?.keptOneDay == true || (self.error.screenshot != nil && screenshotKeptOneDay) { members.append(Saved.keptMember) }
+            if saved?.keptOneDay == true || (self.error.screenshot != nil && screenshotKeptOneDay) { members.append(("kept", .string(Saved.keptFor))) }
             members.append(("error", .object(error)))
             return UntrustedPaths.marked(.object(members), UntrustedPaths.under("error", UntrustedPaths.errorFields)).rendered(compact: true)
         }
