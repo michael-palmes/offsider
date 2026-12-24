@@ -35,6 +35,7 @@ final class EvidenceRecorder {
         var button: String?
         var fields: [RunFieldOutcome]?
         var enrolled: Bool?
+        var recovered: String?
     }
 
     /// Nil records nothing.
@@ -260,7 +261,7 @@ final class EvidenceRecorder {
             time: entry.reservedAt ?? entry.start, ms: Int((now.timeIntervalSince(entry.start) * 1000).rounded()), exit: Int(exit), reason: reason,
             args: step == nil ? Self.recordedArguments(arguments, of: command) : nil,
             output: entry.output, diff: entry.diff, masked: entry.masked, skippedBeneath: entry.skippedBeneath, maskUnproven: entry.maskUnproven, changed: entry.changed, expect: entry.expect, entries: entry.entries, redacted: entry.redacted,
-            prompt: entry.prompt, button: entry.button, fields: entry.fields, ask: ask, enrolled: entry.enrolled
+            prompt: entry.prompt, button: entry.button, fields: entry.fields, ask: ask, enrolled: entry.enrolled, recovered: entry.recovered
         )
         do {
             try run.folder.append(manifestLine)
