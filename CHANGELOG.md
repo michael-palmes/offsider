@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-25
+
 ### Added
 
 - `describe-ui --find` with `--id`, `--label`, `--label-contains` or `--value` prints only the elements that match: role, id, label, value, frame and enabled, one line each, with `off screen` or what covers it; `--json` prints one short object. Masks and redaction hold, and no match exits 2 `selector_not_found` with the nearest elements.
@@ -1406,7 +1408,8 @@ First release of Offsider, forked from [AXe](https://github.com/cameroncooke/axe
 - Shortened HID broker socket names so they stay within the Unix socket path limit.
 - Builds now honour an explicit `OFFSIDER_VERSION` when generating the version string.
 
-[Unreleased]: https://github.com/michael-palmes/offsider/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/michael-palmes/offsider/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/michael-palmes/offsider/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/michael-palmes/offsider/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/michael-palmes/offsider/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/michael-palmes/offsider/compare/v0.16.0...v0.17.0

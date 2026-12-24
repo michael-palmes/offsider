@@ -1,4 +1,4 @@
-**As of version 0.19.0.**
+**As of version 0.20.0.**
 
 # Security policy
 
