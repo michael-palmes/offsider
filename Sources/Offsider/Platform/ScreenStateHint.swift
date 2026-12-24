@@ -58,15 +58,20 @@ enum ScreenStateHint {
     /// `sent` opens the message, as in `Launched com.example.app`, and `app` is what was started: another app in front over a lock screen still up, such as an alarm, fails too.
     @MainActor
     static func requireUsable(
-        after sent: String, app: String, ready: Bool?, on route: DeviceRouter.Route, records: UnlockRecords = .current, note: (String) -> Void = { writeNote($0) }
+        after sent: String, app: String, ready: Bool?, on route: DeviceRouter.Route, records: UnlockRecords = .current, note: (String) -> Void = { writeNote($0) },
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws {
         guard route.device.platform == .android, ready != true else { return }
         let serial = route.device.rawValue
-        let state = await screenState([route], store: records.store, ledger: records.ledger)
-        if let state, state.reading.isUsable {
-            guard let front = await appOverLock(state, started: app) else { return }
-            await DeviceActivityLedger.current.recordInput(on: route.device)
-            throw await overLock(front, after: sent, on: route, reading: state.reading, records: records)
+        var state = await screenState([route], store: records.store, ledger: records.ledger)
+        if let seen = state, seen.reading.isUsable {
+            guard seen.reading.coveredLock != .hidden else { return }
+            if let front = await appOverLock(seen, started: app) {
+                await DeviceActivityLedger.current.recordInput(on: route.device)
+                throw await overLock(front, after: sent, on: route, reading: seen.reading, records: records)
+            }
+            guard let back = try await lockComingBack(on: route, records: records, sleep: sleep) else { return }
+            state = back
         }
         guard state != nil || ready == false else {
             return note("Note: \(sent), but Offsider could not read whether the screen of \(serial) is on and unlocked. Run `offsider doctor --device \(serial)`.")
@@ -93,6 +98,21 @@ enum ScreenStateHint {
     ) async throws {
         try await requireUsable(after: sent, app: launch.app, ready: launch.screenReady, on: route, records: records, note: note)
         if let unfinished = launch.unfinished { throw unfinished }
+    }
+
+    static let coveredPolls = 6
+    static let coveredPoll: Duration = .milliseconds(250)
+
+    /// Android goes on calling the lock screen covered for a moment after an alarm over it gives way to the started app, which then looks like an app shown over the lock. Watches that settle: the lock screen once it is back, nil when it has gone or stays covered.
+    @MainActor
+    private static func lockComingBack(on route: DeviceRouter.Route, records: UnlockRecords, sleep: (Duration) async throws -> Void) async throws -> State? {
+        for _ in 1...coveredPolls {
+            try await sleep(coveredPoll)
+            guard let state = await screenState([route], store: records.store, ledger: records.ledger) else { continue }
+            guard state.reading.isUsable else { return state }
+            if state.reading.coveredLock == .hidden { return nil }
+        }
+        return nil
     }
 
     /// The app in front over a lock screen that is still up; nil when the lock screen has gone, the started app is in front, or the app in front cannot be read. A permission dialog is the started app's own question, so it is never put down to the lock.

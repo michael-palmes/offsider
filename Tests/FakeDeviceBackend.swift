@@ -61,6 +61,8 @@ class FakeDeviceBackend: DeviceBackend {
     var bootMarkerValue: String?
     /// What screen reads serve; on and unlocked unless a test sets otherwise.
     var awake = AwakeReading(screen: .on, lockScreen: .hidden)
+    /// Screen reads in order, each becoming `awake`; `awake` alone once they run out.
+    var nextAwakes: [AwakeReading] = []
     /// Runs as `openURL` records the link.
     var onOpenURL: (() -> Void)?
     /// Thrown by `openURL` once the link is recorded, as an `am start` that opened nothing would.
@@ -442,6 +444,7 @@ extension FakeDeviceBackend: AwakeControlling {
     func awakeState(on id: DeviceID) async throws -> AwakeReading {
         stateCalls.append("awake read")
         if let awakeError { throw awakeError }
+        if !nextAwakes.isEmpty { awake = nextAwakes.removeFirst() }
         return awake
     }
 

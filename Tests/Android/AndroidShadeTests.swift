@@ -264,6 +264,17 @@ struct AndroidShadeTests {
         #expect(!server.services.contains(Self.collapse))
     }
 
+    @Test("wake sends nothing under an alarm over the lock screen, which keeps the focus in the shade's own window")
+    func wakeUnderAlarm() async throws {
+        let covered = AndroidAwakeStateTests.state(showing: true).replacingOccurrences(of: "occluded=false", with: "occluded=true")
+        let (backend, server) = try Self.emulatorBackend(states: [covered], focus: [Self.shade])
+
+        let outcome = try await backend.wake(on: Self.emulator)
+
+        #expect(outcome.current.coveredLock == .secure && outcome.sent.isEmpty)
+        #expect(Self.sent(server).isEmpty)
+    }
+
     @Test("a shade that stays open after the collapse is an error naming the screenshot to check with")
     func wakeShadeStaysOpen() async throws {
         let (backend, server) = try Self.emulatorBackend(focus: [Self.shade])

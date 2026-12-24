@@ -220,7 +220,7 @@ struct RNOpen: AsyncParsableCommand, UnlocksBeforeStart {
             } catch let error as ExpoDevClientError {
                 throw CLIError(errorDescription: error.message, reason: .expoDevClientFailed)
             }
-            try await ScreenStateHint.requireUsable(after: sent, app: bundleID, ready: ready, on: route)
+            try await ScreenStateHint.requireUsable(after: sent, app: bundleID, ready: ready, on: route, sleep: clock.sleep)
             sends += 1
             lastSend = clock.now()
             firstSend = firstSend ?? Date()
@@ -359,7 +359,7 @@ struct RNOpen: AsyncParsableCommand, UnlocksBeforeStart {
                 introPending = (await (route.backend as? any ExpoDevMenuIntroReading)?.devMenuIntroPending(bundleID, on: device) ?? false, now)
             }
             if let introPending, introPending.pending, now - introPending.since < Self.introGrace, now + Self.poll.timeInterval < deadline { continue }
-            if waitID == nil { try await ScreenStateHint.requireUsable(after: sent, app: bundleID, ready: nil, on: route) }
+            if waitID == nil { try await ScreenStateHint.requireUsable(after: sent, app: bundleID, ready: nil, on: route, sleep: clock.sleep) }
             return Report(
                 bundleID: bundleID, url: url, host: host, port: port, sends: sends, launcherSeen: launcherSeen, waitID: waitID,
                 elapsedMs: Int(((now - start) * 1000).rounded()), bundleMs: Int(((now - lastSend) * 1000).rounded()), reverseRecorded: reverseRecorded, reverseSet: reverseSet

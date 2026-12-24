@@ -51,7 +51,8 @@ extension AndroidBackend: AwakeControlling {
     /// Wakes and unlocks as `wakeScreen` does; then, on an unlocked screen, closes System UI's notification shade or quick settings on an emulator or a test device.
     public func wake(on id: DeviceID) async throws -> WakeOutcome {
         let outcome = try await wakeScreen(on: id)
-        guard outcome.current.isUsable, try await closeShade(on: id.rawValue, settling: !outcome.sent.isEmpty) else { return outcome }
+        // A lock screen beneath an alarm keeps the focus in the shade's own window, with no shade open.
+        guard outcome.current.isUsable, outcome.current.coveredLock == .hidden, try await closeShade(on: id.rawValue, settling: !outcome.sent.isEmpty) else { return outcome }
         return WakeOutcome(previous: outcome.previous, current: outcome.current, sent: outcome.sent + [WakeOutcome.shadeCollapse])
     }
 

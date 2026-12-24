@@ -22,15 +22,17 @@ struct LaunchBehindLockScreenTests {
         AwakeReading(screen: screen, lockScreen: lockScreen, credential: credential, maker: "motorola")
     }
 
-    static func check(_ backend: FakeDeviceBackend, ready: Bool?, device: DeviceID = phone, store: MemoryUnlockCodeStore = MemoryUnlockCodeStore(), ledger: UnlockAttemptLedger) async -> (error: CLIError?, notes: [String]) {
+    static func check(_ backend: FakeDeviceBackend, ready: Bool?, device: DeviceID = phone, store: MemoryUnlockCodeStore = MemoryUnlockCodeStore(), ledger: UnlockAttemptLedger) async -> (error: CLIError?, notes: [String], waits: Int) {
         var notes: [String] = []
+        var waits = 0
         do {
             try await ScreenStateHint.requireUsable(
-                after: "Launched com.example.app", app: "com.example.app", ready: ready, on: DeviceRouter.Route(backend: backend, device: device), records: UnlockRecords(store: store, ledger: ledger)
-            ) { notes.append($0) }
-            return (nil, notes)
+                after: "Launched com.example.app", app: "com.example.app", ready: ready, on: DeviceRouter.Route(backend: backend, device: device), records: UnlockRecords(store: store, ledger: ledger),
+                note: { notes.append($0) }, sleep: { _ in waits += 1 }
+            )
+            return (nil, notes, waits)
         } catch {
-            return (error as? CLIError, notes)
+            return (error as? CLIError, notes, waits)
         }
     }
 
@@ -96,6 +98,35 @@ struct LaunchBehindLockScreenTests {
             #expect(await Self.check(backend, ready: false, ledger: ledger).error == nil)
             backend.foregroundError = CLIError(errorDescription: "no resumed activity line")
             #expect(await Self.check(backend, ready: false, ledger: ledger).error == nil)
+        }
+    }
+
+    @Test("the started app in front of a lock screen Android still calls covered, as just after an alarm gives way, is device_locked once the lock is back, and passes when the lock goes", arguments: [1, 3])
+    func lockBackAfterAlarm(_ stale: Int) async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            for (settled, says) in [(Self.reading(.swipe, "none"), "is showing its lock screen"), (Self.reading(.secure, "pin"), "is showing its PIN lock screen"), (Self.reading(.hidden, "pin"), nil)] as [(AwakeReading, String?)] {
+                let backend = WakeCommandTests.backend()
+                backend.nextAwakes = Array(repeating: Self.covered(says == nil ? .secure : settled.lockScreen, settled.credential ?? "none"), count: stale) + [settled]
+                backend.foregrounds = [Self.front("com.example.app/com.example.app.MainActivity")]
+                let (error, _, waits) = await Self.check(backend, ready: false, ledger: ledger)
+                #expect(error?.reason == (says == nil ? nil : .deviceLocked))
+                if let says { #expect(error?.userFacingDescription.contains(says) == true) }
+                #expect(waits == stale)
+            }
+        }
+    }
+
+    @Test("an alarm in front fails with no wait, and an app that stays over the lock screen is watched for 1.5 s, then passes")
+    func coveredWaits() async throws {
+        try await WakeCommandTests.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            for (activity, waits) in [(Self.clock, 0), ("com.example.app/com.example.app.CallActivity", 6)] {
+                let backend = WakeCommandTests.backend(Self.covered(.secure, "pin"))
+                backend.foregrounds = [Self.front(activity)]
+                let result = await Self.check(backend, ready: false, ledger: ledger)
+                #expect(result.waits == waits)
+                #expect((result.error == nil) == (waits > 0))
+            }
+            #expect(ScreenStateHint.coveredPoll * ScreenStateHint.coveredPolls == .milliseconds(1500))
         }
     }
 

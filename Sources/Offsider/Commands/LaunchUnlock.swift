@@ -29,7 +29,7 @@ struct LaunchUnlockOption: ParsableArguments {
         )
     }
 
-    /// Unlocks the screen, or fails as `wake --unlock` does with nothing started; sends nothing to one already on and unlocked. `then` is what the command does next.
+    /// Unlocks the screen, or fails as `wake --unlock` does with nothing started; sends nothing to one already on and unlocked, bar closing an open notification shade. `then` is what the command does next.
     @MainActor
     func unlockFirst(
         _ command: String, _ booted: BootedDevice, on route: DeviceRouter.Route, then doing: String, records: UnlockRecords = .current,
