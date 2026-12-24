@@ -29,7 +29,7 @@ Each command reads the policy once, so a profile installed or removed takes effe
 | `allowRunnerRegistration` | boolean | `false` refuses `runner build --register-device`, and every runner build drops `-allowProvisioningUpdates`, so Xcode creates no App ID, profile or device record: the build signs only with profiles already on the Mac. |
 | `allowedTeamIDs` | array of strings | Only these Apple teams (any case) may sign the runner: `devices add` offers and accepts no other, and a build for another team, from the allowance or `OFFSIDER_IOS_TEAM_ID`, is refused. An empty array allows none. |
 | `requirePinnedApps` | boolean | `true` limits each phone to named apps: `devices add` offers no "Any app" or "Any app and all logs" and refuses a test device, and an allowance that names no app is refused until a person adds it again with one. |
-| `allowUnlockCodes` | boolean | `false` refuses `unlock-code set` and `wake --unlock`. `unlock-code status` and `remove` still run. |
+| `allowUnlockCodes` | boolean | `false` refuses `unlock-code set`, `wake --unlock` and `--unlock` on `app launch`, `app open` and `rn open`. `unlock-code status` and `remove` still run. |
 | `allowPhonePermissionChanges` | boolean | `false` refuses `permission grant`, `revoke` and `reset` on a phone, iPhone or iPad. `permission show`, and simulators and emulators, are untouched. |
 
 There is no separate switch for "no apps": force `allowedBundleIDs` to an empty array.

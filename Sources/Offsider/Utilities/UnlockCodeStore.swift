@@ -72,6 +72,14 @@ struct KeychainUnlockCodeStore: UnlockCodeStoring {
     }
 }
 
+/// The saved codes and their attempt records a lock check reads by default; a test binds its own, so none reaches the Keychain.
+struct UnlockRecords: @unchecked Sendable {
+    @TaskLocal static var current = UnlockRecords(store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger())
+
+    let store: any UnlockCodeStoring
+    let ledger: UnlockAttemptLedger
+}
+
 struct KeychainFailure: LocalizedError, UserFacingError, OffsiderFailure {
     let operation: String
     let device: String

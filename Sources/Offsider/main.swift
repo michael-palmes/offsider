@@ -91,7 +91,7 @@ struct OffsiderCommand: AsyncParsableCommand {
             // `Darwin.exit` from an interrupted command skips the scope's end; its record is written on the way out.
             atexit { CommandScope.current.audit.finishEarly() }
             await DeviceClaims.current.configure(
-                command: path,
+                command: LaunchUnlockOption.lockName(command, path: path),
                 waitOption: (command as? any LockingCommand)?.waitLock
             )
             let recorder = EvidenceRecorder.bound(to: path, arguments: Self.arguments(after: path, in: arguments), environment: .live())

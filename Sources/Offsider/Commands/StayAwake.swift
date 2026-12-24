@@ -107,7 +107,7 @@ struct StayAwakeCommand: AsyncParsableCommand {
         return (line(current, previous: previous, name: DeviceName.android(serial: device.rawValue, listed: booted.name, maker: current.maker)), person)
     }
 
-    /// `Motorola moto g (ZY22FAKE01): stay awake on while charging (was off)`, with the reason when it has no effect.
+    /// `Motorola moto g (ZY22FAKE01): stay awake on while charging, until `offsider stay-awake off` (was off)`, with the reason when it has no effect.
     static func line(_ reading: AwakeReading, previous: AwakeReading?, name: String) -> String {
         let on = !reading.stayAwake.isEmpty
         let was = previous.map { !$0.stayAwake.isEmpty } == !on ? "was \(on ? "off" : "on")" : nil
@@ -117,7 +117,8 @@ struct StayAwakeCommand: AsyncParsableCommand {
             return "\(name): stay awake off" + (notes.isEmpty ? "" : " (\(notes.joined(separator: ", ")))")
         }
         let everySource = reading.stayAwake.isSuperset(of: [.ac, .usb, .wireless])
-        let head = "\(name): stay awake on while charging\(everySource ? "" : " over \(reading.stayAwake.summary)")\(was.map { " (\($0))" } ?? "")"
+        let lasts = previous == nil ? "" : ", until `offsider stay-awake off`"
+        let head = "\(name): stay awake on while charging\(everySource ? "" : " over \(reading.stayAwake.summary)")\(lasts)\(was.map { " (\($0))" } ?? "")"
         if reading.timeoutCappedByPolicy {
             return "\(head), but a device policy limits the screen timeout, so Android ignores it"
         }

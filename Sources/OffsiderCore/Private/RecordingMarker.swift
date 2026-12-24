@@ -5,6 +5,13 @@ import Foundation
 public final class RecordingMarker: @unchecked Sendable {
     /// Commands that may type a secret; `record-video` refuses while one holds the device lock.
     public static let refusedHolderCommands: Set<String> = ["login", "wake", "type"]
+    /// Ends the name an app start holds the device under when its `--unlock` may type the saved code.
+    public static let unlockSuffix = " --unlock"
+
+    /// Whether the command holding a device may type a secret into it.
+    public static func mayType(_ command: String) -> Bool {
+        command.hasSuffix(unlockSuffix) || refusedHolderCommands.contains(command.split(separator: " ").first.map(String.init) ?? "")
+    }
 
     public let path: String
     private var descriptor: Int32

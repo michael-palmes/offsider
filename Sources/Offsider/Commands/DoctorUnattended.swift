@@ -221,6 +221,7 @@ extension Doctor {
             let wanted: Set<DoctorCheckID> = [.androidDeviceState, .androidDeviceScreen, .androidDeviceLock, .androidDeviceStayAwake, .androidDeviceAdbExpiry, .androidDeviceSystemUpdates]
             device.live = AndroidDoctorRules.deviceChecks(phone, hostBlocker: AndroidDoctorRules.hostBlocker(facts.host)).filter { wanted.contains($0.id) }
                 + (phone.flatMap(AndroidDoctorRules.battery).map { [$0] } ?? [])
+            device.uncodedLock = phone.flatMap { UnattendedFacts.UncodedLock($0) }
         case .ios:
             noteAudit(audit, target: (.ios, entry.key), audit: CommandScope.current.audit)
             let result = await IOSDeviceDoctorProbe(host: .cli(), allowance: entry).run(udid: entry.key)

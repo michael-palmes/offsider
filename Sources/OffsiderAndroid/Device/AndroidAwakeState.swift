@@ -8,6 +8,14 @@ enum AndroidAwakeState {
         + "dumpsys window policy | grep -E '^ +(showing|occluded|secure|simSecure)='; "
         + "dumpsys lock_settings | grep -m1 -E '^ +CredentialType:'; true"
 
+    /// Only the lines that say whether the screen is usable, both dumps in the background: a script starts them first and waits for them at `am start`, so they cost a launch next to nothing and stay out of its `TotalTime`. `occluded` is left out: it speaks of the app in front before the start, such as an alarm over the lock screen, which comes back once another app starts.
+    static let screenScript = "dumpsys power | grep -E '^  mWakefulness=|^ *Display Power: state=' & dumpsys window policy | grep -E '^ +showing=' &"
+
+    /// Whether the app about to start can be used, from `screenScript`'s lines anywhere in a script's output; nil when Android printed none.
+    static func screenReady(in output: String) -> Bool? {
+        parse(output)?.isUsable
+    }
+
     /// For `boot` and `doctor` only: whether the user has unlocked since boot, and the RAM the device sees.
     static let userStateScript = "; u=$(am get-current-user); echo user_state=$(am get-started-user-state ${u:-0}); echo ce_available=$(getprop sys.user.${u:-0}.ce_available)"
         + "; echo memtotal_kb=$(grep MemTotal /proc/meminfo)"
@@ -74,11 +82,12 @@ enum AndroidAwakeState {
         // Android 9 prints no CredentialType; the keyguard still says whether one is set.
         let named = values["CredentialType"].flatMap(credential)
         let secure = keyguardSecure ?? (simLocked == true ? true : named.map { $0 != "none" })
-        let lockScreen: LockScreen = showing && values["occluded"] != "true" ? (secure == true ? .secure : .swipe) : .hidden
+        let lock: LockScreen = showing ? (secure == true ? .secure : .swipe) : .hidden
+        let covered = values["occluded"] == "true"
         let powered = values["mIsPowered"] == "true"
         return AwakeReading(
             screen: screen,
-            lockScreen: lockScreen,
+            lockScreen: covered ? .hidden : lock,
             credential: named ?? (keyguardSecure == false ? "none" : nil),
             stayAwake: PowerSources(rawValue: values["mStayOnWhilePluggedInSetting"].flatMap { Int($0) } ?? 0),
             charging: powered ? PowerSources(rawValue: values["mPlugType"].flatMap { Int($0) } ?? 0) : [],
@@ -87,7 +96,8 @@ enum AndroidAwakeState {
             maker: values["maker"].flatMap { $0.isEmpty ? nil : $0 },
             userUnlocked: userUnlocked(state: values["user_state"], ceAvailable: values["ce_available"]),
             memTotalKB: values["memtotal_kb"].flatMap(kilobytes),
-            keyguardSecure: keyguardSecure
+            keyguardSecure: keyguardSecure,
+            coveredLock: covered ? lock : .hidden
         )
     }
 
