@@ -101,11 +101,15 @@ struct AndroidAwakeStateTests {
         #expect(!reading.isUsable)
     }
 
-    @Test("an app shown over the lock screen counts as hidden, and a lock screen with no credential is a swipe")
+    @Test("an app shown over the lock screen counts as hidden and names the lock screen beneath it, and a lock screen with no credential is a swipe")
     func parseOccludedAndSwipe() throws {
-        let occluded = Self.state(showing: true).replacingOccurrences(of: "occluded=false", with: "occluded=true")
-        #expect(AndroidAwakeState.parse(occluded)?.lockScreen == .hidden)
-        #expect(AndroidAwakeState.parse(Self.state(showing: true, secure: false))?.lockScreen == .swipe)
+        func occluded(_ state: String) -> AwakeReading? { AndroidAwakeState.parse(state.replacingOccurrences(of: "occluded=false", with: "occluded=true")) }
+        let alarm = try #require(occluded(Self.state(showing: true)))
+        #expect(alarm.lockScreen == .hidden && alarm.isUsable && alarm.coveredLock == .secure)
+        #expect(occluded(Self.state(showing: true, secure: false))?.coveredLock == .swipe)
+        #expect(occluded(Self.state(showing: false))?.coveredLock == .hidden)
+        let swipe = try #require(AndroidAwakeState.parse(Self.state(showing: true, secure: false)))
+        #expect(swipe.lockScreen == .swipe && swipe.coveredLock == .hidden)
     }
 
     @Test("Android 11 names a password credential in mixed case, and a device policy cap is read")

@@ -72,11 +72,12 @@ enum AndroidAppPackage {
     /// The launcher's own intent and flags, so a running app's task comes to the front as a tap on its icon brings it; no launcher stops nothing.
     static func launchScript(package: String, restart: Bool, extras: [AppLaunchInputs.Extra] = []) -> String {
         let extraWords = extras.map { " --es \(ExpoDevClient.shellQuote($0.key)) \(ExpoDevClient.shellQuote($0.value))" }.joined()
-        return preamble(ExpoDevClient.shellQuote(package), stop: false) + """
+        return AndroidAwakeState.screenScript + "\n" + preamble(ExpoDevClient.shellQuote(package), stop: false) + """
 
         c=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$p" 2>/dev/null | tail -n 1)
         case "$c" in "$p"/*) ;; *) echo '\(marker) no-launcher'; exit 0 ;; esac
         \(restart ? "am force-stop \"$p\"" : ":")
+        wait
         \(pidLine(before: true))
         am start -W -f 0x10200000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER\(extraWords) -n "$c"
         \(pidLine(before: false))
@@ -122,8 +123,9 @@ enum AndroidAppPackage {
         case "$c" in "$p"/*) ;; "No activity found"*) echo '\(marker) no-activity'; exit 0 ;; *\(resolverActivity)*) echo '\(marker) chooser'; exit 0 ;; esac
         am force-stop "$p"
         """ : ""
-        return preamble(ExpoDevClient.shellQuote(package), stop: false) + stop + """
+        return AndroidAwakeState.screenScript + "\n" + preamble(ExpoDevClient.shellQuote(package), stop: false) + stop + """
 
+        wait
         \(pidLine(before: true))
         am start -W -a android.intent.action.VIEW -d \(link) "$p"
         \(pidLine(before: false))

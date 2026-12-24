@@ -41,9 +41,10 @@ class TrackedInputSession: InputSession {
         return TrackedInputSession(base, backend: backend)
     }
 
-    /// Refuses, before anything is sent, an input that would land on a guarded control of the app in front.
+    /// Refuses, before anything is sent, an input that would land on a guarded control of the app in front, or a lock press only a person could undo.
     func requireUnguarded(_ event: InputEvent) async throws {
         guard let backend else { return }
+        try await UnattendedLock.check(event, backend: backend, device: device)
         try await AppGuard.check(event, backend: backend, device: device)
     }
 

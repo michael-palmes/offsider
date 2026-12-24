@@ -85,7 +85,7 @@
     },
     "allowUnlockCodes": {
       "title": "Allow saved unlock codes",
-      "description": "False refuses unlock-code set and wake --unlock.",
+      "description": "False refuses unlock-code set, wake --unlock and --unlock on app launch, app open and rn open.",
       "type": "boolean"
     },
     "allowPhonePermissionChanges": {

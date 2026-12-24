@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import OffsiderCore
 
-struct RNOpen: AsyncParsableCommand {
+struct RNOpen: AsyncParsableCommand, UnlocksBeforeStart {
     static let configuration = CommandConfiguration(
         commandName: "open",
         abstract: "Load an Expo dev client's bundle from Metro on this Mac and wait until the app is up.",
@@ -18,7 +18,12 @@ struct RNOpen: AsyncParsableCommand {
         as this user (else exit 7, metro_port_not_allowed, or 9), and session stop removes it. \
         Exits 9 (metro_not_running) when Metro does not answer on 127.0.0.1, also when it answers only on ::1, 1 (rn_load_failed) \
         when the app shows a load error, 1 (app_crashed) when its process stops, naming the iOS crash report or \
-        the Android exception class or signal, and 5 at --timeout. It stops early with exit 5 when a screen \
+        the Android exception class or signal, and 5 at --timeout. On Android it exits 7 (device_locked) once the link is \
+        sent when a lock screen, a screen saver or a dark screen is in front, naming the step that clears it; on a phone \
+        not unlocked since it started up nothing opens, and it exits the same way. --unlock clears the screen first, as \
+        `offsider wake --unlock` does and with its refusals: it types the PIN or password saved with `offsider unlock-code \
+        set` once, on an emulator or a test device only, and sends no link when the lock screen stays up. \
+        It stops early with exit 5 when a screen \
         without --wait-id has been still for 15 s (naming the screen; one that keeps changing by itself, such as an \
         intro carousel, is watched until --timeout) or Expo's dev menu intro shows, 1 (person_required) \
         when a system prompt covers the app on an iOS simulator (it never answers one), and with the read's own \
@@ -55,6 +60,9 @@ struct RNOpen: AsyncParsableCommand {
 
     @Flag(help: "Stop the app before sending the link, so it opens fresh.")
     var restart = false
+
+    @OptionGroup
+    var unlockOption: LaunchUnlockOption
 
     @Flag(name: .customLong("json"), help: "Print one JSON object to stdout; human text goes to stderr.")
     var json = false
@@ -105,6 +113,7 @@ struct RNOpen: AsyncParsableCommand {
         guard timeout.isFinite, (10...900).contains(timeout) else {
             throw ValidationError("--timeout must be from 10 to 900 seconds; got \(timeout).")
         }
+        try unlockOption.validate(for: deviceOption.id)
     }
 
     @MainActor
@@ -139,6 +148,7 @@ struct RNOpen: AsyncParsableCommand {
             throw CLIError(errorDescription: "rn open works on iOS simulators and Android devices; \(device.rawValue) is a physical iPhone or iPad. Open the app's dev client link there yourself.", reason: .notSupported)
         }
         if let allowance = route.allowance { try gate.requireApp(bundleID, on: allowance) }
+        try unlockOption.authorise(on: route, gate: gate)
         do {
             return try await load(opener, on: route, metro: metro, clock: clock, watchdog: watchdog)
         } catch {
@@ -168,6 +178,9 @@ struct RNOpen: AsyncParsableCommand {
         (route.backend as? any AppTargetSelecting)?.selectApp(bundleID, on: device)
         if let unreachable = await metro.unreachable(port: port) { throw unreachable }
         try await opener.prepare()
+        if unlockOption.unlock {
+            try await unlockOption.unlockFirst("rn open", try await route.backend.requireBootedDevice(device), on: route, then: "Loading \(bundleID) from Metro")
+        }
         let url: String
         let host: String
         let reverseSet: Bool
@@ -177,7 +190,7 @@ struct RNOpen: AsyncParsableCommand {
             if let scheme {
                 chosen = scheme
             } else {
-                chosen = try ExpoDevClient.singleScheme(try await opener.devClientSchemes(bundleID, on: device), appID: bundleID)
+                chosen = try await ScreenStateHint.starting("open \(bundleID)", on: route) { try ExpoDevClient.singleScheme(try await opener.devClientSchemes(bundleID, on: device), appID: bundleID) }
             }
             (host, reverseSet, reverseRecorded) = try await reachMetro(opener, route: route, metro: metro)
             url = ExpoDevClient.devClientURL(scheme: chosen, host: host, port: port)
@@ -185,6 +198,7 @@ struct RNOpen: AsyncParsableCommand {
             throw CLIError(errorDescription: error.message, reason: .expoDevClientFailed)
         }
 
+        let sent = "Sent \(bundleID) its dev client link"
         let start = clock.now()
         let deadline = start + timeout
         var sends = 0
@@ -200,11 +214,13 @@ struct RNOpen: AsyncParsableCommand {
         let liveness = route.backend as? any AppLivenessReading
         var watch = AppLivenessWatch()
         func send() async throws {
+            let ready: Bool?
             do {
-                try await opener.openURL(url, appID: bundleID, on: device)
+                ready = try await ScreenStateHint.starting("open \(bundleID)", on: route) { try await opener.openURL(url, appID: bundleID, on: device) }
             } catch let error as ExpoDevClientError {
                 throw CLIError(errorDescription: error.message, reason: .expoDevClientFailed)
             }
+            try await ScreenStateHint.requireUsable(after: sent, app: bundleID, ready: ready, on: route, sleep: clock.sleep)
             sends += 1
             lastSend = clock.now()
             firstSend = firstSend ?? Date()
@@ -343,6 +359,7 @@ struct RNOpen: AsyncParsableCommand {
                 introPending = (await (route.backend as? any ExpoDevMenuIntroReading)?.devMenuIntroPending(bundleID, on: device) ?? false, now)
             }
             if let introPending, introPending.pending, now - introPending.since < Self.introGrace, now + Self.poll.timeInterval < deadline { continue }
+            if waitID == nil { try await ScreenStateHint.requireUsable(after: sent, app: bundleID, ready: nil, on: route, sleep: clock.sleep) }
             return Report(
                 bundleID: bundleID, url: url, host: host, port: port, sends: sends, launcherSeen: launcherSeen, waitID: waitID,
                 elapsedMs: Int(((now - start) * 1000).rounded()), bundleMs: Int(((now - lastSend) * 1000).rounded()), reverseRecorded: reverseRecorded, reverseSet: reverseSet

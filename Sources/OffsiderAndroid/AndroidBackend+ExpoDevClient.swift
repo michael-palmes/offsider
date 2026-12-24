@@ -88,13 +88,19 @@ extension AndroidBackend: ExpoDevClientOpening {
         _ = try await requireClient().shell(ExpoDevClient.androidForceStopCommand(package: package), on: id.rawValue, label: "am force-stop")
     }
 
-    public func openURL(_ url: String, appID: String, on id: DeviceID) async throws {
+    /// Sends the link while the screen is read, and exits with `am start`'s own status.
+    nonisolated static func devClientScript(url: String, package: String) -> String {
+        "\(AndroidAwakeState.screenScript) \(ExpoDevClient.androidOpenCommand(url: url, package: package)); r=$?; wait; exit $r"
+    }
+
+    public func openURL(_ url: String, appID: String, on id: DeviceID) async throws -> Bool? {
         let package = try ExpoDevClient.validate(appID: appID)
         try await prepare()
-        let result = try await requireClient().shell(ExpoDevClient.androidOpenCommand(url: url, package: package), on: id.rawValue, timeout: .seconds(30), label: "am start")
+        let result = try await requireClient().shell(Self.devClientScript(url: url, package: package), on: id.rawValue, timeout: .seconds(30), label: "am start")
         guard result.status == 0, !result.stdoutText.contains("Error:") else {
             let line = (result.stdoutText + result.stderrText).split(whereSeparator: \.isNewline).first { $0.contains("Error") }.map(String.init) ?? "exit status \(result.status)"
             throw ExpoDevClientError(.writeFailed, "Could not open the dev client link in \(package) on \(id.rawValue): \(line)")
         }
+        return AndroidAwakeState.screenReady(in: result.stdoutText)
     }
 }
