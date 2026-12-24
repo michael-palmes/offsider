@@ -373,14 +373,67 @@ struct AndroidAppLifecycleTests {
         #expect(error?.message.contains("did not launch") == false)
     }
 
-    /// Runs the device script under /bin/sh with `resolve-activity` answering `resolved`, and logs each `am` call.
-    static func runOpenScript(resolved: String, restart: Bool) throws -> String {
-        let stubs = """
+    /// `AndroidAwakeState.screenScript`'s lines, as a start script prints them ahead of `am start`'s reply.
+    nonisolated static func screenLines(_ wakefulness: String = "Awake", display: String = "ON", showing: Bool = false, occluded: Bool = false) -> String {
+        "  mWakefulness=\(wakefulness)\nDisplay Power: state=\(display)\n      showing=\(showing)\n      occluded=\(occluded)\n"
+    }
+
+    @Test("launch and open say whether the screen could be used, read in the start's own shell call", arguments: [
+        (screenLines(), true), (screenLines(showing: true), false), (screenLines(showing: true, occluded: true), true),
+        (screenLines("Dreaming"), false), (screenLines("Asleep", display: "OFF"), false), (screenLines(display: "OFF"), false), ("", nil),
+    ] as [(String, Bool?)])
+    func startReadsTheScreen(lines: String, ready: Bool?) async throws {
+        let (backend, server) = try Self.setUp { _ in FakeAdbServer.shell(stdout: "\(lines)offsider: stopped\nStatus: ok\nLaunchState: COLD\nTotalTime: 412\n") }
+        #expect(try await backend.launchApp(Self.package, restart: true, on: Self.device).screenReady == ready)
+        #expect(try await backend.openLink("offsiderplayground://settings", in: Self.package, restart: false, on: Self.device).screenReady == ready)
+        let reads = Self.shellCommands(server).filter { $0.contains("dumpsys window policy") }
+        #expect(reads.count == 2 && reads.allSatisfy { $0.contains("am start -W") })
+    }
+
+    @Test("Status: timeout behind a lock screen is the screen's doing, so the start passes for the command to name the lock")
+    func timeoutBehindALockScreen() async throws {
+        let (backend, _) = try Self.setUp { _ in FakeAdbServer.shell(stdout: "\(Self.screenLines(showing: true))offsider: stopped\nStatus: timeout\nActivity: \(Self.package)/.MainActivity\n") }
+        #expect(try await backend.launchApp(Self.package, restart: false, on: Self.device).screenReady == false)
+        let (usable, _) = try Self.setUp { _ in FakeAdbServer.shell(stdout: "\(Self.screenLines())offsider: stopped\nStatus: timeout\n") }
+        await #expect(throws: AppLifecycleError.self) { _ = try await usable.launchApp(Self.package, restart: false, on: Self.device) }
+    }
+
+    @Test("the screen is read before am start in every start script, so the app's own start time never holds it", arguments: [true, false])
+    func screenReadBeforeStart(restart: Bool) throws {
+        let sandbox = try DeviceShellSandbox(dumps: ["power": AndroidDisplayPowerTests.powerDump, "window": AndroidDisplayPowerTests.windowPolicyDump])
+        let stubs = Self.stubs(resolved: "\(Self.package)/.MainActivity")
+        for script in [
+            AndroidAppPackage.launchScript(package: Self.package, restart: restart),
+            AndroidAppPackage.openScript(url: "offsiderplayground://settings", package: Self.package, restart: restart),
+        ] {
+            let output = try sandbox.run(stubs + "\n" + script)
+            let start = try #require(output.range(of: "am start"))
+            #expect(AndroidAwakeState.screenReady(in: String(output[..<start.lowerBound])) == false)
+        }
+    }
+
+    @Test("a dev client link reads the screen in its own call and keeps am start's exit status")
+    func devClientLinkReadsTheScreen() throws {
+        let sandbox = try DeviceShellSandbox(dumps: ["power": AndroidDisplayPowerTests.powerDump, "window": AndroidDisplayPowerTests.windowPolicyDump])
+        let script = AndroidBackend.devClientScript(url: "exp+playground://expo-development-client/?url=x", package: Self.package)
+        let output = try sandbox.run("am() { echo \"am $1\"; return 3; }\n(\(script))\necho status=$?")
+        #expect(output.contains("am start"))
+        #expect(output.contains("status=3"))
+        #expect(AndroidAwakeState.screenReady(in: output) == false)
+    }
+
+    static func stubs(resolved: String) -> String {
+        """
         pm() { echo package:/data/app/base.apk; }
         pidof() { echo 1234; }
         cmd() { echo "\(resolved)"; }
         am() { echo "am $1"; }
         """
+    }
+
+    /// Runs the device script under /bin/sh with `resolve-activity` answering `resolved`, and logs each `am` call.
+    static func runOpenScript(resolved: String, restart: Bool) throws -> String {
+        let stubs = stubs(resolved: resolved)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", stubs + "\n" + AndroidAppPackage.openScript(url: "offsider-nowhere://x", package: Self.package, restart: restart)]

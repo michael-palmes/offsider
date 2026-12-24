@@ -8,6 +8,14 @@ enum AndroidAwakeState {
         + "dumpsys window policy | grep -E '^ +(showing|occluded|secure|simSecure)='; "
         + "dumpsys lock_settings | grep -m1 -E '^ +CredentialType:'; true"
 
+    /// Only the lines that say whether the screen is usable, both dumps in the background: a script starts them first and waits for them at `am start`, so they cost a launch next to nothing and stay out of its `TotalTime`.
+    static let screenScript = "dumpsys power | grep -E '^  mWakefulness=|^ *Display Power: state=' & dumpsys window policy | grep -E '^ +(showing|occluded)=' &"
+
+    /// Whether the app in front can be used, from `screenScript`'s lines anywhere in a script's output; nil when Android printed none.
+    static func screenReady(in output: String) -> Bool? {
+        parse(output)?.isUsable
+    }
+
     /// For `boot` and `doctor` only: whether the user has unlocked since boot, and the RAM the device sees.
     static let userStateScript = "; u=$(am get-current-user); echo user_state=$(am get-started-user-state ${u:-0}); echo ce_available=$(getprop sys.user.${u:-0}.ce_available)"
         + "; echo memtotal_kb=$(grep MemTotal /proc/meminfo)"

@@ -11,7 +11,9 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
         starts afresh (cold). --restart, or its other name --cold, stops it first, so the start is always cold. Android \
         starts its launcher activity with `am start -W`, and --json gives its TotalTime (milliseconds), WaitTime \
         (waitMilliseconds) and LaunchState; an iPhone or iPad uses `devicectl device process \
-        launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked. The start returns before \
+        launch`, a simulator `simctl launch`. A locked iPhone refuses with device_locked. An Android app started behind a \
+        lock screen, a screen saver or a dark screen is still started, but the command exits 7 with device_locked and \
+        the step that clears the screen. The start returns before \
         the first screen can be used: --wait-for <id> then waits, as `wait --id` does, until that element is on screen \
         and holds still, within --timeout (default 10 s), and exits 5 if it never does.
 
@@ -79,8 +81,9 @@ struct AppLaunchCommand: AsyncParsableCommand, AuditsAction {
             return try await AppLaunchSteering.launch(app, inputs: inputs, backend: backend, on: id)
         }
         await DeviceActivityLedger.current.recordInput(on: route.device)
-        let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let verb = cold ? "Restarted" : "Launched"
+        try await ScreenStateHint.requireUsable(after: "\(verb) \(app)", ready: launch.screenReady, on: route)
+        let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let text = json
             ? AppReport.launch(launch, action: "launch", ready: ready?.report, on: route.device)
             : AppTarget.launchLine(verb, launch, ready: ready?.line)

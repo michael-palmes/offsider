@@ -61,6 +61,8 @@ class FakeDeviceBackend: DeviceBackend {
     var bootMarkerValue: String?
     /// What screen reads serve; on and unlocked unless a test sets otherwise.
     var awake = AwakeReading(screen: .on, lockScreen: .hidden)
+    /// Thrown by `awakeState` when set, as a dump Offsider cannot read would.
+    var awakeError: (any Error)?
     /// What `wake` leaves when the screen was not usable; nil leaves `awake` as it was.
     var afterWake: AwakeReading?
     /// What typing a code leaves, and whether the code was typed at all.
@@ -426,6 +428,7 @@ extension FakeDeviceBackend: BootMarking {
 extension FakeDeviceBackend: AwakeControlling {
     func awakeState(on id: DeviceID) async throws -> AwakeReading {
         stateCalls.append("awake read")
+        if let awakeError { throw awakeError }
         return awake
     }
 
@@ -467,9 +470,10 @@ extension FakeDeviceBackend: ExpoDevClientOpening {
         if let metroHostError, !reversesSet.contains(port) { throw metroHostError }
         return metroHostAnswer
     }
-    func openURL(_ url: String, appID: String, on id: DeviceID) async throws {
+    func openURL(_ url: String, appID: String, on id: DeviceID) async throws -> Bool? {
         openedURLs.append(url)
         devClientCalls.append("open \(url)")
+        return id.platform == .android ? awake.isUsable : nil
     }
 
     func stopApp(_ appID: String, on id: DeviceID) async throws { devClientCalls.append("stop \(appID)") }

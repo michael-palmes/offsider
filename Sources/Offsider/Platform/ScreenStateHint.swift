@@ -41,9 +41,45 @@ enum ScreenStateHint {
 
     struct State {
         let route: DeviceRouter.Route
+        let name: String
         let reading: AwakeReading
         let fix: Fix
-        let sentence: String
+
+        var sentence: String { ScreenStateHint.sentence(name: name, reading: reading, fix: fix) }
+
+        /// A PIN, pattern or password with no saved code Offsider may type; a dark screen, a swipe and a screen saver are an agent's own `wake`.
+        var needsPerson: Bool {
+            reading.screen == .on && reading.lockScreen == .secure && (!fix.typesSavedCode || ManagedGate.refusal(.allowUnlockCodes) != nil)
+        }
+    }
+
+    /// After a command has sent an app's start to an Android device: `device_locked` when a lock screen, a screen saver or a dark screen is in front of it.
+    /// `ready` is what the start's own round trip read; anything but true reads the state once more, so a screen still clearing passes and the failure names what is there now.
+    /// `sent` opens the message, as in `Launched com.example.app`.
+    @MainActor
+    static func requireUsable(
+        after sent: String, ready: Bool?, on route: DeviceRouter.Route, records: UnlockRecords = .current, note: (String) -> Void = { writeNote($0) }
+    ) async throws {
+        guard route.device.platform == .android, ready != true else { return }
+        let serial = route.device.rawValue
+        let state = await screenState([route], store: records.store, ledger: records.ledger)
+        if state?.reading.isUsable == true { return }
+        guard state != nil || ready == false else {
+            return note("Note: \(sent), but Offsider could not read whether the screen of \(serial) is on and unlocked. Run `offsider doctor --device \(serial)`.")
+        }
+        await DeviceActivityLedger.current.recordInput(on: route.device)
+        guard let state else {
+            let wake = "offsider wake --device \(serial)"
+            throw CLIError(
+                errorDescription: "\(sent), but the screen of \(serial) is off or locked, so input and screen reads do not reach the app. Run `\(wake)`, then retry.",
+                reason: .deviceLocked, hint: wake, asksPerson: false
+            )
+        }
+        ErrorReporter.noteDeviceName(state.name)
+        throw CLIError(
+            errorDescription: "\(sent), but \(sentence(name: state.name, reading: state.reading, fix: state.fix, opening: false))",
+            reason: .deviceLocked, hint: state.fix.hint, asksPerson: state.needsPerson
+        )
     }
 
     /// The reading, the device named as `wake` names it (one listing when the command read none) and the step that clears the screen.
@@ -64,7 +100,7 @@ enum ScreenStateHint {
         if case .androidSerial = DeviceIDClassifier.classify(serial) { key = listed == serial ? nil : listed }
         let name = DeviceName.android(serial: serial, listed: listed, maker: reading.maker)
         let step = fix(serial: serial, reading: reading, codeKey: key, store: store, ledger: ledger)
-        return State(route: route, reading: reading, fix: step, sentence: sentence(name: name, reading: reading, fix: step))
+        return State(route: route, name: name, reading: reading, fix: step)
     }
 
     /// What clears the screen, and the command a hint names.
@@ -88,13 +124,14 @@ enum ScreenStateHint {
         return Fix(text: report.unlockHint(deviceID: serial, codeKey: key), hint: hint, typesSavedCode: report.typesSavedCode)
     }
 
-    static func sentence(name: String, reading: AwakeReading, fix: Fix) -> String {
+    /// `opening` is false where the sentence carries on from another clause.
+    static func sentence(name: String, reading: AwakeReading, fix: Fix, opening: Bool = true) -> String {
         let state: String
         switch (reading.screen, reading.lockScreen) {
         case (.on, .secure): state = "\(name) is showing its \(reading.credentialName) lock screen"
         case (.on, _): state = "\(name) is showing its lock screen"
         case (.dreaming, _): state = "\(name) is showing a screen saver"
-        case (.off, _), (.dozing, _): state = "The screen of \(name) is off"
+        case (.off, _), (.dozing, _): state = "\(opening ? "The" : "the") screen of \(name) is off"
         }
         return "\(state), so input and screen reads do not reach the app. \(fix.text)"
     }

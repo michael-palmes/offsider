@@ -89,6 +89,27 @@ public struct UnattendedFacts: Equatable, Sendable {
         case unknown
     }
 
+    /// A phone's PIN, pattern or password with no code saved, so once it locks only a person opens it again.
+    public struct UncodedLock: Equatable, Sendable {
+        /// `PIN`, `password`, `pattern`, or all three when Android does not say.
+        public var name: String
+        /// False for a pattern, which `unlock-code` never takes.
+        public var takesCode: Bool
+        public var stayAwakeOn: Bool
+
+        public init(name: String, takesCode: Bool, stayAwakeOn: Bool) {
+            self.name = name
+            self.takesCode = takesCode
+            self.stayAwakeOn = stayAwakeOn
+        }
+
+        /// Nil without a lock, with a code saved, or when the Keychain could not say, which the lock check reports itself.
+        public init?(_ facts: AndroidDeviceFacts) {
+            guard let reading = facts.awake, reading.hasCredential, let code = facts.unlockCode, !code.saved, code.unreadable == nil else { return nil }
+            self.init(name: reading.credentialName, takesCode: reading.credential != "pattern", stayAwakeOn: !reading.stayAwake.isEmpty)
+        }
+    }
+
     /// One allowed physical device, with what its own probe read when it is connected.
     public struct Device: Equatable, Sendable {
         public var name: String
@@ -103,10 +124,12 @@ public struct UnattendedFacts: Equatable, Sendable {
         public var profileExpiry: Date?
         /// Checks the device's own probe gave, such as its lock and stay awake.
         public var live: [DoctorCheckResult]
+        /// An Android phone's lock that Offsider holds no code for.
+        public var uncodedLock: UncodedLock?
 
         public init(
             name: String, key: String, platform: DevicePlatform, testDevice: Bool, expires: Date?, refusal: String? = nil, link: Link, profileExpiry: Date? = nil,
-            live: [DoctorCheckResult] = []
+            live: [DoctorCheckResult] = [], uncodedLock: UncodedLock? = nil
         ) {
             self.name = name
             self.key = key
@@ -117,6 +140,7 @@ public struct UnattendedFacts: Equatable, Sendable {
             self.link = link
             self.profileExpiry = profileExpiry
             self.live = live
+            self.uncodedLock = uncodedLock
         }
     }
 
@@ -381,11 +405,18 @@ public enum UnattendedRules {
         if let profile = device.profileExpiry, profile < end {
             add(.unattendedDevice, .fail, "\(name): the runner's provisioning profile \(profile <= now ? "expired" : "expires") \(ProcessStamp.timestamp(profile)), inside the \(window) window", nil, "offsider runner build --device \(device.key)")
         }
+        if let lock = device.uncodedLock {
+            add(
+                .unattendedDevice, .warn, "\(name): has a \(lock.name) and no saved code, so if it sleeps or locks a person must unlock it",
+                lock.stayAwakeOn ? "Leave stay awake on until the run ends." : "Run `offsider stay-awake on --device \(device.key)`.",
+                lock.takesCode ? UnlockCodeScreen.setCommand(device.key) : nil
+            )
+        }
         for check in device.live where check.status != .pass && check.status != .skip {
             add(check.id, check.status, "\(name): \(check.detail)", check.hint, nil)
         }
         if device.expires.map({ $0 >= end }) ?? true, device.link == .usb, device.testDevice, device.profileExpiry.map({ $0 >= end }) ?? true,
-           !device.live.contains(where: { $0.status == .fail || $0.status == .warn }) {
+           device.uncodedLock == nil, !device.live.contains(where: { $0.status == .fail || $0.status == .warn }) {
             add(.unattendedDevice, .pass, "\(name): wired, a test device, allowed past the window", nil, nil)
         }
     }

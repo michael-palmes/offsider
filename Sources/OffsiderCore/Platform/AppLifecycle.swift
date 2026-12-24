@@ -80,8 +80,13 @@ public struct AppLaunch: Equatable, Sendable {
     public var pid: Int?
     /// For a link: true once the platform showed the named app took it; nil when it only says the link was delivered, as on an iPhone or iPad.
     public var linkHandled: Bool?
+    /// Android: whether the screen was on with no lock screen over the app as the start was sent; nil when it was not read, as on iOS, or could not be.
+    public var screenReady: Bool?
 
-    public init(app: String, start: AppStart?, restarted: Bool, milliseconds: Int? = nil, waitMilliseconds: Int? = nil, launchState: String? = nil, pid: Int? = nil, linkHandled: Bool? = nil) {
+    public init(
+        app: String, start: AppStart?, restarted: Bool, milliseconds: Int? = nil, waitMilliseconds: Int? = nil, launchState: String? = nil, pid: Int? = nil,
+        linkHandled: Bool? = nil, screenReady: Bool? = nil
+    ) {
         self.app = app
         self.start = start
         self.restarted = restarted
@@ -90,6 +95,7 @@ public struct AppLaunch: Equatable, Sendable {
         self.launchState = launchState
         self.pid = pid
         self.linkHandled = linkHandled
+        self.screenReady = screenReady
     }
 }
 

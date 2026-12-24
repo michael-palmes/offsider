@@ -28,11 +28,12 @@ extension AndroidBackend: AppLaunchingWithInputs {
         if AndroidAppPackage.hasNoLauncher(output) {
             throw AppLifecycleError(.noLauncher, "\(package) on \(id.rawValue) has no launcher activity, so it cannot be launched by itself. Open it with `offsider app open <link> --app \(package)`.")
         }
-        let reply = try requireStarted(AndroidAppPackage.startReply(output), package: package, on: id, what: "launch")
+        let ready = AndroidAwakeState.screenReady(in: output)
+        let reply = try requireStarted(AndroidAppPackage.startReply(output), screenReady: ready, package: package, on: id, what: "launch")
         let started = AndroidAppPackage.start(in: output, launchState: reply.launchState, wasRunning: running, restarted: restart)
         return AppLaunch(
             app: package, start: started.start, restarted: restart, milliseconds: reply.totalTime, waitMilliseconds: reply.waitTime,
-            launchState: reply.launchState, pid: started.pid
+            launchState: reply.launchState, pid: started.pid, screenReady: ready
         )
     }
 
@@ -70,11 +71,12 @@ extension AndroidBackend: AppLaunchingWithInputs {
             if reply.landedOutside(package), let activity = reply.activity {
                 throw AppLifecycleError(.linkNotHandled, "Android opened the link in \(TerminalText.quoted(TerminalText.line(activity, cap: 200))), not \(package), on \(id.rawValue). Send a link only \(package) takes, such as its own scheme.")
             }
-            let started = try requireStarted(reply, package: package, on: id, what: "open the link in")
+            let ready = AndroidAwakeState.screenReady(in: output)
+            let started = try requireStarted(reply, screenReady: ready, package: package, on: id, what: "open the link in")
             let launch = AndroidAppPackage.start(in: output, launchState: started.launchState, wasRunning: running, restarted: restart)
             return AppLaunch(
                 app: package, start: launch.start, restarted: restart, milliseconds: started.totalTime,
-                launchState: started.launchState, pid: launch.pid, linkHandled: true
+                launchState: started.launchState, pid: launch.pid, linkHandled: true, screenReady: ready
             )
         } catch let error as AppLifecycleError {
             throw error.noting(stopped: restart && running, app: package)
@@ -96,7 +98,11 @@ extension AndroidBackend: AppLaunchingWithInputs {
         }
     }
 
-    private func requireStarted(_ reply: AndroidAppPackage.StartReply, package: String, on id: DeviceID, what: String) throws -> AndroidAppPackage.StartReply {
+    /// Behind a lock screen or a dark screen the app may never draw, so a wait that ran out there is the screen's doing and passes with `screenReady` false.
+    private func requireStarted(
+        _ reply: AndroidAppPackage.StartReply, screenReady: Bool?, package: String, on id: DeviceID, what: String
+    ) throws -> AndroidAppPackage.StartReply {
+        if reply.error == nil, reply.status == "timeout", screenReady == false { return reply }
         guard reply.error == nil, reply.status == "ok" else {
             if reply.error == nil, reply.status == "timeout" {
                 throw AppLifecycleError(.failed, "`am start` stopped waiting for \(package) on \(id.rawValue), so it may still be starting. Check with `offsider describe-ui --device \(id.rawValue)` before retrying.")

@@ -131,6 +131,7 @@ struct ManagedCeilingsTests {
             "Errors.swift",
             "Screenshot.swift", "Type.swift", "Credential.swift", "Login.swift", "UnlockCode.swift", "Wake.swift", "Permission.swift",
             "Runner.swift", "RunnerBuilder.swift", "RNOpen.swift", "AndroidBackend+MetroReverse.swift", "Doctor.swift",
+            "ScreenStateHint.swift", "UnattendedLock.swift",
         ])
     }
 

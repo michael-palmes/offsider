@@ -79,7 +79,7 @@ struct WakeCommandTests {
         let backend = Self.backend(reading)
 
         #expect(try await StayAwakeCommand.report(nil, json: false, booted: Self.booted, backend: backend) == "Motorola moto g (ZY22FAKE01): stay awake off (screen timeout 30 min)")
-        #expect(try await StayAwakeCommand.report(true, json: false, booted: Self.booted, backend: backend) == "Motorola moto g (ZY22FAKE01): stay awake on while charging (was off)")
+        #expect(try await StayAwakeCommand.report(true, json: false, booted: Self.booted, backend: backend) == "Motorola moto g (ZY22FAKE01): stay awake on while charging, until `offsider stay-awake off` (was off)")
         #expect(backend.stateCalls == ["awake read", "stay-awake true"])
     }
 

@@ -19,6 +19,8 @@ struct AppOpenCommand: AsyncParsableCommand {
         or that lands on a chooser or another app, exits 1 with link_not_handled. On an iPhone or iPad exit 0 means \
         only that the link was delivered, as iOS does not say more, so `wait` for the screen. --restart stops the app \
         first, for a cold-start link; Android checks the link first, so a link it knows no screen for stops nothing. \
+        On Android a link opened behind a lock screen, a screen saver or a dark screen is still sent, but the command \
+        exits 7 with device_locked and the step that clears the screen. \
         --wait-for <id> then waits, as `wait --id` does, until that element is on screen and holds still, within \
         --timeout (default 10 s), and exits 5 if it never does.
 
@@ -64,8 +66,9 @@ struct AppOpenCommand: AsyncParsableCommand {
             return try await backend.openLink(url, in: app, restart: restart, on: id)
         }
         await DeviceActivityLedger.current.recordInput(on: route.device)
-        let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let verb = Self.verb(launch)
+        try await ScreenStateHint.requireUsable(after: "\(verb) \(app)", ready: launch.screenReady, on: route)
+        let ready = try await readyOption.waitUntilReady(on: route, app: app)
         let text = json
             ? AppReport.launch(launch, action: "open", url: url, ready: ready?.report, on: route.device)
             : AppTarget.launchLine(verb, launch, ready: ready?.line)
