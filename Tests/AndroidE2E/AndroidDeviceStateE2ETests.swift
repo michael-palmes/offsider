@@ -67,6 +67,16 @@ struct AndroidDeviceStateE2ETests {
         throw AndroidE2EError(description: "No permission dialog for the playground showed within \(Int(timeout)) s: \(last)")
     }
 
+    /// Resets `services` and ends a dialog a failed test left unanswered, whose next request would cover the app in the next run; not through `alert`'s answers, as they may be what failed.
+    static func clearPrompts(resetting services: String) async {
+        if let shown = try? await AndroidE2E.offsider("alert show \(app) --json"), shown.exitCode == 0,
+           let report = try? JSONSerialization.jsonObject(with: Data(shown.stdout.utf8)) as? [String: Any],
+           let dialog = (report["prompt"] as? [String: Any])?["source"] as? String {
+            _ = try? await AndroidE2E.shell("am force-stop \(AndroidE2E.quote(dialog))")
+        }
+        _ = try? await AndroidE2E.offsider("permission reset \(services) \(app)")
+    }
+
     static func roles(_ report: [String: Any]) -> [String] {
         let prompt = report["prompt"] as? [String: Any]
         return (prompt?["buttons"] as? [[String: Any]] ?? []).compactMap { $0["role"] as? String }
@@ -76,7 +86,7 @@ struct AndroidDeviceStateE2ETests {
     func alertAnswersTheCameraDialog() async throws {
         try await AndroidE2E.ensurePlaygroundInstalled()
         try await AndroidE2E.run("permission reset camera \(Self.app)")
-        try await Self.restoring({ _ = try? await AndroidE2E.offsider("permission reset camera \(Self.app)") }) {
+        try await Self.restoring({ await Self.clearPrompts(resetting: "camera") }) {
             try await AndroidE2E.open("permission-state", waitingFor: "permission-state-request-camera")
             let none = try await AndroidE2E.offsider("alert show \(Self.app) --json")
             #expect(none.exitCode == 2, "\(none.stderr)")
@@ -121,7 +131,7 @@ struct AndroidDeviceStateE2ETests {
         // The one-time button came with Android 11.
         guard try await AndroidE2E.apiLevel() >= 30 else { return }
         try await AndroidE2E.run("permission reset camera \(Self.app)")
-        try await Self.restoring({ _ = try? await AndroidE2E.offsider("permission reset camera \(Self.app)") }) {
+        try await Self.restoring({ await Self.clearPrompts(resetting: "camera") }) {
             try await AndroidE2E.open("permission-state", waitingFor: "permission-state-request-camera")
             try await AndroidE2E.run("tap --id permission-state-request-camera")
             let shown = try await Self.waitForPrompt()
@@ -144,7 +154,7 @@ struct AndroidDeviceStateE2ETests {
         // POST_NOTIFICATIONS is a runtime permission only from Android 13 (API 33).
         guard try await AndroidE2E.apiLevel() >= 33 else { return }
         try await AndroidE2E.run("permission reset camera notifications \(Self.app)")
-        try await Self.restoring({ _ = try? await AndroidE2E.offsider("permission reset camera notifications \(Self.app)") }) {
+        try await Self.restoring({ await Self.clearPrompts(resetting: "camera notifications") }) {
             try await AndroidE2E.open("permission-state", waitingFor: "permission-state-request-both")
             try await AndroidE2E.run("tap --id permission-state-request-both")
             _ = try await Self.waitForPrompt()
