@@ -99,6 +99,8 @@ extension BatchContext {
     func failureScreenshot() async -> String? {
         guard !failureScreenshotTaken else { return nil }
         failureScreenshotTaken = true
+        // The cached tree may be from before the error, and masks must sit where the fields are now.
+        invalidateTree()
         do {
             let step = try Screenshot.parse(["--device", device.rawValue, "--mask-secure"])
             try await watchdog.guardingTreeStart(on: route)

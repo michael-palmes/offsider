@@ -224,14 +224,15 @@ struct BatchCompactTests {
         #expect((lines.dropFirst().first??["error"] as? [String: Any])?["screenshot"] == nil)
     }
 
-    /// A device whose next `failing` tree reads throw; one that is `lost` captures nothing either.
+    /// A device whose tree read throws once, after `answered` reads; one that is `lost` answers none.
     private final class FailingReads: FakeDeviceBackend {
-        var failing = 1
+        var answered = 0
         var lost = false
+        private var reads = 0
 
         override func accessibilityTree(for id: DeviceID, point: UIPoint?) async throws -> UITree {
-            guard failing == 0, !lost else {
-                failing = max(0, failing - 1)
+            reads += 1
+            guard reads != answered + 1, !lost else {
                 throw CLIError(errorDescription: "The device did not answer.", reason: .deviceUnresponsive)
             }
             return try await super.accessibilityTree(for: id, point: point)
@@ -259,6 +260,31 @@ struct BatchCompactTests {
         let path = try #require(with["screenshot"] as? String)
         #expect(path.hasPrefix(directory.path) && FileManager.default.fileExists(atPath: path))
         #expect(try await errors(step)["screenshot"] == nil)
+    }
+
+    @Test("a check that stops after an earlier read masks its capture from a fresh one, so a password field that moved since stays painted")
+    func thrownCheckMasksFreshTree() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let screens = [200.0, 600].map { top in
+            FakeUI.tree([UINode(role: .secureTextField, value: "hunter2", frame: FakeUI.frame(100, top, 100, 40), native: .ios(IOSNativeAttributes()))])
+        }
+        let backend = FailingReads(
+            trees: screens, screenshots: [try Self.png(width: 1206, height: 2622)], screen: UIScreenInfo(width: 402, height: 874, scale: 3, rotation: .portrait)
+        )
+        backend.answered = 1
+        let captured = Captured()
+
+        await #expect(throws: ReportedFailure.self) {
+            try await Screenshot.$unnamedFolder.withValue({ directory.path }) {
+                try await Self.run(["wait --id done --timeout 5 --screenshot-on-fail"], on: backend, json: true, captured: captured)
+            }
+        }
+
+        let error = try #require(try captured.object()["error"] as? [String: Any])
+        #expect(error["reason"] as? String == "device_unresponsive")
+        let shot = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: try #require(error["screenshot"] as? String))))
+        #expect(ScreenshotMaskTests.pixel(shot, 450, 1860) == [0, 0, 0], "the password field is readable where it is now")
     }
 
     @Test("a check that loses the device keeps its own error, and says no failure screenshot was saved")
