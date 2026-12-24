@@ -2,6 +2,7 @@ import Foundation
 import OffsiderCore
 import Testing
 @testable import Offsider
+@testable import OffsiderAndroid
 
 /// Records events; a drag moves the stub slider to wherever the test says a drag lands.
 @MainActor
@@ -23,6 +24,7 @@ private final class DragSession: InputSession {
 private final class RangeActionBackend: AccessibilityActionPerforming {
     var percent: Double
     var outcomes: [RangeActionOutcome]
+    var failure: AndroidError?
     private(set) var actions: [(fraction: Double, node: UINode)] = []
     private(set) var treeReads = 0
     let session = DragSession()
@@ -68,6 +70,7 @@ private final class RangeActionBackend: AccessibilityActionPerforming {
 
     func setRangeValue(_ fraction: Double, of node: UINode, on id: DeviceID) async throws -> RangeActionOutcome {
         actions.append((fraction, node))
+        if let failure { throw failure }
         let outcome = outcomes.isEmpty ? .unsupported(reason: "nothing scripted") : outcomes.removeFirst()
         if case .performed(let reachable) = outcome {
             percent = (reachable * 10_000).rounded() / 100
@@ -95,6 +98,32 @@ struct SliderCommandAndroidTests {
         #expect(backend.actions.map(\.fraction) == [0.4])
         #expect(backend.actions.first?.node.id == "volume")
         #expect(backend.session.events.isEmpty)
+    }
+
+    /// What `--json` reports as `dispatched` once the command ends.
+    private static func dispatched(by backend: RangeActionBackend) async -> DispatchState {
+        let tracker = DispatchTracker()
+        _ = try? await DispatchTracker.$current.withValue(tracker) { try await set(["--id", "volume", "--value", "40"], on: backend) }
+        return tracker.state
+    }
+
+    @Test("a move that may have landed is dispatched unknown, a performed one yes, and one nothing sent no")
+    func dispatchedState() async {
+        let serial = Self.device.rawValue
+        let performed = RangeActionBackend(percent: 25, outcomes: [.performed(reachable: 0.4)])
+        let stale = RangeActionBackend(percent: 25, outcomes: [.stale, .stale])
+        let lost = RangeActionBackend(percent: 25, outcomes: [])
+        lost.failure = .helperLostInput(serial, detail: "its socket closed")
+        let silent = RangeActionBackend(percent: 25, outcomes: [])
+        silent.failure = .helperTimedOut(serial, op: "setProgress", seconds: 5, mayHaveLanded: true)
+        let unavailable = RangeActionBackend(percent: 25, outcomes: [])
+        unavailable.failure = AndroidError(.helperUnavailable, "no helper")
+
+        #expect(await Self.dispatched(by: performed) == .yes)
+        #expect(await Self.dispatched(by: stale) == .no)
+        #expect(await Self.dispatched(by: lost) == .unknown)
+        #expect(await Self.dispatched(by: silent) == .unknown)
+        #expect(await Self.dispatched(by: unavailable) == .no)
     }
 
     @Test("a stale slider is found again once and set from the fresh tree")

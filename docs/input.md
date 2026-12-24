@@ -33,7 +33,7 @@ Every input command takes `--json`: `tap`, `type`, `key`, `key-sequence`, `key-c
 ```
 
 - `target` is what the command line named: a selector, a point, `(x, y) to (x, y)`, a key or button, a preset. `type` says `text` and `key-sequence` says `keys`, never what they typed.
-- `dispatched` is `yes`, `no` (nothing was sent, so a resend is safe) or `unknown` (a send began and failed: check the screen first). `ok` and exit 0 never mean the input worked, and a `slider` already at its value sends nothing (`dispatched` `no`).
+- `dispatched` is `yes`, `no` (nothing was sent, so a resend is safe) or `unknown` (a send began and failed: check the screen first). `ok` and exit 0 never mean the input worked, and a `slider` already at its value sends nothing on iOS (`dispatched` `no`).
 - `tap` adds `point`, where it tapped (or, on a failure, aimed) in points; `slider` adds `percent`, the value it reached, and `value`, as its element reads it (listed in `untrusted`).
 - `keyboard` adds `value` (`hidden` or `absent`), `tried` (each way tried, in order: `back`, `hide-key`, `done-bar`, `tap` for each tap, `drag`) and `worked` (the one that closed the keyboard). A failure still lists `tried`.
 - `swipe` and `drag` with `--screenshot-at` add `holdMs`, how long the finger rested at the end, and `screenshots`: one object per screenshot, with `atMs` (the offset asked for), `startMs` and `endMs` (when it ran, from the moment the finger came to rest) and `screenshot --json`'s fields. A failure still lists the screenshots already written.
