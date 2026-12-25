@@ -64,10 +64,11 @@ enum FrozenDisplay {
             return (try? OffsiderPrivateDirectory.writeAtomically(record.encoded(), named: name, in: directory)) != nil
         }
 
-        /// Saves a record made over several captures, keeping what another command's recovery wrote meanwhile.
-        func saveKeepingSigns(_ record: FrozenDisplayRecord) {
+        /// Saves a record made over several captures since `earlier`, keeping what another command's recovery wrote meanwhile; true when one did, so the screen may have been moving.
+        func saveKeepingSigns(_ record: FrozenDisplayRecord, since earlier: FrozenDisplayRecord) -> Bool {
             let now = read()
             save(record, recoveredAt: now?.recoveredAt, recovering: now?.recovering ?? false, stuck: now?.stuck == true && now?.image == record.image)
+            return now.map { $0.recovering || $0.recoveredAt != earlier.recoveredAt } ?? false
         }
     }
 
@@ -174,11 +175,12 @@ enum FrozenDisplay {
             let agrees = read.elements?.frames.count == latest.elements?.frames.count
             (shot, latest) = (next, read)
             if agrees {
-                file.saveKeepingSigns(read)
-                return Outcome(shot: next)
+                let moving = file.saveKeepingSigns(read, since: earlier)
+                if moving { Console.current.notice(cutShortNotice(device, still: false)) }
+                return Outcome(shot: next, unproven: moving)
             }
         }
-        file.saveKeepingSigns(latest)
+        _ = file.saveKeepingSigns(latest, since: earlier)
         return Outcome(shot: Shot(capture: shot.capture, tree: shot.tree.overlapping()))
     }
 

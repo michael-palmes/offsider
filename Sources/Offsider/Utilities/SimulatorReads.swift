@@ -46,7 +46,9 @@ enum SimulatorReads {
                 defer { taking.remove(udid) }
                 let taken: ReadTurn?
                 do {
-                    taken = try await Timings.measure("read-turn") { try await take(DeviceLockKey(platform: .ios, id: udid)) }
+                    taken = try await Timings.measure("read-turn") {
+                        try await DeviceWatchdog.uncounted(upTo: ReadTurn.waitLimit) { try await take(DeviceLockKey(platform: .ios, id: udid)) }
+                    }
                 } catch let error as CancellationError {
                     throw error
                 } catch {

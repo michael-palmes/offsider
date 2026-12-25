@@ -167,6 +167,36 @@ struct HungReadTests {
         #expect(fired.all.isEmpty, "a --wait-lock wait of up to 600 s is not taken for a hung device")
     }
 
+    @Test("a wait for another command's read does not count against the limit, and a read that hangs after it is still stopped")
+    func turnWaitIsUncounted() async throws {
+        let fired = Fired(), early = Fired()
+        // Long enough for a busy test run to reach the wait, and shorter than the wait.
+        let watchdog = DeviceWatchdog(grace: 1, readBound: 0) { fired.record($0) }
+        try await firesWhile(fired) {
+            try await SimulatorReads.$take.withValue({ _ in
+                try await Task.sleep(for: .milliseconds(2500))
+                early.record("\(fired.all.count)")
+                throw CLIError(errorDescription: "no turn")
+            }) {
+                try await watchdog.guardingRead(of: Self.simulator) {
+                    try await SimulatorReads.turn(at: UUID().uuidString) { _ in try await Task.sleep(for: .seconds(3600)) }
+                }
+            }
+        }
+        #expect(early.all == ["0"])
+    }
+
+    @Test("a wait that outlasts its longest counts against the limit again")
+    func endlessWaitIsStopped() async throws {
+        let fired = Fired()
+        let watchdog = watchdog(fired)
+        try await firesWhile(fired) {
+            try await watchdog.guardingRead(of: Self.simulator) {
+                try await DeviceWatchdog.uncounted(upTo: 0.05) { try await Task.sleep(for: .seconds(3600)) }
+            }
+        }
+    }
+
     @Test("a phone's read runs unarmed: it has limits of its own, and a first iPhone read can build the runner", arguments: [
         DeviceID(rawValue: "R58M123ABC", platform: .android),
         DeviceID(rawValue: "00008110-000000000000001E", platform: .ios),

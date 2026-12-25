@@ -309,8 +309,8 @@ struct FrozenDisplayTests {
         }
     }
 
-    @Test("a recovery another command began while the tree was read again keeps its sign and its time", arguments: [true, false])
-    func rereadsKeepAnotherRecoverysSign(agrees: Bool) async throws {
+    @Test("a recovery another command began while the tree was read again keeps its sign and its time, and leaves the picture unproven even when it has ended", arguments: [(true, true), (true, false), (false, true)])
+    func rereadsKeepAnotherRecoverysSign(agrees: Bool, underWay: Bool) async throws {
         let full = Self.page(), noToolbar = Self.page(toolbar: false)
         let moved = try Self.picture(marked: [(5, 5)])
         let harness = try Harness()
@@ -320,12 +320,14 @@ struct FrozenDisplayTests {
         harness.fresh = [(moved, agrees ? noToolbar : full)]
         harness.onRecapture = {
             var record = try #require(FrozenDisplayRecord(data: try Data(contentsOf: harness.recordURL)))
-            (record.recoveredAt, record.recovering) = (began, true)
+            (record.recoveredAt, record.recovering) = (began, underWay)
             try OffsiderPrivateDirectory.writeAtomically(record.encoded(), named: harness.recordURL.lastPathComponent, in: harness.directory)
         }
-        try await harness.shot(noToolbar, moved)
+        let outcome = try await harness.shot(noToolbar, moved)
         let kept = try #require(FrozenDisplayRecord(data: try Data(contentsOf: harness.recordURL)))
-        #expect(kept.recovering && kept.recoveredAt == began)
+        #expect(kept.recovering == underWay && kept.recoveredAt == began)
+        #expect(outcome.unproven == agrees && (ScreenCapture.unproven(outcome.shot.tree) == "overlap") == !agrees)
+        #expect(harness.err.contains("cannot tell that the screen has been still since") == agrees)
     }
 
     @Test("a new picture whose tree gained an element, is the same, or is the first costs no second read, and a second read that fails keeps the picture unproven")

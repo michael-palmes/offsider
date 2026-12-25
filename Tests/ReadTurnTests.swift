@@ -221,12 +221,12 @@ struct SimulatorReadsTests {
         }
     }
 
-    @Test("another command's read is waited for, and a failed read ends its turn")
+    @Test("another command's read is waited for, and a failed read ends its turn", .timeLimit(.minutes(1)))
     func waitsForAnotherCommand() async throws {
         try await Self.withTurns { turns in
             let udid = UUID().uuidString
             let other = try await ReadTurn.take(DeviceLockKey(platform: .ios, id: udid), root: turns.root)
-            async let release: Void = { try await Task.sleep(for: .milliseconds(30)); other.finish() }()
+            async let release: Void = { while turns.polls == 0 { try await Task.sleep(for: .milliseconds(1)) }; other.finish() }()
             await #expect(throws: CLIError.self) {
                 try await SimulatorReads.turn(at: udid) { _ in throw CLIError(errorDescription: "no answer") }
             }
