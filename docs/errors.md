@@ -116,7 +116,7 @@ A `--verify --json` report also carries `ignored` (`{node, reason}` entries left
 | `field_not_editable` | 1 | The focused element is not a text field | Tap the text field first |
 | `unsupported_text` | 1 | The text has characters the device cannot type | Remove them, or use `type --replace` on Android |
 | `secure_paste_refused` | 1 | Typing into a password field would use the clipboard on Android, or on a physical iPhone or iPad would go through XCTest, which names typed text in its logs: text a US keyboard cannot type, or no session broker; `type --replace` into one is refused there too | On Android use `type --replace`; on an iPhone or iPad type US keyboard text once `offsider doctor --device <ID>` passes |
-| `mask_unproven` | 1 | `--mask-secure` could not locate every password field, or a video's first frame could not place `--mask-region` | Retry when the screen is still |
+| `mask_unproven` | 1 | `--mask-secure` could not locate every password field, a video's first frame could not place `--mask-region`, or a simulator's screen was not still after `screenshot` recovered its frozen display | Retry when the screen is still |
 | `tree_read_failed` | 1 | The accessibility tree could not be read, or every read of a `wait --gone` or `assert --gone` was empty (no element under the app), so gone could not be confirmed | Retry; on iOS run `offsider doctor --device <ID>` |
 | `no_window` | 1 | The device shows no window | Unlock it and bring an app to the front; with an app already in front, the error is `app_not_responding` |
 | `screen_not_idle` | 1 | The screen did not settle for uiautomator | Retry when the screen is still |
