@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import FBSimulatorControl
 import Foundation
 import OffsiderCore
 
@@ -7,11 +8,12 @@ import OffsiderCore
 @MainActor
 enum DoctorFixes {
     static func apply(after run: DoctorRun, udid: String?) async -> [DoctorFixResult] {
-        var results: [DoctorFixResult] = []
-        results.append(await openDeviceHub(run.context))
-        results.append(removeStaleBrokerDirectory(run.context))
-        results.append(await openDeviceWindow(run, udid: udid))
-        return results
+        let deviceHub = await openDeviceHub(run.context)
+        return [
+            deviceHub,
+            removeStaleBrokerDirectory(run.context),
+            await unplugHardwareKeyboard(run.context, udid: udid, openedDeviceHub: deviceHub.outcome == .applied),
+        ]
     }
 
     private static func openDeviceHub(_ context: DoctorContext) async -> DoctorFixResult {
@@ -103,40 +105,71 @@ enum DoctorFixes {
         return nil
     }
 
-    private static func openDeviceWindow(_ run: DoctorRun, udid: String?) async -> DoctorFixResult {
+    struct HardwareKeyboard {
+        var attached: () async -> Int?
+        var unplug: () async throws -> Void
+        var pause: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+
+        static func live(udid: String) -> HardwareKeyboard {
+            HardwareKeyboard(attached: { await DoctorProbes.hardwareKeyboardFlag(udid: udid) }, unplug: {
+                try await DoctorProbes.withTimeout(10, operation: "Unplugging the hardware keyboard") {
+                    guard let simulator = try await cachedSimulator(udid: udid, logger: OffsiderLogger()) else { throw CLIError.deviceNotFound(id: udid) }
+                    try await simulator.setSetting(.hardwareKeyboard, enabled: false)
+                }
+            })
+        }
+    }
+
+    static let keyboardPoll: Duration = .milliseconds(200)
+    static let keyboardPolls = 10
+
+    /// Reads the keyboard again rather than trusting the first pass, as opening Device Hub may have just plugged one in.
+    static func unplugHardwareKeyboard(
+        _ context: DoctorContext, udid: String?, openedDeviceHub: Bool,
+        claims: DeviceClaims = .current, keyboard: (String) -> HardwareKeyboard = HardwareKeyboard.live
+    ) async -> DoctorFixResult {
         func result(_ outcome: DoctorFixResult.Outcome, _ detail: String) -> DoctorFixResult {
-            DoctorFixResult(id: .deviceWindow, action: "Open the device window", outcome: outcome, detail: detail)
+            DoctorFixResult(id: .simulatorKeyboard, action: "Unplug the hardware keyboard", outcome: outcome, detail: detail)
         }
         guard let udid else {
             return result(.skipped, "Requires --device")
         }
-        guard DoctorRules.isDeviceHubEra(xcodeMajor: run.context.xcodeMajor), let appPath = run.context.deviceHubAppPath else {
+        guard DoctorRules.isDeviceHubEra(xcodeMajor: context.xcodeMajor) else {
             return result(.skipped, "Only applies to Xcode 27 or later")
         }
-        guard run.context.simulatorBooted else {
+        guard context.simulatorBooted else {
             return result(.skipped, "Requires a booted simulator")
         }
-        guard DoctorProbes.deviceHubState(appPath: appPath).state == .running else {
-            return result(.skipped, "Device Hub is not running")
-        }
-        if run.checks.first(where: { $0.id == .deviceWindow })?.status == .pass {
-            return result(.skipped, "The device window is already open")
-        }
-        do {
-            let opened = try await ProcessCapture.run(
-                executable: "/usr/bin/open",
-                arguments: ["devices://device/open?id=\(udid)"],
-                timeout: 10
-            )
-            guard opened.status == 0 else {
-                let message = opened.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                return result(.failed, message.isEmpty ? "open exited with status \(opened.status)" : message)
+        let keyboard = keyboard(udid)
+        func reads(_ wanted: Bool, polls: Int) async -> Int? {
+            var attached = await keyboard.attached()
+            for _ in 1..<max(polls, 1) where attached.map({ ($0 != 0) != wanted }) ?? true {
+                await keyboard.pause(keyboardPoll)
+                attached = await keyboard.attached()
             }
-            // Opening the window can attach dtuhidd; give it a moment before the checks run again.
-            try? await Task.sleep(for: .seconds(2))
-            return result(.applied, "Opened or focused the device window")
+            return attached
+        }
+        guard let attached = await reads(true, polls: openedDeviceHub ? keyboardPolls : 1) else {
+            return result(.skipped, "Could not read whether a hardware keyboard is plugged in")
+        }
+        guard attached != 0 else {
+            return result(.skipped, "No hardware keyboard is plugged in")
+        }
+        let key = DeviceLockKey(platform: .ios, id: udid)
+        do {
+            try await claims.claim(key)
+        } catch {
+            return result(.skipped, error.localizedDescription)
+        }
+        defer { claims.release(key) }
+        do {
+            try await keyboard.unplug()
         } catch {
             return result(.failed, error.localizedDescription)
         }
+        guard await reads(false, polls: keyboardPolls) == 0 else {
+            return result(.failed, "iOS still has a hardware keyboard plugged in")
+        }
+        return result(.applied, "Unplugged the hardware keyboard, so the on-screen one can show. \(DoctorRules.deviceWindowReplugs)")
     }
 }

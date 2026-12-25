@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `doctor --device` on a simulator checks `simulator.keyboard`: it warns when a hardware keyboard is plugged in, which hides the on-screen one, and `--fix` unplugs it with no restart. `doctor` alone never changes it, since iOS does not record whether a person wanted it.
+
+### Changed
+
+- `doctor` no longer warns when no Device Hub window shows a simulator, or suggests opening one when its input service does not answer: Offsider needs no window, and an open one plugs in a hardware keyboard. The hint is now a restart.
+
+### Fixed
+
+- `doctor --fix` no longer stops a simulator's on-screen keyboard from showing. It opened the simulator's Device Hub window, and Device Hub plugs a hardware keyboard into every simulator it shows, again at each boot. A simulator whose window is still open is repaired with `offsider doctor --device <UDID> --fix`; close its window so the keyboard stays unplugged after a restart.
+
 ## [0.20.0] - 2026-12-25
 
 ### Added
