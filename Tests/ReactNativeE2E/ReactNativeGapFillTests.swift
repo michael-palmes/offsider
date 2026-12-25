@@ -51,8 +51,9 @@ struct ReactNativeGapFillTests {
         let path = NSTemporaryDirectory() + "offsider-gap-\(UUID().uuidString).png"
         defer { try? FileManager.default.removeItem(atPath: path) }
         let shot = try await app.run("screenshot --mask-id gap-tabs-passcode --output \(path) --json").stdout
-        #expect(!shot.contains("\"maskUnmatched\":[\"id"), "\(shot)")
-        #expect(shot.contains("\"id\":1"), "\(shot)")
+        let report = try #require(try JSONSerialization.jsonObject(with: Data(shot.utf8)) as? [String: Any], "\(shot)")
+        #expect(report["maskUnmatched"] == nil, "\(shot)")
+        #expect(try ReactNativeEvidenceTests.ruleMatches(report["maskedBy"] as? [String: Int]) == 1, "\(shot)")
     }
 
     @Test("a hidden side panel's buttons are listed and tapped", arguments: RNPlatform.enabled)

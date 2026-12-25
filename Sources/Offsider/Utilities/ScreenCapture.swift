@@ -167,8 +167,8 @@ enum ScreenCapture {
             return rememberedNotice([], subject: subject)
         case "keyboard":
             return .warning(
-                "Painted a band for the keyboard's suggestions; check \(subject)",
-                agent: "a keyboard is up and its suggestion bar is not in the tree, so a band was painted where one would be; check \(subject), or close the keyboard first with `offsider keyboard hide` (maskUnproven)."
+                "Keyboard suggestions may still show; check \(subject)",
+                agent: "a keyboard is up and the tree does not say where its suggestions are, so a band was painted where they would be, if it could be placed; check \(subject), or close the keyboard first with `offsider keyboard hide` (maskUnproven)."
             )
         default:
             return .warning(
@@ -301,7 +301,7 @@ enum ScreenCapture {
             targets = try plan.textTargets(in: tree, hidden: isHidden)
             if plan.secure {
                 targets.add(tree.roots.flatMap { $0.flattened() }.filter { $0.isSecure || revealed?.matches($0) == true }, as: .secure)
-                // iOS paints its bar whole, below, so a suggestion that arrives after the read is covered too.
+                // The strip or bar beside the keys is painted whole, below, so a suggestion that arrives after the read is covered too.
                 if tree.platform != .ios { targets.add(KeyboardText.hiddenElements(in: tree.roots), as: .keyboard) }
             }
             for (kind, query) in selectors(of: plan) {
@@ -319,10 +319,11 @@ enum ScreenCapture {
         var keyboardUnplaced = false
         if let tree, plan.secure {
             // Windows, not elements, so no page can be beneath them.
-            targets.frames[.keyboard, default: []] += KeyboardText.unreadWindows(in: tree).map(Optional.some)
-            let bar = KeyboardBar.placement(in: tree)
-            targets.frames[.keyboard, default: []] += bar.frames
-            keyboardUnplaced = bar.unplaced
+            targets.frames[.keyboard, default: []] += KeyboardStrip.unread(in: tree).map(Optional.some)
+            for beside in [KeyboardBar.placement(in: tree), KeyboardStrip.placement(in: tree)] {
+                targets.frames[.keyboard, default: []] += beside.frames
+                keyboardUnplaced = keyboardUnplaced || beside.unplaced
+            }
             targets.frames[.copyPreview] = CopyPreview.frames(in: tree)
         }
         if let hidden, !hidden.lines.isEmpty {

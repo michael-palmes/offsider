@@ -48,6 +48,14 @@ struct ReactNativeEvidenceTests {
         }
     }
 
+    static let reportedKinds: Set<String> = ["secure", "keyboard", "copyPreview", "region", "rules"]
+
+    static func ruleMatches(_ counts: [String: Int]?, sourceLocation: SourceLocation = #_sourceLocation) throws -> Int {
+        let counts = try #require(counts, "the capture reported no counts", sourceLocation: sourceLocation)
+        #expect(reportedKinds.isSuperset(of: counts.keys), "\(counts) tells which mask matched", sourceLocation: sourceLocation)
+        return try #require(counts["rules"], "\(counts) counts no rules", sourceLocation: sourceLocation)
+    }
+
     static func pixel(atPoint point: (x: Double, y: Double), in path: String) throws -> [UInt8] {
         let image = try ScreenImage.decode(try Data(contentsOf: URL(fileURLWithPath: path)))
         return ScreenshotMaskTests.pixel(image, Int(point.x), Int(point.y))
@@ -60,11 +68,11 @@ struct ReactNativeEvidenceTests {
             let field = try await app.frame(of: "text-input-field")
             let centre = (x: field.x + field.width / 2, y: field.y + field.height / 2)
             try await ReactNativeEnvironmentTests.withTemporaryDirectory { directory in
-                for (flags, kind) in [("--mask-emails", "emails"), ("--mask-id text-input-field", "id")] {
-                    let output = directory.appendingPathComponent("\(kind).png").path
+                for (flags, name) in [("--mask-emails", "emails"), ("--mask-id text-input-field", "id")] {
+                    let output = directory.appendingPathComponent("\(name).png").path
                     let json = try await app.run("screenshot \(flags) --scale points --json --output \(AndroidE2E.quote(output))").stdout
                     let shot = try JSONDecoder().decode(Shot.self, from: Data(json.utf8))
-                    #expect((shot.maskedBy?[kind] ?? 0) >= 1, "\(flags): \(json)")
+                    #expect(try Self.ruleMatches(shot.maskedBy) >= 1, "\(flags): \(json)")
                     #expect(try Self.pixel(atPoint: centre, in: output) == [0, 0, 0], "\(flags) left the field's centre unmasked")
                 }
             }
@@ -162,7 +170,7 @@ struct ReactNativeEvidenceTests {
                 try await app.run("wait --id mask-sheet-test-close --gone --timeout 5")
                 let shot = try JSONDecoder().decode(Shot.self, from: Data(json.utf8))
                 if sheet == "hiding" {
-                    #expect(shot.maskedBy?["text"] == 2, "\(json)")
+                    #expect(try Self.ruleMatches(shot.maskedBy) == 2, "\(json)")
                     #expect(try Self.pixel(atPoint: centre, in: output) == [0, 0, 0], "the address under the sheet was left unmasked")
                 } else {
                     #expect(shot.maskUnproven == "modal", "\(json)")

@@ -132,7 +132,7 @@ public enum KeyboardDismiss {
     }
 
     /// Covers at least 80 percent of the viewport, as the keyboard's own window does around a strip of keys.
-    private static func isBackdrop(_ frame: UIFrame, in viewport: UIFrame) -> Bool {
+    static func isBackdrop(_ frame: UIFrame, in viewport: UIFrame) -> Bool {
         guard let visible = frame.intersection(viewport), viewport.width > 0, viewport.height > 0 else { return false }
         return visible.width * visible.height >= 0.8 * viewport.width * viewport.height
     }

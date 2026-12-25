@@ -179,8 +179,9 @@ struct KeyboardTextTests {
     func screenshotPaints() throws {
         let result = try ScreenCapture.masking(try Self.capture(), plan: MaskPlan(secure: true), tree: Self.screenTree())
 
-        #expect(result.painted == [.secure: 0, .keyboard: 1, .copyPreview: 1])
+        #expect(result.painted == [.secure: 0, .keyboard: 2, .copyPreview: 1])
         #expect(ScreenshotMaskTests.point(result.capture.image, 175, 610) == ScreenshotMaskTests.black)
+        #expect(ScreenshotMaskTests.point(result.capture.image, 60, 660) == ScreenshotMaskTests.black)
         #expect(ScreenshotMaskTests.point(result.capture.image, 50, 525) == ScreenshotMaskTests.black)
         #expect(ScreenshotMaskTests.point(result.capture.image, 25, 720) == ScreenshotMaskTests.white)
     }
