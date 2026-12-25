@@ -114,6 +114,8 @@ public struct ScreenshotReport: Equatable, Sendable {
     public var diffPath: String?
     /// The mask selectors that matched nothing, such as `--mask-id profile-email`.
     public var maskUnmatched: [String]
+    /// The ids in `offsider.mask.json` that matched nothing on this screen, as most do on a screen they are not for; ids alone, as the file's labels and patterns can hold what it hides.
+    public var maskFileUnmatched: [String] = []
     /// `modal` when the tree could not show what is drawn behind a modal window, so masks may have missed it.
     public var maskUnproven: String?
     /// The system window over the allowed app that this capture shows; input stays refused beneath it.
@@ -243,6 +245,9 @@ public struct ScreenshotReport: Equatable, Sendable {
             }
             if !maskUnmatched.isEmpty {
                 members.append(("maskUnmatched", .array(maskUnmatched.map(OrderedJSON.string))))
+            }
+            if !maskFileUnmatched.isEmpty {
+                members.append(("maskFileUnmatched", .array(maskFileUnmatched.map(OrderedJSON.string))))
             }
             if let maskUnproven {
                 members.append(("maskUnproven", .string(maskUnproven)))

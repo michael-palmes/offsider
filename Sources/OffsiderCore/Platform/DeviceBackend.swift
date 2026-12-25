@@ -227,13 +227,28 @@ extension DeviceBackend {
 
     /// A tree from `read` with what the app hides from accessibility, for a mask to paint, its first point reads started alongside it.
     public func readingWithGaps(on id: DeviceID, read: () async throws -> UITree) async throws -> UITree {
-        let samples = await startGapSamples(on: id)
-        return await withGapsFilled(try await read(), on: id, samples: samples)
+        try await inOneTurn(on: id) {
+            let samples = await startGapSamples(on: id)
+            return await withGapsFilled(try await read(), on: id, samples: samples)
+        }
+    }
+
+    /// Runs `reads` with no other command's read among them, on a backend whose reads take turns.
+    public func inOneTurn<T>(on id: DeviceID, _ reads: () async throws -> T) async throws -> T {
+        guard let taker = self as? any ReadTurnTaking else { return try await reads() }
+        return try await taker.takingTurn(on: id, reads)
     }
 
     public func startGapSamples(on id: DeviceID) async -> GapSamples? {
         await (self as? any TreeGapFilling)?.startGapSamples(on: id)
     }
+}
+
+/// Optional capability: reads that overlap another command's can each lose elements, so commands take turns; only the iOS simulator's do.
+@MainActor
+public protocol ReadTurnTaking: DeviceBackend {
+    /// Runs `reads` as one turn, once other commands' reads have ended; its own reads, nested or side by side, share it.
+    func takingTurn<T>(on id: DeviceID, _ reads: () async throws -> T) async throws -> T
 }
 
 /// Optional capability: the platform's own tree reply before mapping, for the committed tree goldens.

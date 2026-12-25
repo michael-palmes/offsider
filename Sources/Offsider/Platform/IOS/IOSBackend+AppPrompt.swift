@@ -17,8 +17,14 @@ extension IOSBackend: AppPromptReading {
         return (try IOSPermissionAlert.read(tree, app: app), tree)
     }
 
-    /// Read whole again: the same title, buttons and frames, or the prompt changed.
+    /// Read whole again: the same title, buttons and frames, or the prompt changed. A read with no app beneath the prompt is made once more.
     func stillInFront(_ prompt: AppPrompt, on id: DeviceID) async throws -> Bool {
-        (try? await appPrompt(for: prompt.app, on: id))?.prompt == prompt
+        do {
+            return try await appPrompt(for: prompt.app, on: id).prompt == prompt
+        } catch AppPromptRefusal.nothingBeneath {
+            return (try? await appPrompt(for: prompt.app, on: id))?.prompt == prompt
+        } catch {
+            return false
+        }
     }
 }

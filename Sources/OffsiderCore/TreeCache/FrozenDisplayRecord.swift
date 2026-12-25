@@ -124,6 +124,12 @@ public struct FrozenDisplayRecord: Equatable, Sendable {
         return gained && lost ? .certain : .unsure
     }
 
+    /// True when this tree lists nothing `previous` did not and lacks some of it, as a closed view leaves it, and so does a read cut short.
+    public func onlyLost(since previous: FrozenDisplayRecord) -> Bool {
+        guard let mine = elements?.frames, let theirs = previous.elements?.frames else { return false }
+        return !Self.missing(from: theirs, of: mine) && Self.missing(from: mine, of: theirs)
+    }
+
     /// True when `frames` holds one more often than `others` does.
     private static func missing(from others: [String], of frames: [String]) -> Bool {
         var left = Dictionary(others.map { ($0, 1) }, uniquingKeysWith: +)

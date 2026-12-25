@@ -105,10 +105,12 @@ struct DescribeUI: AsyncParsableCommand {
             try await Self.requireActive(displayOption, on: route, deviceName: deviceOption.id)
             if rawSource { return try Self.rawSourceText(try await Self.rawCapture(on: route), device: route.device.rawValue) + "\n" }
             return try await PhoneRead.$overSystemWindow.withValue(true) {
-                // A test device held to one app reads that app's permission prompt, and nothing else over it.
-                _ = try await (route.backend as? any AppPromptCapturing)?.promptOverSelectedApp(on: route.device)
-                return try await AccessibilityFetcher.$warnsWhenEmpty.withValue(true) {
-                    find ? try await findOutput(on: route) : try await describe(on: route)
+                try await route.backend.inOneTurn(on: route.device) {
+                    // A test device held to one app reads that app's permission prompt, and nothing else over it.
+                    _ = try await (route.backend as? any AppPromptCapturing)?.promptOverSelectedApp(on: route.device)
+                    return try await AccessibilityFetcher.$warnsWhenEmpty.withValue(true) {
+                        find ? try await findOutput(on: route) : try await describe(on: route)
+                    }
                 }
             }
         }
@@ -125,6 +127,7 @@ struct DescribeUI: AsyncParsableCommand {
         var tree = await Self.withScreen(try await route.backend.accessibilityTree(for: route.device, point: try parsedPoint()), on: route)
         if let truncated = tree.truncated { Console.current.notice(truncated.notice) }
         if point == nil, !diff { tree = await route.backend.withGapsFilled(tree, on: route.device, samples: samples) }
+        if tree.overlapped { Console.current.notice(Self.overlapNotice) }
         let centre = await probe?.centre()
         if point == nil {
             DeviceActivityLedger.current.recordScreen(tree.screen, on: route.device)
@@ -156,6 +159,12 @@ struct DescribeUI: AsyncParsableCommand {
         guard let counts = shown.redaction, !counts.isEmpty, !rendered.hasSuffix(counts.footer + "\n") else { return rendered }
         return rendered + counts.footer + "\n"
     }
+
+    /// JSON does not carry the mark, so stderr says it whatever the format.
+    static let overlapNotice = Notice.warning(
+        "Something else read the screen too; elements can be missing",
+        agent: "something else read this screen at the same time, which can leave elements out of the tree; read it again before trusting that one is gone."
+    )
 
     /// Pre-order indexes of the elements `--on-screen` output would list and a selector could name: labelled, identified or actionable.
     /// Scroll indicators take no taps, so they are never judged.

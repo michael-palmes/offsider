@@ -174,6 +174,49 @@ struct WakeCommandTests {
         }, now: { clock })
     }
 
+    /// Waits for a woken screen that shows `pictures` in turn, on a clock only its sleeps move; returns the answer and the seconds waited.
+    static func comesToRest(_ pictures: [Data], over tree: UITree? = nil, screen: UIScreenInfo? = nil) async throws -> (rests: Bool, seconds: TimeInterval, backend: FakeDeviceBackend) {
+        let backend = FakeDeviceBackend(trees: [tree ?? FrozenDisplayTests.tree("Home")], screenshots: pictures, screen: screen)
+        let started = Date(timeIntervalSince1970: 1_800_000_000)
+        var now = started
+        let environment = TreeCacheEnvironment(directory: { "/nowhere" }, cacheOn: false, now: { now }, sleep: { now += $0 / .seconds(1) })
+        let rests = await Wake.comesToRest(on: backend, device: simulator, environment: environment)
+        return (rests, now.timeIntervalSince(started), backend)
+    }
+
+    @Test("wake returns once the app has stopped sliding in, though its elements already report where they will end")
+    func waitsForAStillScreen() async throws {
+        let sliding = try [50, 40, 30, 20].map { try FrozenDisplayTests.picture(marked: [(10, $0)]) }
+        let moved = try await Self.comesToRest(sliding + [try FrozenDisplayTests.picture(marked: [(10, 10)])])
+        #expect(moved.rests)
+        #expect(moved.backend.screenshotReads > sliding.count + 2)
+        #expect(moved.backend.treeReads == 0, "the slide alone needs no read of the elements")
+        #expect(moved.seconds < 1)
+    }
+
+    @Test("a caret blinking in a woken app's focused field is a still screen, and the same blink anywhere else is not")
+    func caretIsStill() async throws {
+        let caret = (shown: try FrozenDisplayTests.screenPicture(marked: [(60, 320)]), hidden: try FrozenDisplayTests.screenPicture(marked: []))
+        let blinking = (0..<100).map { $0 / 4 % 2 == 0 ? caret.shown : caret.hidden }
+        for focused in [true, false] {
+            let field = FakeUI.node(.textField, id: "email", label: "Email", frame: FakeUI.frame(24, 300, 354, 44), state: UIState(focused: focused))
+            let woken = try await Self.comesToRest(blinking, over: FakeUI.tree([field]), screen: FrozenDisplayTests.screen)
+            #expect(woken.rests == focused)
+            #expect(woken.backend.treeReads == 1)
+        }
+    }
+
+    @Test("a screen that never stops is given up on inside the limit and said to be moving; one that cannot be captured is left to the next command")
+    func neverStillAfterWake() async throws {
+        let restless = try (0..<100).map { try FrozenDisplayTests.picture(marked: [(10, 10 + $0 % 2)]) }
+        let moving = try await Self.comesToRest(restless)
+        #expect(!moving.rests)
+        #expect(moving.seconds <= Wake.stillLimit + 0.1)
+        #expect(AgentRenderer.notice(Wake.movingNotice).contains("still moving 3 s after it woke"))
+
+        #expect(try await Self.comesToRest([]).rests)
+    }
+
     static func homePresses(_ backend: FakeDeviceBackend) -> Int {
         backend.session.calls.filter { $0 == .perform(.shortButtonPress(.home)) }.count
     }

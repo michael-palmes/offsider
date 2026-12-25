@@ -238,6 +238,18 @@ struct DescribeUIRedactionTests {
         #expect(output.hasSuffix("# redacted: 2 values\n"))
     }
 
+    @Test("a tree another read overlapped warns on stderr whatever the format, as JSON does not carry it, and a whole one does not", arguments: [[], ["--format", "text"], ["--summary"]])
+    func overlapWarns(arguments: [String]) async throws {
+        for (tree, warns) in [(Self.secrets, false), (Self.secrets.overlapping(), true)] {
+            let fixture = try TreeCacheFixture()
+            let console = ConsoleCapture()
+            _ = try await fixture.run {
+                try await Console.$current.withValue(console.console(out: .agent, err: .agent)) { try await Self.describe(arguments, on: FakeDeviceBackend(trees: [tree])) }
+            }
+            #expect(console.err.contains("something else read this screen at the same time") == warns, "\(console.err)")
+        }
+    }
+
     @Test("a JWT and a secret URL parameter in a label or value are redacted with no key naming them")
     func urlTokensRedacted() async throws {
         let tree = FakeUI.tree([

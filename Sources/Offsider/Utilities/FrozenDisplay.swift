@@ -12,8 +12,10 @@ enum FrozenDisplay {
     static let stillTime: TimeInterval = 0.5
     static let stillShots = 3
     /// How long to wait for a still screen; with the reads before it, well inside the 30 s limit on one capture.
-    static let settleLimit: TimeInterval = 5
+    nonisolated static let settleLimit: TimeInterval = 5
     static let settlePoll: Duration = .milliseconds(50)
+    /// How often a tree that only lost elements is read again before no two agreeing counts as cut short.
+    static let rereads = 3
     /// The `maskUnproven` reason for a picture the display may have kept from an earlier screen.
     static let unprovenReason = "frozen"
 
@@ -86,7 +88,12 @@ enum FrozenDisplay {
         recapture: @MainActor () async throws -> Shot
     ) async throws -> Outcome {
         var first = Shot(capture: capture, tree: tree)
-        if restart != nil, let file = RecordFile(device, environment: environment), let cut = file.read(), cut.recovering {
+        if let file = RecordFile(device, environment: environment), let cut = file.read(), cut.recovering {
+            // A capture that may press nothing, as of a failure or a hold, does not wait either, and leaves the sign for the next one that does.
+            guard restart != nil else {
+                Console.current.notice(cutShortNotice(device, still: false))
+                return Outcome(shot: first, unproven: true)
+            }
             // The app may still be sliding in, or another command may be in the middle of that recovery.
             guard let still = try await settled(environment: environment, recapture: recapture) else {
                 file.save(cut, recoveredAt: cut.recoveredAt)
@@ -97,7 +104,10 @@ enum FrozenDisplay {
             first = still
             if record(still.capture, tree: still.tree)?.image != cut.image { Console.current.notice(cutShortNotice(device, still: true)) }
         }
-        guard let frozen = check(first.capture, tree: first.tree, device: device, environment: environment) else { return Outcome(shot: first) }
+        let earlier = RecordFile(device, environment: environment)?.read()
+        guard let frozen = check(first.capture, tree: first.tree, device: device, environment: environment) else {
+            return await whole(first, since: earlier, device: device, environment: environment, recapture: recapture)
+        }
         let last = frozen.previous.recoveredAt
         guard let fresh = try? await recapture(), let again = record(fresh.capture, tree: fresh.tree) else {
             Console.current.notice(frozenNotice(device, recentlyRecovered: false))
@@ -145,15 +155,35 @@ enum FrozenDisplay {
         return Outcome(shot: after, recovered: true)
     }
 
-    /// Captures until the screen is still and hands back the last capture, whose tree was read after the screen stopped; nil when it never is within `settleLimit`, or while an app other than `app`'s is in front.
-    static func settled(over app: UITree? = nil, environment: TreeCacheEnvironment, recapture: @MainActor () async throws -> Shot) async throws -> Shot? {
-        let end = environment.now().addingTimeInterval(settleLimit)
+    /// A changed picture over a tree that only lost elements is a closed view, or a read that something outside Offsider's turns cut short: it is read again until two reads list as many, and one that never does proves no mask.
+    private static func whole(
+        _ first: Shot, since earlier: FrozenDisplayRecord?, device: DeviceID, environment: TreeCacheEnvironment, recapture: @MainActor () async throws -> Shot
+    ) async -> Outcome {
+        guard let earlier, let file = RecordFile(device, environment: environment),
+              var latest = record(first.capture, tree: first.tree), latest.onlyLost(since: earlier) else { return Outcome(shot: first) }
+        var shot = first
+        for _ in 0..<rereads {
+            guard let next = try? await recapture(), let read = record(next.capture, tree: next.tree) else { break }
+            let agrees = read.elements?.frames.count == latest.elements?.frames.count
+            (shot, latest) = (next, read)
+            if agrees {
+                file.save(read, recoveredAt: earlier.recoveredAt)
+                return Outcome(shot: next)
+            }
+        }
+        file.save(latest, recoveredAt: earlier.recoveredAt)
+        return Outcome(shot: Shot(capture: shot.capture, tree: shot.tree.overlapping()))
+    }
+
+    /// Captures until the screen is still and hands back the last capture, whose tree was read after the screen stopped; nil when it never is within `limit`, or while an app other than `app`'s is in front.
+    static func settled(over app: UITree? = nil, within limit: TimeInterval = settleLimit, environment: TreeCacheEnvironment, recapture: @MainActor () async throws -> Shot) async throws -> Shot? {
+        let end = environment.now().addingTimeInterval(limit)
         let process = app.map(SimulatorAppLiveness.applicationPID(in:))
         var last: Look?
         var since = environment.now()
         var held = 0
         // Bounded by count as well, so a clock that does not move cannot hold the loop.
-        for _ in 0..<Int(settleLimit / 0.05) {
+        for _ in 0..<Int(limit / 0.05) {
             let look = Look(try await recapture())
             let now = environment.now()
             if let last, look.holds(last) {
@@ -251,8 +281,8 @@ enum FrozenDisplay {
         let wake = "offsider wake --device \(device.rawValue)"
         guard still else {
             return .warning(
-                "The screen is still moving after a display recovery",
-                agent: "\(earlier), and the screen was not still within \(Int(settleLimit)) s, so this picture's masks may be out of place (maskUnproven). Run `\(wake)` if it shows the lock screen, then take it again.",
+                "The screen may be moving after a display recovery",
+                agent: "\(earlier), and this one cannot tell that the screen has been still since, so its masks may be out of place (maskUnproven). Run `\(wake)` if it shows the lock screen, then take it again.",
                 try: wake
             )
         }

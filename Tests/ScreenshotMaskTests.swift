@@ -534,15 +534,19 @@ struct ScreenshotMaskTests {
 
     // MARK: - offsider.mask.json and revealed password fields
 
-    @Test("offsider.mask.json's ids are painted with the capture's own masks, and one that matches nothing is not a warning")
+    @Test("offsider.mask.json's ids are painted with the capture's own masks, and one that matches nothing is named in --json with no warning, its patterns never")
     func configJoins() async throws {
         let backend = try Self.backend([FakeUI.node(.text, id: "balance", label: "Balance", value: "$12", frame: FakeUI.frame(20, 100, 350, 30))])
-        let loaded = MaskConfigs.Loaded(config: MaskConfig(ids: ["balance", "elsewhere"]), path: "/repo/offsider.mask.json")
-        let result = try await MaskConfigs.$source.withValue({ loaded }) { try await Self.capture([], on: backend) }
+        let loaded = MaskConfigs.Loaded(config: MaskConfig(ids: ["balance", "elsewhere", "asked"], labels: ["Ada"], valuePatterns: ["555-0100"]), path: "/repo/offsider.mask.json")
+        let console = ConsoleCapture()
+        let result = try await MaskConfigs.$source.withValue({ loaded }) {
+            try await Console.$current.withValue(console.console(out: .agent, err: .agent)) { try await Self.capture(["--mask-id", "asked"], on: backend) }
+        }
         defer { try? FileManager.default.removeItem(atPath: result.path) }
 
-        #expect(result.report.jsonLine().contains(#""maskedBy":{"rules":1}"#))
-        #expect(result.report.maskUnmatched.isEmpty)
+        #expect(result.report.jsonLine().contains(#""maskedBy":{"rules":1},"maskUnmatched":["--mask-id asked"],"maskFileUnmatched":["elsewhere"]"#))
+        #expect(!result.report.jsonLine().contains("555-0100") && !result.report.jsonLine().contains("Ada"))
+        #expect(!console.err.contains("elsewhere"))
         #expect(Self.point(result.image, 100, 115) == Self.black)
         #expect(Self.point(result.image, 100, 300) == Self.white)
     }

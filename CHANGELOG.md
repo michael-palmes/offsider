@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `screenshot --json` names the ids in `offsider.mask.json` that matched nothing in `maskFileUnmatched`, so an id that belongs on the screen and was not painted shows. Nothing is warned, as most ids are for other screens, and the file's labels and patterns are never named.
+
+### Changed
+
+- Commands that read one iOS simulator's screen at the same time now take turns, so each waits for the reads ahead of it; before, they ran together and could each lose elements. A read alone costs what it did, none exits `device_busy` for another read, and a read that hangs holds the others up for 5 s at most.
+- `offsider wake` on an iOS simulator returns once the app has stopped sliding in, about half a second after it stops. When the screen is still moving 3 s later, it returns with a note. A simulator already unlocked still returns at once.
+
+### Fixed
+
+- `screenshot` on an iOS simulator no longer loses a mask, with nothing to say so, when another command reads the screen at the same time. The tree it placed its masks from could come back with elements missing. A read that still overlaps another, or a tree that only lost elements and does not read the same again, now has `maskUnproven: "overlap"` with a warning; `describe-ui` warns too. Reads through the warm input session and without it had the same fault.
+- `screenshot` on an iOS simulator has `maskUnproven: "truncated"` when its read of what the app hides from accessibility fails or runs out of time, where it said nothing.
+- A `--screenshot-on-fail` or `--screenshot-at` capture taken after a frozen display's recovery was cut short (`--deadline`, Ctrl+C) has `maskUnproven: "frozen"`, as the app may still be sliding in. The warning for such a capture no longer says the screen moved for 5 s when it was the lock screen that showed.
+- `alert` on an iOS simulator looks again before it refuses with "no app is beneath the alert", which a read cut short could cause with the app there all along.
+- A `screenshot` straight after `offsider wake` on an iOS simulator no longer has its masks a few points off the app, which was still sliding into place.
+
 ## [0.20.0] - 2026-12-25
 
 ### Added

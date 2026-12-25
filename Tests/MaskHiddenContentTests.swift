@@ -66,11 +66,25 @@ struct MaskHiddenContentTests {
 
     @Test("each unproven reason warns in its own words, naming what to check")
     func unprovenWords() {
-        for (reason, words) in [("truncated", "cut this accessibility tree short"), ("no-windows", "lists no windows"), ("modal", "a modal covers the app")] {
+        for (reason, words) in [("overlap", "something else read this screen at the same time"), ("truncated", "cut this accessibility tree short"), ("no-windows", "lists no windows"), ("modal", "a modal covers the app")] {
             let notice = ScreenCapture.unprovenNotice(reason, subject: "the video")
             let agent = AgentRenderer.notice(notice)
             #expect(agent.contains(words), "\(agent)")
             #expect(agent.contains("the video") && agent.contains("(maskUnproven)"), "\(agent)")
+        }
+    }
+
+    @Test("a masked picture whose tree another read overlapped is written and says its masks are unproven")
+    func overlappedTreeIsUnproven() async throws {
+        let tree = FakeUI.tree(width: 390, height: 844, [Self.address, Self.close])
+        for (tree, reason) in [(tree, nil), (tree.overlapping(), "overlap")] {
+            let backend = FakeDeviceBackend(trees: [tree], screenshots: [try ScreenshotMaskTests.whitePNG()], screen: ScreenshotMaskTests.screen)
+            let console = ConsoleCapture()
+            let result = try await Console.$current.withValue(console.console(out: .agent, err: .agent)) { try await ScreenshotMaskTests.capture(["--mask-label", "Close Sheet"], on: backend, environment: [:]) }
+            defer { try? FileManager.default.removeItem(atPath: result.path) }
+            #expect(result.report.maskUnproven == reason)
+            #expect(console.err.contains("(maskUnproven)") == (reason != nil), "\(console.err)")
+            #expect(result.report.masked == 1)
         }
     }
 

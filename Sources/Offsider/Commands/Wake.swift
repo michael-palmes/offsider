@@ -105,11 +105,13 @@ struct Wake: AsyncParsableCommand {
             throw CLIError(errorDescription: "wake is not available for \(route.device.rawValue).", reason: .notSupported)
         }
         let console = Console.current
-        let change = try await console.progress("Clearing the lock screen") {
+        let (change, still) = try await console.progress("Clearing the lock screen") {
             try await route.backend.prepare()
             _ = try await route.backend.requireBootedDevice(route.device)
-            return try await Self.wakeSimulator(on: backend, device: route.device)
+            let change = try await Self.wakeSimulator(on: backend, device: route.device)
+            return (change, change.presses == 0 ? true : await Self.comesToRest(on: backend, device: route.device))
         }
+        if !still { console.notice(Self.movingNotice) }
         let view = Self.iosView(change, device: route.device)
         DevicePersonView.emit(json ? view.json : view.text, json: json, person: DevicePersonView.receipt(view.person), console: console)
     }
@@ -147,6 +149,34 @@ struct Wake: AsyncParsableCommand {
             )
         }
     }
+
+    /// How long a woken screen gets to stop: the app slides in well inside it, and an app that animates on its own never stops.
+    static let stillLimit: TimeInterval = 3
+    /// How long pictures alone get before the screen's elements are read for a blinking caret, which costs more than the slide itself.
+    static let picturesLimit: TimeInterval = 1.5
+
+    /// Waits for the app to finish sliding in, as its elements already report where they will end; false when the screen kept moving. One that cannot be read is left to the next command, which says so itself.
+    @MainActor
+    static func comesToRest(on backend: any DeviceBackend, device: DeviceID, environment: TreeCacheEnvironment = .current) async -> Bool {
+        func settles(within limit: TimeInterval, over tree: UITree) async throws -> Bool {
+            try await FrozenDisplay.settled(within: limit, environment: environment) {
+                FrozenDisplay.Shot(capture: try await ScreenCapture.capture(backend, device: device), tree: tree)
+            } != nil
+        }
+        do {
+            return try await Timings.measure("wake-still") {
+                if try await settles(within: picturesLimit, over: UITree(platform: .ios, device: device.rawValue, roots: [])) { return true }
+                return try await settles(within: stillLimit - picturesLimit, over: try await backend.accessibilityTree(for: device))
+            }
+        } catch {
+            return true
+        }
+    }
+
+    static let movingNotice = Notice.note(
+        "The screen is still moving",
+        agent: "The screen was still moving \(Int(stillLimit)) s after it woke, as an animation does, so a masked picture taken now can have its masks out of place."
+    )
 
     static func iosView(_ change: IOSDeviceScreenChange, device: DeviceID) -> (text: String, json: String, person: String) {
         let was = change.wasOn ? (change.wasLocked ? "on, locked" : "on, unlocked") : "off"

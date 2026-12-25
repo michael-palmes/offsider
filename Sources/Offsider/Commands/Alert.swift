@@ -351,12 +351,12 @@ struct AlertCommand: AsyncParsableCommand {
         return package
     }
 
-    /// The prompt, read once more after `lateWait` when none was up: one can take a moment to show, as on a screen just woken.
+    /// The prompt, read once more after `lateWait` when none was up or no app was listed beneath it: either can take a moment to show, as on a screen just woken.
     @MainActor
     static func firstRead(_ app: String, on backend: any AppPromptReading, device: DeviceID, watchdog: DeviceWatchdog, clock: PollClock) async throws -> (prompt: AppPrompt, tree: UITree) {
         do {
             return try await watchdog.guardingRead(of: device, extra: DeviceClaims.current.longestWait) { try await backend.appPrompt(for: app, on: device) }
-        } catch AppPromptRefusal.notShown {
+        } catch let refusal as AppPromptRefusal where refusal.mayPass {
             try await clock.sleep(.milliseconds(Int(lateWait * 1000)))
             return try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: app, on: device) }
         }
@@ -372,7 +372,13 @@ struct AlertCommand: AsyncParsableCommand {
         var unchangedSince = started
         while true {
             try await clock.sleep(settlePoll)
-            let again = try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: first.prompt.app, on: device) }
+            let again: (prompt: AppPrompt, tree: UITree)
+            do {
+                again = try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: first.prompt.app, on: device) }
+            } catch AppPromptRefusal.nothingBeneath where clock.now() - started < settleWait {
+                unchangedSince = clock.now()
+                continue
+            }
             var held = again.prompt
             held.motion = read.prompt.motion
             if held != read.prompt || again.prompt.motion == .animating {
@@ -402,6 +408,8 @@ struct AlertCommand: AsyncParsableCommand {
             do {
                 let now = try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: answered.app, on: device).prompt }
                 if now.token != answered.token || now.title != answered.title || now.buttons.map(\.label) != answered.buttons.map(\.label) { return now }
+                gone = false
+            } catch AppPromptRefusal.nothingBeneath {
                 gone = false
             } catch is AppPromptRefusal {
                 gone = true
@@ -463,6 +471,8 @@ struct AlertCommand: AsyncParsableCommand {
                 errorDescription: "A permission prompt is in front \(on), but \(TerminalText.line(why, cap: 200)), so Offsider cannot say it is \(app)'s and left it. Nothing was sent.",
                 reason: .systemPromptInFront, hint: hint
             )
+        case .nothingBeneath(let alert):
+            return failure(.otherApp(requester: nil, why: "no app is beneath the alert \(alert)"), app: app, device: device)
         case .notPermission(let what):
             return CLIError(
                 errorDescription: "What is in front \(on) is \(TerminalText.line(what, cap: 200)), not a permission prompt \(app) raised, and alert answers only those. Nothing was sent.",

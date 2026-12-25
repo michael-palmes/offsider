@@ -33,8 +33,9 @@ public enum IOSPermissionAlert {
             throw AppPromptRefusal.notShown(front: cards.count == 1 ? cards[0].bundle : nil)
         }
         let shown = TerminalText.quoted(SelectorText.truncated(title, limit: 120))
-        guard let card = cards.first, cards.count == 1 else {
-            throw AppPromptRefusal.otherApp(requester: nil, why: cards.isEmpty ? "no app is beneath the alert \(shown)" : "more than one app is beneath the alert \(shown)")
+        guard let card = cards.first else { throw AppPromptRefusal.nothingBeneath(alert: shown) }
+        guard cards.count == 1 else {
+            throw AppPromptRefusal.otherApp(requester: nil, why: "more than one app is beneath the alert \(shown)")
         }
         guard card.bundle == app else {
             throw AppPromptRefusal.otherApp(requester: card.bundle, why: "the alert \(shown) is over \(card.bundle)")
