@@ -297,13 +297,15 @@ struct Screenshot: AsyncParsableCommand {
         }
         let captureMs = Self.milliseconds(since: captureStarted)
         var recovered: String?
+        var mayBeFrozen = false
         if let read = tree, selected == nil, shownWidget == nil {
-            let fresh = await FrozenDisplay.screen(capture, tree: read, device: booted.id, restart: recover ? FrozenDisplay.restart(on: backend, device: booted.id) : nil) {
+            let shown = try await FrozenDisplay.screen(capture, tree: read, device: booted.id, restart: recover ? FrozenDisplay.restart(on: backend, device: booted.id) : nil) {
                 let tree = try await treeSource()
-                return FrozenDisplay.Recovered(capture: try await ScreenCapture.capture(backend, device: booted.id), tree: tree)
+                return FrozenDisplay.Shot(capture: try await ScreenCapture.capture(backend, device: booted.id), tree: tree)
             }
-            if let fresh {
-                (capture, tree, recovered) = (fresh.capture, fresh.tree, "display")
+            (capture, tree, mayBeFrozen) = (shown.shot.capture, shown.shot.tree, shown.unproven)
+            if shown.recovered {
+                recovered = "display"
                 recorder.update(token) { $0.recovered = "display" }
             }
         }
@@ -323,6 +325,7 @@ struct Screenshot: AsyncParsableCommand {
                 let quiet = config.selectorNames.subtracting(Self.selectorNames(own))
                 result.unmatched.removeAll(where: quiet.contains)
             }
+            if mayBeFrozen, result.unproven == nil { result.unproven = FrozenDisplay.unprovenReason }
             if let prompt {
                 result.unproven = "prompt"
                 Console.current.notice(.warning(
@@ -340,7 +343,7 @@ struct Screenshot: AsyncParsableCommand {
                 }
                 if result.unlistedEmails > 0 {
                     console.notice(ScreenCapture.unlistedEmailNotice(result.unlistedEmails, subject: "the image"))
-                } else if let unproven = result.unproven, unproven != "remembered" {
+                } else if let unproven = result.unproven, unproven != "remembered", unproven != FrozenDisplay.unprovenReason {
                     console.notice(ScreenCapture.unprovenNotice(unproven, subject: "the image"))
                 }
             }
