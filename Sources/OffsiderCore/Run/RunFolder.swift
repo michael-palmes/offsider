@@ -158,14 +158,15 @@ public struct RunFolder: Equatable, Sendable {
             throw StateError(path: target, detail: "is not a run.json Offsider wrote; \(restart())")
         }
         guard let masks = state.masks.resolved(in: .current) else {
-            throw StateError(path: target, detail: "names a mask file in another home folder, so which file it means here is not known; \(restart(maskFiles: state.masks.fileList))")
+            throw StateError(path: target, detail: "names a mask file in another home folder, so which file it means here is not known; \(restart(keeping: state.masks))")
         }
         state.masks = masks
         return state
     }
 
-    private func restart(maskFiles: [String] = []) -> String {
-        "move it aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))\(maskFiles.map { " --mask-file \(DeviceLeaseRules.shellWord($0))" }.joined())`"
+    private func restart(keeping masks: RunMasks = RunMasks()) -> String {
+        let flags = masks.ids.map { ("--mask-id", $0) } + masks.fileList.map { ("--mask-file", $0) }
+        return "move it aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))\(flags.map { " \($0.0) \(DeviceLeaseRules.shellWord($0.1))" }.joined())`"
     }
 
     /// What makes an existing `run.json` unsafe to trust, with its fix; nil when `lstat` finds nothing wrong.
@@ -302,7 +303,11 @@ public struct RunFolder: Equatable, Sendable {
     }
 
     static func lines(_ data: Data) -> [RunManifestLine] {
-        String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { try? RunManifestLine(jsonLine: String($0)) }
+        String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { text in
+            guard var line = try? RunManifestLine(jsonLine: String(text)) else { return nil }
+            line.ask = line.ask.map(HomeFolder.current.wholeCommand)
+            return line
+        }
     }
 
     /// Why `privateManifestRead` read nothing from a folder that is there.

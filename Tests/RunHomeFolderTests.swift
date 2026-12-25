@@ -160,12 +160,12 @@ struct RunHomeFolderTests {
         let theirs = try Self.home(fixture, "you", ids: "other").folder
         let dir = fixture.folder()
         _ = try HomeFolder.$current.withValue(mine) {
-            try fixture.start(dir, masks: RunMasks(files: [maskFile]), variables: ["OFFSIDER_RUN": dir])
+            try fixture.start(dir, masks: RunMasks(ids: ["card number"], files: [maskFile]), variables: ["OFFSIDER_RUN": dir])
         }
         HomeFolder.$current.withValue(theirs) {
             let error = #expect(throws: CLIError.self) { try Self.loadedIDs(fixture, dir) }
             #expect(error?.reason == .runUnavailable)
-            #expect(error?.userFacingDescription.contains("offsider run start \(dir) --mask-file '~/app/run.mask.json'") == true)
+            #expect(error?.userFacingDescription.contains("offsider run start \(dir) --mask-id 'card number' --mask-file '~/app/run.mask.json'") == true)
             #expect(throws: RunFolder.StateError.self) { try RunFolder(path: dir).reserveNumber(now: fixture.now) }
         }
         try HomeFolder.$current.withValue(mine) { () throws -> Void in #expect(try Self.loadedIDs(fixture, dir) == ["balance"]) }
@@ -220,10 +220,33 @@ struct RunHomeFolderTests {
         (#"{"raw":"\\/homes\\/me\\/app"}"#, #"{"raw":"~\\/app"}"#),
         ("?file=%2Fhomes%2Fme%2Fapp&dir=%2fhomes%2fme", "?file=~%2Fapp&dir=~"),
         ("%252Fhomes%252Fme%252Fapp", "~%252Fapp"),
+        (#"\\\\\\\\\\\\\\/homes\\\\\\\\\\\\\\/me\\\\\\\\\\\\\\/app"#, #"~\\\\\\\\\\\\\\/app"#),
+        ("/private/tmp/agent/-homes-me-project/after.png", "/private/tmp/agent/~-project/after.png"),
+        ("/tmp/-homes-me2-project", "/tmp/-homes-me2-project"),
         ("/homes/me2/app and /homes/me_old", "/homes/me2/app and /homes/me_old"),
         ("/homes/you/me and /homes", "/homes/you/me and /homes"),
     ])
     func spellings(text: String, expected: String) {
         #expect(HomeFolder(path: "/homes/me").shortened(text) == expected)
+    }
+
+    @Test("a person's step naming an agent's folder is short in the manifest and works again when the run is read")
+    func personStepInAgentFolder() throws {
+        let fixture = try RunFixture()
+        let folder = try RunFolder.prepare(fixture.folder()).folder
+        let ask = "Can you run `offsider app install '/tmp/agent/-homes-first-last-app/My App.apk' ~/b.apk` with file:///homes/first.last/c?"
+        try HomeFolder.$current.withValue(HomeFolder(path: "/homes/first.last")) {
+            try folder.append(RunManifestLine(command: "app install", time: fixture.now, ms: 1, exit: 1, ask: ask))
+            let saved = try String(contentsOfFile: folder.file(RunFolder.manifestName), encoding: .utf8)
+            #expect(!saved.contains("first"))
+            #expect(folder.manifest().first?.ask == ask.replacingOccurrences(of: "/homes/first.last", with: "~"))
+            #expect(folder.privateManifestRead().lines.first?.ask == folder.manifest().first?.ask)
+        }
+    }
+
+    @Test("a name with a dot is hidden in an agent's folder too, and a home one folder deep never eats a flag")
+    func hyphenatedNames() {
+        #expect(HomeFolder(path: "/homes/first.last").shortened("/tmp/-homes-first-last-app/a.png") == "/tmp/~-app/a.png")
+        #expect(HomeFolder(path: "/homes").shortened("--homes /homes/x") == "--homes ~/x")
     }
 }
