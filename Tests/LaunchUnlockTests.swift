@@ -130,6 +130,19 @@ struct LaunchUnlockTests {
         }
     }
 
+    @Test("an alarm over the lock screen starts nothing, types nothing and names what to look at", arguments: Start.allCases)
+    func alarmStartsNothing(_ start: Start) async throws {
+        try await Self.withCode { store, _ in
+            let backend = Self.phone(AwakeReading(screen: .on, lockScreen: .hidden, credential: "pin", coveredLock: .secure))
+            backend.foregrounds = [ForegroundActivities(top: "com.example.clock/.Alarm", home: nil)]
+            let error = await #expect(throws: CLIError.self) { try await start.run(backend) }
+            #expect(error?.reason == .deviceLocked && error?.ask == nil)
+            #expect(error?.hint == "offsider describe-ui --device emulator-5598")
+            #expect(error?.userFacingDescription.contains("Close com.example.clock first.") == true)
+            #expect(backend.codesAtStart.isEmpty && backend.enteredCodes.isEmpty && store.reads == 0)
+        }
+    }
+
     @Test("with no saved code nothing starts, and the step is saving one", arguments: Start.allCases)
     func noSavedCode(_ start: Start) async throws {
         try await Self.withCode(nil) { _, _ in
