@@ -630,13 +630,16 @@ enum LoginFlow {
         }
     }
 
+    /// Why typing stopped with nothing sent, so the same text may go once more: any other reason can leave text in a field.
+    static let typedNothing: Set<FailureReason> = [.noFocusedField, .focusNotConfirmed]
+
     /// True when a saved-password sheet took the field's focus and was declined before the text went in.
     @discardableResult
     static func type(_ text: String, into field: UINode, services: Services) async throws -> Bool {
         do {
             try await services.typeText(text, field)
             return false
-        } catch let error where (error as? any OffsiderFailure)?.reason == .noFocusedField {
+        } catch let error where ((error as? any OffsiderFailure)?.reason).map(typedNothing.contains) == true {
             // Android opens the sheet as a field takes focus, and the sheet keeps the focus.
             guard services.declinesPrompts, let screen = await services.readBehindSheet() else { throw error }
             let found = await services.fillSheet(screen) ?? SavePrompts.playServicesSheet(in: screen)

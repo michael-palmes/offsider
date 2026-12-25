@@ -16,7 +16,8 @@ struct RecordVideo: AsyncParsableCommand {
         --mask-label-contains, --mask-text and --mask-emails exit 1 with video_unmasked and write nothing, as does \
         a recording while the evidence run masks emails or ids. One tree read before the first frame refuses the same way \
         when a password field, keyboard text beside the keys, an iOS keyboard's bar or Android's copy preview is on screen or the tree cannot be read \
-        (OFFSIDER_MASK_SECURE=0 skips it outside a run); \
+        (OFFSIDER_MASK_SECURE=0 skips it outside a run). \
+        An Android autofill chip with a saved email can still show, as the tree may not list its text: use `screenshot`, or run `offsider keyboard hide` first. \
         --unmasked records anyway, with a warning; when an agent runs it, a person confirms first (person_required without a terminal). For masked evidence use \
         `screenshot` or screenshot steps in a batch. Only that read holds the device (--wait-lock waits for it on Android), so other commands can read and \
         drive it while it records; a recording sends no input. It records until --duration runs out (10 minutes without it) or \

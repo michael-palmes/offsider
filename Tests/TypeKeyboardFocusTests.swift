@@ -32,9 +32,11 @@ struct TypeKeyboardFocusTests {
     }
 
     /// Serves one tree per stage, moving on with each input: before the tap, after it, then after the text.
-    final class StagedBackend: FakeDeviceBackend {
+    final class StagedBackend: FakeDeviceBackend, SystemWindowOwnerReading {
         let stages: [UITree]
         let text = RecordingTextInputSession()
+        /// The app the window manager names under a focused system window.
+        var beneath: String?
         private(set) var inputs = 0
 
         init(_ stages: [UITree], platform: DevicePlatform = .android) {
@@ -47,6 +49,8 @@ struct TypeKeyboardFocusTests {
         }
 
         override func openInputSession(for id: DeviceID) async throws -> any InputSession { makeSession() }
+
+        func appBeneathSystemWindow(on id: DeviceID) async throws -> String? { beneath }
 
         func makeSession() -> StagingSession {
             StagingSession(inner: text) { [unowned self] in inputs += 1 }
