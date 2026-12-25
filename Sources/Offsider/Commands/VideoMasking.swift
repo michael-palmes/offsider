@@ -105,13 +105,16 @@ struct VideoMaskOptions: ParsableArguments {
     @MainActor
     static func requireNoSecureField(command: String, backend: any DeviceBackend, device: DeviceID) async throws {
         let config = try MaskConfigs.current()
-        let tree: UITree
+        @MainActor func read() async throws -> UITree {
+            if let reader = backend as? any MaskTreeReading { return try await reader.maskTree(for: device) }
+            return try await backend.readingWithGaps(on: device) { try await backend.accessibilityTree(for: device) }
+        }
+        var tree: UITree
         do {
-            if let reader = backend as? any MaskTreeReading {
-                tree = try await reader.maskTree(for: device)
-            } else {
-                tree = try await backend.readingWithGaps(on: device) { try await backend.accessibilityTree(for: device) }
-            }
+            tree = try await read()
+            // The check is made once for the whole video, so a tree that may lack the very field it looks for is read again.
+            if tree.overlapped { tree = try await read() }
+            if tree.overlapped { throw CLIError(errorDescription: "something else read the screen at the same time", reason: .treeReadFailed) }
         } catch let failure as any OffsiderFailure where failure.reason.exitCode.rawValue == OffsiderExitCode.deviceBusy.rawValue {
             throw failure
         } catch {

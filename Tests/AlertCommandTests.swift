@@ -357,7 +357,7 @@ struct AlertCommandTests {
         #expect(none.promptReads == 2)
     }
 
-    static let nothingBeneath = PromptBackend.Answer.refusal(.nothingBeneath(alert: "the prompt"))
+    static let nothingBeneath = PromptBackend.Answer.refusal(.nothingBeneath(alert: AppPrompt.shown(title: prompt.title)))
 
     @Test("a read with no app beneath the prompt is looked at again, at first and while the prompt settles, and the tap then lands", arguments: [
         [nothingBeneath, .prompt(prompt)],
@@ -389,6 +389,13 @@ struct AlertCommandTests {
 
         let answered = await Self.run(.deny, on: Self.backend([.prompt(Self.prompt)], afterTap: [Self.nothingBeneath, Self.gone]))
         #expect(answered.failure == nil && answered.report?.next == nil)
+    }
+
+    @Test("after the tap, another alert with no app beneath it is not the prompt that was answered, which has gone")
+    func anotherAlertOverTheHomeScreen() async {
+        let other = PromptBackend.Answer.refusal(.nothingBeneath(alert: AppPrompt.shown(title: "Allow Clock to send you notifications?")))
+        let answered = await Self.run(.accept, on: Self.backend([.prompt(Self.prompt)], afterTap: [other]))
+        #expect(answered.failure == nil && answered.sent.count == 1)
     }
 
     @Test("a prompt that leaves while it is being read is named as gone, with nothing sent")

@@ -5,10 +5,10 @@ import Foundation
 /// A read that finds the turn held too long goes ahead beside it, and both can tell they were not alone.
 public final class ReadTurn: @unchecked Sendable {
     public static let pollInterval: Duration = .milliseconds(5)
-    /// A turn whose latest read began longer ago than this no longer holds the others up: past the slowest healthy read, well inside the 30 s limit on one.
-    public static let holdLimit: TimeInterval = 5
-    /// The longest one read waits, however many are ahead of it.
-    public static let waitLimit: TimeInterval = 10
+    /// A turn whose latest try at a read began longer ago than this no longer holds the others up: a try gets 5 s to open its session, then has a tree to read.
+    public static let holdLimit: TimeInterval = 8
+    /// The longest one read waits, however many are ahead of it: past the 14 s a read of a starting simulator can take, inside the 30 s limit on one.
+    public static let waitLimit: TimeInterval = 15
     static let shortestWait: TimeInterval = 0.25
 
     /// Held exclusively for a turn, its modification time the start of the turn's latest read; a read going ahead beside one holds `beside` shared and adds a byte to it, which the turn's holder looks for.
@@ -81,7 +81,7 @@ public final class ReadTurn: @unchecked Sendable {
         startedAlone && beside >= 0 && Self.size(of: beside) == 0
     }
 
-    /// Another read of the same turn begins, so the turn is not stuck.
+    /// Another read of the same turn begins, or another try at one, so the turn is not stuck.
     public func renew() {
         guard isHolder, turn >= 0 else { return }
         futimes(turn, nil)

@@ -63,6 +63,12 @@ enum FrozenDisplay {
             (record.recoveredAt, record.recovering, record.stuck) = (recoveredAt, recovering, stuck)
             return (try? OffsiderPrivateDirectory.writeAtomically(record.encoded(), named: name, in: directory)) != nil
         }
+
+        /// Saves a record made over several captures, keeping what another command's recovery wrote meanwhile.
+        func saveKeepingSigns(_ record: FrozenDisplayRecord) {
+            let now = read()
+            save(record, recoveredAt: now?.recoveredAt, recovering: now?.recovering ?? false, stuck: now?.stuck == true && now?.image == record.image)
+        }
     }
 
     /// Records a new picture; returns one that looks frozen. Off with the tree cache, and for any device that is not a simulator; a failed read or write only skips the check.
@@ -106,7 +112,8 @@ enum FrozenDisplay {
         }
         let earlier = RecordFile(device, environment: environment)?.read()
         guard let frozen = check(first.capture, tree: first.tree, device: device, environment: environment) else {
-            return await whole(first, since: earlier, device: device, environment: environment, recapture: recapture)
+            // A capture that may press nothing can be of a held finger, which each further read keeps down longer.
+            return await whole(first, since: earlier, rereads: restart == nil ? 1 : rereads, device: device, environment: environment, recapture: recapture)
         }
         let last = frozen.previous.recoveredAt
         guard let fresh = try? await recapture(), let again = record(fresh.capture, tree: fresh.tree) else {
@@ -157,7 +164,7 @@ enum FrozenDisplay {
 
     /// A changed picture over a tree that only lost elements is a closed view, or a read that something outside Offsider's turns cut short: it is read again until two reads list as many, and one that never does proves no mask.
     private static func whole(
-        _ first: Shot, since earlier: FrozenDisplayRecord?, device: DeviceID, environment: TreeCacheEnvironment, recapture: @MainActor () async throws -> Shot
+        _ first: Shot, since earlier: FrozenDisplayRecord?, rereads: Int, device: DeviceID, environment: TreeCacheEnvironment, recapture: @MainActor () async throws -> Shot
     ) async -> Outcome {
         guard let earlier, let file = RecordFile(device, environment: environment),
               var latest = record(first.capture, tree: first.tree), latest.onlyLost(since: earlier) else { return Outcome(shot: first) }
@@ -167,11 +174,11 @@ enum FrozenDisplay {
             let agrees = read.elements?.frames.count == latest.elements?.frames.count
             (shot, latest) = (next, read)
             if agrees {
-                file.save(read, recoveredAt: earlier.recoveredAt)
+                file.saveKeepingSigns(read)
                 return Outcome(shot: next)
             }
         }
-        file.save(latest, recoveredAt: earlier.recoveredAt)
+        file.saveKeepingSigns(latest)
         return Outcome(shot: Shot(capture: shot.capture, tree: shot.tree.overlapping()))
     }
 

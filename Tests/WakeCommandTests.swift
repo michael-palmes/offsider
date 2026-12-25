@@ -212,9 +212,15 @@ struct WakeCommandTests {
         let moving = try await Self.comesToRest(restless)
         #expect(!moving.rests)
         #expect(moving.seconds <= Wake.stillLimit + 0.1)
-        #expect(AgentRenderer.notice(Wake.movingNotice).contains("still moving 3 s after it woke"))
+        #expect(AgentRenderer.notice(Wake.movingNotice).contains("not seen to be still within 3 s of waking"))
 
         #expect(try await Self.comesToRest([]).rests)
+    }
+
+    @Test("a woken simulator whose captures never come back does not hold wake up: it returns, saying the screen may still be moving", .timeLimit(.minutes(1)))
+    func capturesNeverReturn() async {
+        let backend = HangingShotBackend(session: RecordingInputSession())
+        #expect(await !Wake.comesToRest(on: backend, device: Self.simulator, answerLimit: 0.05))
     }
 
     static func homePresses(_ backend: FakeDeviceBackend) -> Int {

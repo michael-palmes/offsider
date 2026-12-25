@@ -269,6 +269,7 @@ struct AccessibilityFetcher {
         var tries = 0
         while true {
             tries += 1
+            if tries > 1 { SimulatorReads.triesAgain(at: simulatorUDID) }
             do {
                 return try await operation()
             } catch where isStartupFailure(error, frontmost: frontmost) {
@@ -300,10 +301,12 @@ struct AccessibilityFetcher {
                 throw error
             }
             logger.info().log("Accessibility transport failed; restarting testmanagerd and retrying once")
+            SimulatorReads.triesAgain(at: simulatorUDID)
             try await recoverTestManagerDaemon(
                 simulatorUDID: simulatorUDID,
                 dependencies: dependencies
             )
+            SimulatorReads.triesAgain(at: simulatorUDID)
             return try await operation()
         }
     }

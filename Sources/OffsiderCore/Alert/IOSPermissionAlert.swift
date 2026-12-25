@@ -32,7 +32,7 @@ public enum IOSPermissionAlert {
             }
             throw AppPromptRefusal.notShown(front: cards.count == 1 ? cards[0].bundle : nil)
         }
-        let shown = TerminalText.quoted(SelectorText.truncated(title, limit: 120))
+        let shown = AppPrompt.shown(title: title)
         guard let card = cards.first else { throw AppPromptRefusal.nothingBeneath(alert: shown) }
         guard cards.count == 1 else {
             throw AppPromptRefusal.otherApp(requester: nil, why: "more than one app is beneath the alert \(shown)")
@@ -53,7 +53,7 @@ public enum IOSPermissionAlert {
 
     /// The alert as a prompt for `app` when its title names `appName` first and it asks something; throws what it is otherwise.
     static func prompt(_ alert: UINode, title: String, frame: UIFrame, app: String, appName: String?) throws -> AppPrompt {
-        let shown = TerminalText.quoted(SelectorText.truncated(title, limit: 120))
+        let shown = AppPrompt.shown(title: title)
         guard let named = firstQuotedName(in: title) else {
             throw AppPromptRefusal.notPermission(what: "the system alert \(shown), which names no app")
         }

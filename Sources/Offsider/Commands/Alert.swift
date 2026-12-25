@@ -409,8 +409,8 @@ struct AlertCommand: AsyncParsableCommand {
                 let now = try await watchdog.guardingRead(of: device) { try await backend.appPrompt(for: answered.app, on: device).prompt }
                 if now.token != answered.token || now.title != answered.title || now.buttons.map(\.label) != answered.buttons.map(\.label) { return now }
                 gone = false
-            } catch AppPromptRefusal.nothingBeneath {
-                gone = false
+            } catch AppPromptRefusal.nothingBeneath(let alert) {
+                gone = alert != AppPrompt.shown(title: answered.title)
             } catch is AppPromptRefusal {
                 gone = true
             } catch let error where error is CancellationError {

@@ -239,6 +239,34 @@ struct SimulatorReadsTests {
         }
     }
 
+    @Test("each new try at a read that found no session, or lost its service, renews the turn, so a slow start is never read beside", arguments: [true, false])
+    func newTriesRenew(starting: Bool) async throws {
+        try await Self.withTurns { turns in
+            let udid = UUID().uuidString
+            let file = "\(turns.root)/locks/\(DeviceLockKey(platform: .ios, id: udid).fileName).read"
+            let old = Date(timeIntervalSinceNow: -ReadTurn.holdLimit - 1)
+            var ages: [TimeInterval] = []
+            func read() async throws {
+                let began = try #require(try FileManager.default.attributesOfItem(atPath: file)[.modificationDate] as? Date)
+                ages.append(Date().timeIntervalSince(began))
+                guard ages.count == 1 else { return }
+                try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file)
+                throw starting
+                    ? NSError(domain: "com.facebook.FBSimulatorControl.AccessibilityBootstrap", code: 4)
+                    : NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Channel disconnected"])
+            }
+            try await SimulatorReads.turn(at: udid) { _ in
+                if starting {
+                    try await AccessibilityFetcher.retryingStartupFailure(simulatorUDID: udid, frontmost: true, logger: OffsiderLogger(), sleep: { _ in }, operation: read)
+                } else {
+                    let dependencies = AccessibilityRecoveryDependencies(runProcess: { _, _, _ in 0 }, wait: { _ in })
+                    try await AccessibilityFetcher.retryingAfterTestManagerRecovery(simulatorUDID: udid, logger: OffsiderLogger(), dependencies: dependencies, operation: read)
+                }
+            }
+            #expect(ages.count == 2 && ages.allSatisfy { $0 < ReadTurn.holdLimit })
+        }
+    }
+
     @Test("a turn that cannot be taken never fails the read, which then counts as not alone; a cancelled one does")
     func noTurn() async throws {
         let udid = UUID().uuidString

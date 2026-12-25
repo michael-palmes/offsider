@@ -30,6 +30,11 @@ enum SimulatorReads {
         return try await read(turn)
     }
 
+    /// A read of this command's turn at `udid` begins another try, so other commands go on waiting for it.
+    static func triesAgain(at udid: String) {
+        held[udid]?.taken?.renew()
+    }
+
     private static func begin(_ udid: String) async throws -> Turn {
         while true {
             if let turn = held[udid] {

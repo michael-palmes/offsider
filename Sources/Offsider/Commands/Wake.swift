@@ -154,28 +154,34 @@ struct Wake: AsyncParsableCommand {
     static let stillLimit: TimeInterval = 3
     /// How long pictures alone get before the screen's elements are read for a blinking caret, which costs more than the slide itself.
     static let picturesLimit: TimeInterval = 1.5
+    /// The longest a simulator that is slow to answer, or never does, holds up a `wake` that has already worked.
+    static let answerLimit: TimeInterval = 5
 
-    /// Waits for the app to finish sliding in, as its elements already report where they will end; false when the screen kept moving. One that cannot be read is left to the next command, which says so itself.
+    /// Waits for the app to finish sliding in, as its elements already report where they will end; false when the screen kept moving or did not answer in time. One that cannot be read is left to the next command, which says so itself.
     @MainActor
-    static func comesToRest(on backend: any DeviceBackend, device: DeviceID, environment: TreeCacheEnvironment = .current) async -> Bool {
-        func settles(within limit: TimeInterval, over tree: UITree) async throws -> Bool {
+    static func comesToRest(on backend: any DeviceBackend, device: DeviceID, environment: TreeCacheEnvironment = .current, answerLimit: TimeInterval = answerLimit) async -> Bool {
+        @MainActor func settles(within limit: TimeInterval, over tree: UITree) async throws -> Bool {
             try await FrozenDisplay.settled(within: limit, environment: environment) {
                 FrozenDisplay.Shot(capture: try await ScreenCapture.capture(backend, device: device), tree: tree)
             } != nil
         }
         do {
             return try await Timings.measure("wake-still") {
-                if try await settles(within: picturesLimit, over: UITree(platform: .ios, device: device.rawValue, roots: [])) { return true }
-                return try await settles(within: stillLimit - picturesLimit, over: try await backend.accessibilityTree(for: device))
+                try await DoctorProbes.withTimeout(answerLimit, operation: "Waiting for a still screen") {
+                    if try await settles(within: picturesLimit, over: UITree(platform: .ios, device: device.rawValue, roots: [])) { return true }
+                    return try await settles(within: stillLimit - picturesLimit, over: try await backend.accessibilityTree(for: device))
+                }
             }
+        } catch is DoctorTimeoutError {
+            return false
         } catch {
             return true
         }
     }
 
     static let movingNotice = Notice.note(
-        "The screen is still moving",
-        agent: "The screen was still moving \(Int(stillLimit)) s after it woke, as an animation does, so a masked picture taken now can have its masks out of place."
+        "The screen may still be moving",
+        agent: "The screen was not seen to be still within \(Int(stillLimit)) s of waking, as with an animation or a simulator slow to answer, so a masked picture taken now can have its masks out of place."
     )
 
     static func iosView(_ change: IOSDeviceScreenChange, device: DeviceID) -> (text: String, json: String, person: String) {

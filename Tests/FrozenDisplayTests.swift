@@ -31,6 +31,8 @@ struct FrozenDisplayTests {
         var restartError: (any Error)?
         /// Runs as Lock would be sent.
         var onRestart: (() throws -> Void)?
+        /// Runs as each further capture is taken, as another command would act meanwhile.
+        var onRecapture: (() throws -> Void)?
         private(set) var restarts = 0
         /// Captures taken after the first one of the last `shot`.
         private(set) var recaptures = 0
@@ -69,6 +71,7 @@ struct FrozenDisplayTests {
                     try await FrozenDisplay.screen(capture, tree: tree, device: device, restart: restart) { [unowned self] in
                         now += 0.1
                         recaptures += 1
+                        try onRecapture?()
                         let next = script.count > 1 ? script.removeFirst() : script[0]
                         return FrozenDisplay.Shot(capture: try ScreenCapture.make(png: next.picture, platform: platform, screen: screen), tree: next.tree)
                     }
@@ -280,13 +283,49 @@ struct FrozenDisplayTests {
         for (name, now, fresh, tree, reads, overlapped) in cases {
             let harness = try Harness()
             defer { harness.remove() }
+            harness.afterRecovery = [(moved, full)]
             try await harness.shot(full, try Self.picture())
             harness.fresh = fresh.map { (moved, $0) }
             let outcome = try await harness.shot(now, moved)
+            #expect(harness.restarts == 0, "\(name)")
             #expect(harness.recaptures == reads, "\(name)")
             #expect(outcome.shot.tree == (overlapped ? tree.overlapping() : tree), "\(name)")
             #expect(ScreenCapture.unproven(outcome.shot.tree) == (overlapped ? "overlap" : nil), "\(name)")
         }
+    }
+
+    @Test("a capture that may press nothing, as of a held finger, is read again once at most, and is unproven when that read lists another number of elements")
+    func heldFingerIsReadAgainOnce() async throws {
+        let full = Self.page(), noToolbar = Self.page(toolbar: false)
+        let moved = try Self.picture(marked: [(5, 5)])
+        for (fresh, unproven) in [(noToolbar, nil), (full, "overlap")] {
+            let harness = try Harness()
+            defer { harness.remove() }
+            try await harness.shot(full, try Self.picture())
+            harness.fresh = [(moved, fresh)]
+            let outcome = try await harness.shot(noToolbar, moved)
+            #expect(harness.recaptures == 1)
+            #expect(ScreenCapture.unproven(outcome.shot.tree) == unproven)
+        }
+    }
+
+    @Test("a recovery another command began while the tree was read again keeps its sign and its time", arguments: [true, false])
+    func rereadsKeepAnotherRecoverysSign(agrees: Bool) async throws {
+        let full = Self.page(), noToolbar = Self.page(toolbar: false)
+        let moved = try Self.picture(marked: [(5, 5)])
+        let harness = try Harness()
+        defer { harness.remove() }
+        try await harness.shot(full, try Self.picture())
+        let began = harness.now
+        harness.fresh = [(moved, agrees ? noToolbar : full)]
+        harness.onRecapture = {
+            var record = try #require(FrozenDisplayRecord(data: try Data(contentsOf: harness.recordURL)))
+            (record.recoveredAt, record.recovering) = (began, true)
+            try OffsiderPrivateDirectory.writeAtomically(record.encoded(), named: harness.recordURL.lastPathComponent, in: harness.directory)
+        }
+        try await harness.shot(noToolbar, moved)
+        let kept = try #require(FrozenDisplayRecord(data: try Data(contentsOf: harness.recordURL)))
+        #expect(kept.recovering && kept.recoveredAt == began)
     }
 
     @Test("a new picture whose tree gained an element, is the same, or is the first costs no second read, and a second read that fails keeps the picture unproven")

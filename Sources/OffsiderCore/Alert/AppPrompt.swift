@@ -123,6 +123,13 @@ public struct AppPrompt: Equatable, Sendable {
     }
 }
 
+extension AppPrompt {
+    /// A prompt's title as every refusal names it.
+    public static func shown(title: String) -> String {
+        TerminalText.quoted(SelectorText.truncated(title, limit: 120))
+    }
+}
+
 /// Why `alert` found no prompt it may read or answer for the app it was given.
 public enum AppPromptRefusal: Error, Equatable, Sendable {
     /// Nothing the system drew is in front; `front` names the app that is, when known.
