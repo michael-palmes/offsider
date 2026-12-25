@@ -35,7 +35,8 @@ struct Screenshot: AsyncParsableCommand {
         page found nothing is skipped. Use it only when the page on top is opaque: a translucent or animating page shows what is \
         beneath, so check the image. \
         Masks cover what the tree describes: web views, canvases, images and text drawn after the tree read can \
-        still show. Video is never masked: record-video and stream-video refuse while a password field or keyboard text is on screen. \
+        still show. Video is never masked: record-video and stream-video refuse to start while the tree lists a password field or \
+        keyboard text, but an Android autofill chip with a saved email can still show, as the tree may not list its text. \
         --widget captures only the app's own home screen widget on Android, cropped to the bounds the device reports and masked \
         like any capture; the launcher itself is never captured, and nothing is written unless the widget holds still and \
         nothing covers it. On an allowed phone a capture still works while the allowed app holds focus beneath a system window \
