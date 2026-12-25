@@ -55,6 +55,13 @@ struct LoginPasswordSheetTests {
 
     static var bullets: String { String(repeating: String(SecureText.bullet), count: password.count) }
 
+    /// Both ways typing stops because the sheet took or hid the field, each before any text goes out.
+    static let focusLost: [FailureReason] = [.noFocusedField, .focusNotConfirmed]
+
+    static func stopped(_ reason: FailureReason) -> CLIError {
+        CLIError(errorDescription: "The field did not take the text.", reason: reason)
+    }
+
     func run(_ script: LoginScript) async throws -> LoginReport {
         script.foregrounds = [Self.app]
         let credential = try #require(LoginCredential(username: Self.username, password: Self.password))
@@ -120,8 +127,8 @@ struct LoginPasswordSheetTests {
         #expect(script.declineTaps.isEmpty)
     }
 
-    @Test("a sheet that opens as the field takes focus is declined, and the same text is typed once more")
-    func declinedAfterFocus() async throws {
+    @Test("a sheet that opens as the field is tapped is declined, and the same text is typed once more", arguments: focusLost)
+    func declinedAfterFocus(reason: FailureReason) async throws {
         let script = LoginScript(trees: [
             Self.screen(),
             Self.screen(over: Self.sheet()),
@@ -129,7 +136,7 @@ struct LoginPasswordSheetTests {
             Self.screen(emailValue: Self.username),
             Self.screen(emailValue: Self.username, passwordValue: Self.bullets, submitEnabled: true),
         ])
-        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        script.typeErrors = [Self.stopped(reason)]
         let report = try await run(script)
         #expect(script.declineTaps == [Self.cancel])
         #expect(script.typed == [Self.username, Self.password])
@@ -137,10 +144,10 @@ struct LoginPasswordSheetTests {
         #expect(report.submitted)
     }
 
-    @Test("a sheet with no decline control is named with its fix in place of no_focused_field, and nothing on it is tapped")
-    func notClosable() async throws {
+    @Test("a sheet with no decline control is named with its fix in place of the lost focus, and nothing on it is tapped", arguments: focusLost)
+    func notClosable(reason: FailureReason) async throws {
         let script = LoginScript(trees: [Self.screen(), Self.screen(over: Self.sheet(decline: nil))])
-        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        script.typeErrors = [Self.stopped(reason)]
         let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
         #expect(stopped.reason == .systemPromptInFront)
         #expect(stopped.failureMessage.contains(Self.title))
@@ -172,23 +179,24 @@ struct LoginPasswordSheetTests {
         #expect(script.typed.isEmpty)
     }
 
-    @Test("another Play services window over the form is named after the focus fails, never tapped")
-    func otherPlayServicesNamed() async throws {
+    @Test("another Play services window over the form is named after the focus fails, never tapped", arguments: focusLost)
+    func otherPlayServicesNamed(reason: FailureReason) async throws {
         let script = LoginScript(trees: [Self.screen(), Self.screen(over: Self.otherPlayServicesWindow())])
-        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        script.typeErrors = [Self.stopped(reason)]
         let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
         #expect(stopped.reason == .systemPromptInFront)
         #expect(stopped.failureMessage.contains("Choose an account"))
         #expect(script.taps.isEmpty)
     }
 
-    @Test("on a phone in personal use nothing changes: the sheet is never read or tapped, and no_focused_field stands")
-    func personalPhoneUnchanged() async throws {
+    @Test("on a phone in personal use nothing changes: the sheet is never read or tapped, and the lost focus stands", arguments: focusLost)
+    func personalPhoneUnchanged(reason: FailureReason) async throws {
         let script = LoginScript(trees: [Self.screen(over: Self.sheet()), Self.screen(over: Self.sheet())])
         script.declinesPrompts = false
-        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        script.typeErrors = [Self.stopped(reason)]
         let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
-        #expect(stopped.reason == .noFocusedField)
+        #expect(stopped.reason == reason)
+        #expect(script.typed.isEmpty)
         #expect(script.taps.isEmpty)
         #expect(script.declineTaps.isEmpty)
     }
@@ -206,13 +214,59 @@ struct LoginPasswordSheetTests {
         #expect(!report.jsonLine().contains("passwordSheet"))
     }
 
-    @Test("no_focused_field with no sheet on screen is the error it was")
-    func focusFailureWithoutSheet() async throws {
+    @Test("a lost focus with no sheet on screen is the error it was, and nothing is typed again", arguments: focusLost)
+    func focusFailureWithoutSheet(reason: FailureReason) async throws {
         let script = LoginScript(trees: [Self.screen(), Self.screen()])
-        script.typeErrors = [CLIError(errorDescription: "No text field has focus.", reason: .noFocusedField)]
+        script.typeErrors = [Self.stopped(reason)]
         let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
-        #expect(stopped.reason == .noFocusedField)
+        #expect(stopped.reason == reason)
         #expect(script.taps.isEmpty)
+        #expect(script.typed.isEmpty)
+    }
+
+    @Test("text that may have reached a field is never typed again, even with the sheet up", arguments: [FailureReason.textNotAccepted, .commandFailed])
+    func sentTextNotRepeated(reason: FailureReason) async throws {
+        let script = LoginScript(trees: [Self.screen(), Self.screen(over: Self.sheet())])
+        script.typeErrors = [Self.stopped(reason)]
+        let stopped = try #require(await #expect(throws: LoginFailure.self) { try await self.run(script) })
+        #expect(stopped.reason == reason)
+        #expect(script.declineTaps.isEmpty)
+        #expect(script.typed.isEmpty)
+    }
+
+    @Test("with the real focus wait, a sheet that hides the password field is declined, and the password goes out once, into that field")
+    func realTypingSendsPasswordOnce() async throws {
+        let form = Self.screen(emailValue: Self.username)
+        let backend = TypeKeyboardFocusTests.StagedBackend([
+            form,
+            Self.alone(),
+            form,
+            Self.focusing("password-field", in: form),
+        ])
+        backend.beneath = Self.app
+        let route = DeviceRouter.Route(backend: backend, device: DeviceID(rawValue: "emulator-5554", platform: .android))
+        let services = LoginCommand.services(
+            on: route, app: Self.app, logger: OffsiderLogger(), nothingPersonal: true, step: { _, _ in }, ask: { _ in }, recordingLive: { _ in false }
+        )
+        let field = try #require(form.roots.flatMap { $0.flattened() }.first { $0.id == "password-field" })
+        let declined = try await TypeIntoTests.quiet { try await LoginFlow.type(Self.password, into: field, services: services) }
+
+        let tap = RecordingTextInputSession.Call.perform(.tapAt(x: 200.5, y: 338.5))
+        #expect(declined)
+        #expect(backend.text.calls == [tap, .perform(.tapAt(x: Self.cancel.x, y: Self.cancel.y)), tap, .replaceText(Self.password)])
+    }
+
+    /// `tree` with the field `id` holding the focus.
+    static func focusing(_ id: String, in tree: UITree) -> UITree {
+        func focus(_ node: UINode) -> UINode {
+            var copy = node
+            if node.id == id { copy.state.focused = true }
+            copy.children = node.children.map(focus)
+            return copy
+        }
+        var copy = tree
+        copy.roots = tree.roots.map(focus)
+        return copy
     }
 
     // MARK: The reader
