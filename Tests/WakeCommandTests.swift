@@ -121,7 +121,7 @@ struct WakeCommandTests {
     static let unlocked = SimulatorLockScreen(locked: false, blanked: false)
 
     /// A simulator whose lock screen each Home press moves to the next of `afterPresses`; a press past the list changes nothing.
-    final class SimulatorLockFake: FakeDeviceBackend, SimulatorLockReading {
+    class SimulatorLockFake: FakeDeviceBackend, SimulatorLockReading {
         var lock = WakeCommandTests.unlocked
         var afterPresses: [SimulatorLockScreen] = []
         var readError: (any Error)?
