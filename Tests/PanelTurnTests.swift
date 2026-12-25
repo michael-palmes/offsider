@@ -71,4 +71,28 @@ struct PanelTurnTests {
 
         #expect(answer[0].frame == UIFrame(x: 332, y: 324, width: 288, height: 48))
     }
+
+    // MARK: Which point an app is asked about
+
+    private static func asked(_ point: UIPoint, zoom: DisplayZoom? = nil, on geometry: PanelGeometry?) -> UIPoint {
+        IOSBackend.askedPoint(point, zoom: zoom, turn: geometry?.pointReadTurn)
+    }
+
+    @Test("folded and turned, a point read asks at the cover panel's own upright point, as measured on the Duo", arguments: [
+        (OrientationCoordinateMath.Orientation.landscapeFlipped, UIPoint(x: 371, y: 270), UIPoint(x: 196, y: 371)),
+        (.landscape, UIPoint(x: 307, y: 270), UIPoint(x: 270, y: 371)),
+    ])
+    func foldedAndTurned(orientation: OrientationCoordinateMath.Orientation, point: UIPoint, panel: UIPoint) {
+        #expect(Self.asked(point, on: PanelGeometry(display: DuoFixtures.cover, orientation: orientation)) == panel)
+    }
+
+    @Test("folded upright, unfolded however it is held, and on an ordinary iPhone, a point read asks at the screen's own point")
+    func askedAsIs() {
+        let point = UIPoint(x: 201, y: 270)
+        #expect(Self.asked(point, on: PanelGeometry(display: DuoFixtures.cover, orientation: .portrait)) == point)
+        for orientation in [OrientationCoordinateMath.Orientation.portrait, .portraitUpsideDown, .landscape, .landscapeFlipped] {
+            #expect(Self.asked(point, on: PanelGeometry(display: DuoFixtures.inner, orientation: orientation)) == point)
+        }
+        #expect(Self.asked(point, on: nil) == point)
+    }
 }

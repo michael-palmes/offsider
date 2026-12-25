@@ -16,6 +16,11 @@ public struct PanelGeometry: Equatable, Sendable {
         PanelTurn(orientation: orientation, panelWidth: display.pointWidth, panelHeight: display.pointHeight)
     }
 
+    /// How the point an app is asked about differs from the screen's: a foldable's cover panel answers at its own upright points, every other display at the screen's; nil when they agree.
+    public var pointReadTurn: PanelTurn? {
+        display.role == .cover ? turn : nil
+    }
+
     /// The panel's points, swapped when the UI is sideways on it.
     public var width: Double { orientation.isLandscape ? display.pointHeight : display.pointWidth }
     public var height: Double { orientation.isLandscape ? display.pointWidth : display.pointHeight }

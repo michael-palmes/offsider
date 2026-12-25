@@ -152,22 +152,28 @@ final class IOSBackend: DeviceBackend {
         if point != nil, !foldable, !zoomChecked.contains(id.rawValue) {
             _ = try await screenPointTree(for: id, point: nil, appPIDs: [])
         }
-        let layoutPoint = point.map { displayZooms[id.rawValue]?.layoutPoint($0) ?? $0 }
+        let cover = point == nil ? nil : await coverGeometry(of: simulator, on: id)
+        let layoutPoint = point.map { Self.askedPoint($0, zoom: displayZooms[id.rawValue], turn: cover?.pointReadTurn) }
         let firstRead: [UINode]
         do {
             firstRead = frameOnly
                 ? try IOSAccessibilityMapping.roots(fromJSON: try await AccessibilityFetcher.fetchFrontmostFrameJSONData(from: simulator, logger: logger))
                 : try await roots(of: simulator, at: layoutPoint, appPIDs: appPIDs)
         } catch {
-            guard let point, displayZooms[id.rawValue] == nil,
+            guard let point, displayZooms[id.rawValue] == nil, cover?.pointReadTurn == nil,
                   let answer = await springBoardAnswer(at: point, of: simulator, reading: { try await self.roots(of: simulator, at: $0, appPIDs: appPIDs) }) else { throw error }
             return UITree(platform: .ios, device: id.rawValue, roots: answer)
         }
         var tree = UITree(platform: .ios, device: id.rawValue, roots: firstRead)
         if foldable {
-            if let active = await displayCatalog.activeDisplay(of: simulator, applicationFrame: tree.applicationFrame),
-               let geometry = await panelGeometry(on: active, of: simulator) {
-                if Self.isSpringBoard(tree.roots), let turn = geometry.turn {
+            var panel = cover
+            if panel == nil, let active = await displayCatalog.activeDisplay(of: simulator, applicationFrame: tree.applicationFrame) {
+                panel = await panelGeometry(on: active, of: simulator)
+            }
+            if let geometry = panel {
+                if let turn = cover?.pointReadTurn, let layoutPoint {
+                    tree.roots = Self.answer(tree.roots, turn: turn, at: layoutPoint)
+                } else if Self.isSpringBoard(tree.roots), let turn = geometry.turn {
                     tree.roots = try await springBoardRoots(tree.roots, turn: turn, at: layoutPoint) { try await self.roots(of: simulator, at: $0, appPIDs: appPIDs) }
                 }
                 tree.roots = UITree.correctingSidewaysApplicationFrame(in: tree.roots, screenWidth: geometry.width, screenHeight: geometry.height)
@@ -199,6 +205,25 @@ final class IOSBackend: DeviceBackend {
             appPIDs: appPIDs,
             logger: logger
         ))
+    }
+
+    /// A folded foldable's cover panel, the one display whose turn a point read needs before it asks; nil everywhere else, with no turn read.
+    private func coverGeometry(of simulator: FBSimulator, on id: DeviceID) async -> PanelGeometry? {
+        guard displayCatalog.isFoldable(simulator),
+              let active = await displayCatalog.activeDisplay(of: simulator, applicationFrame: applicationFrames[id.rawValue]),
+              active.descriptor.role == .cover else { return nil }
+        return await panelGeometry(on: active, of: simulator)
+    }
+
+    /// Where a point read asks for the screen point `point`.
+    nonisolated static func askedPoint(_ point: UIPoint, zoom: DisplayZoom?, turn: PanelTurn?) -> UIPoint {
+        zoom?.layoutPoint(point) ?? turn?.panelPoint(point) ?? point
+    }
+
+    /// What answered at a turned panel's point, in screen points: an app's frames already are, SpringBoard's are the panel's.
+    private static func answer(_ roots: [UINode], turn: PanelTurn, at panelPoint: UIPoint) -> [UINode] {
+        guard isSpringBoard(roots) else { return roots }
+        return screenAnswer(roots, turn: turn, at: panelPoint) ?? roots
     }
 
     /// `read` in screen points; a point read answered by SpringBoard looked in the wrong space, so it is asked again in its own. An app answering there has its own frames, and not the point asked about, so the first answer stands.
@@ -490,8 +515,9 @@ extension IOSBackend: PointHitTesting {
 extension IOSBackend: ElementWatching {
     func watchElement(at point: UIPoint, on id: DeviceID) async throws -> (any ElementWatch)? {
         let zoom = displayZooms[id.rawValue]
-        let layoutPoint = zoom?.layoutPoint(point) ?? point
-        let element = try await AccessibilityFetcher.pointElement(from: try await simulator(for: id), at: AccessibilityPoint(x: layoutPoint.x, y: layoutPoint.y))
+        let simulator = try await simulator(for: id)
+        let asked = Self.askedPoint(point, zoom: zoom, turn: await coverGeometry(of: simulator, on: id)?.pointReadTurn)
+        let element = try await AccessibilityFetcher.pointElement(from: simulator, at: AccessibilityPoint(x: asked.x, y: asked.y))
         return SimulatorElementWatch(element: element, zoom: zoom, keyboardBars: keyboardBars[id.rawValue] ?? [])
     }
 }
@@ -524,19 +550,22 @@ final class SimulatorElementWatch: ElementWatch {
 extension IOSBackend: PresentationProbing {
     func probe(at point: UIPoint, on id: DeviceID) async throws -> UINode? {
         let zoom = displayZooms[id.rawValue]
-        let layoutPoint = zoom?.layoutPoint(point) ?? point
         let simulator = try await simulator(for: id)
+        let turn = await coverGeometry(of: simulator, on: id)?.pointReadTurn
+        let asked = Self.askedPoint(point, zoom: zoom, turn: turn)
         let read = { (point: UIPoint) in
             try IOSAccessibilityMapping.roots(fromJSON: try await AccessibilityFetcher.probeAccessibilityJSONData(from: simulator, at: AccessibilityPoint(x: point.x, y: point.y)))
         }
         var roots: [UINode]
         do {
-            roots = try await read(layoutPoint)
+            roots = try await read(asked)
         } catch {
-            guard zoom == nil, let answer = await springBoardAnswer(at: point, of: simulator, reading: read) else { throw error }
+            guard zoom == nil, turn == nil, let answer = await springBoardAnswer(at: point, of: simulator, reading: read) else { throw error }
             return answer.first
         }
-        if zoom == nil, Self.isSpringBoard(roots), let turn = await springBoardTurn(of: simulator) {
+        if let turn {
+            roots = Self.answer(roots, turn: turn, at: asked)
+        } else if zoom == nil, Self.isSpringBoard(roots), let turn = await springBoardTurn(of: simulator) {
             roots = try await springBoardRoots(roots, turn: turn, at: point, rereading: read)
         }
         return (zoom?.screenRoots(roots) ?? roots).first.map { hidingKeyboardBarText($0, on: id) }
@@ -552,7 +581,8 @@ extension IOSBackend: TreeGapFilling {
         guard let size = try? await screenSize(for: id), size.width > 0, size.height > 0,
               let simulator = try? await simulator(for: id) else { return nil }
         let points = TreeGapFill.samplePoints(in: UIFrame(x: 0, y: 0, width: size.width, height: size.height), rows: TreeGapFill.earlySampleRows, belowStatusBar: Self.statusBarHeight)
-        let hits = Task { await Self.pointElements(at: points, from: simulator, zoom: self.displayZooms[id.rawValue]) }
+        let turn = await coverGeometry(of: simulator, on: id)?.pointReadTurn
+        let hits = Task { await Self.pointElements(at: points, from: simulator, zoom: self.displayZooms[id.rawValue], turn: turn) }
         // Lets the hit-tests send their requests before the tree read takes the main actor.
         await Task.yield()
         return GapSamples(points: points, answers: { wanted, isNew in
@@ -575,8 +605,9 @@ extension IOSBackend: TreeGapFilling {
                 _ = await samples?.answers(samples?.points.map { _ in false } ?? []) { _ in false }
                 return tree
             }
+            let turn = await coverGeometry(of: simulator, on: id)?.pointReadTurn
             let read = { (points: [UIPoint], wanted: [Bool], isNew: (UINode) -> Bool) async -> [UINode?] in
-                let elements = await Self.pointElements(at: points, from: simulator, zoom: self.displayZooms[id.rawValue])
+                let elements = await Self.pointElements(at: points, from: simulator, zoom: self.displayZooms[id.rawValue], turn: turn)
                 return self.nodes(from: elements, wanted: wanted, isNew: isNew, on: id)
             }
             // Started with no zoom known on a device that has one, the sample hit-tests looked in the wrong place.
@@ -595,13 +626,13 @@ extension IOSBackend: TreeGapFilling {
         }
     }
 
-    /// All the hit-tests at once, in layout points on a zoomed device; a failed one leaves nil.
-    nonisolated private static func pointElements(at points: [UIPoint], from simulator: FBSimulator, zoom: DisplayZoom?) async -> [FBAccessibilityElement?] {
+    /// All the hit-tests at once, in layout points on a zoomed device and the panel's on a turned cover; a failed one leaves nil.
+    nonisolated private static func pointElements(at points: [UIPoint], from simulator: FBSimulator, zoom: DisplayZoom?, turn: PanelTurn?) async -> [FBAccessibilityElement?] {
         await withTaskGroup(of: (Int, FBAccessibilityElement?).self) { group in
             for (index, point) in points.enumerated() {
                 group.addTask {
-                    let layout = zoom?.layoutPoint(point) ?? point
-                    return (index, try? await AccessibilityFetcher.pointElement(from: simulator, at: AccessibilityPoint(x: layout.x, y: layout.y)))
+                    let asked = askedPoint(point, zoom: zoom, turn: turn)
+                    return (index, try? await AccessibilityFetcher.pointElement(from: simulator, at: AccessibilityPoint(x: asked.x, y: asked.y)))
                 }
             }
             var elements = [FBAccessibilityElement?](repeating: nil, count: points.count)
