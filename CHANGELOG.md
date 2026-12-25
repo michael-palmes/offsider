@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On a foldable iPhone simulator, an alert the app has up now refuses a selector `tap` on anything behind it, beside its card as well as under it, with the new `evidence` `alert`. Unfolded, the simulator's hit-test cannot see the card, so nothing else kept such a tap off the alert's own button.
 - `keyboard hide` closes the keyboard on a foldable iPhone simulator, folded or unfolded, on a screen whose bars stand along one side. It tapped that side when folded on its side, and unfolded it sent nothing and exited 1.
 - On a foldable iPhone simulator folded and held on its side, `describe-ui --point` and the checks before a tap now ask about the point you mean. They asked about a mirrored one, so a tap could be refused, or let through, for what stood elsewhere on the screen.
+- `posture closed` on a foldable iPhone simulator held on its side now returns once the cover has finished turning, about a second later. It returned while the cover still showed the opposite landscape, so a tap sent straight after landed elsewhere more often than not. A cover still turning after 3 s exits 1 with `state_not_reached`. Folding one held upright, unfolding, and `posture closed` on one already folded take no longer.
 
 ## [0.20.0] - 2026-12-25
 

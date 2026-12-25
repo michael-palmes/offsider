@@ -110,6 +110,64 @@ struct DisplayCommandTests {
         #expect(backend.requestedPostures == [.open])
     }
 
+    /// Folds with the inner display held at `held`, the cover then reading `turns` in order, each from its seconds after the first cover read; `text` is what `posture closed` prints, `took` its seconds from that read.
+    private func fold(held: Int?, turns: [(after: TimeInterval, degrees: Int?)]) async throws -> (text: String, took: TimeInterval) {
+        let backend = Self.folded()
+        backend.postures = [.open, .closed]
+        let clock = ScriptedClock()
+        var folded: TimeInterval?
+        backend.screenNow = {
+            guard !backend.requestedPostures.isEmpty else {
+                var inner = Self.innerScreen
+                inner.rotationDegrees = held
+                return inner
+            }
+            let since = clock.now - (folded ?? clock.now)
+            folded = folded ?? clock.now
+            var cover = Self.coverScreen
+            cover.rotationDegrees = turns.last { $0.after <= since }?.degrees
+            return cover
+        }
+        let text = try await posture(.closed, on: backend, clock: clock)
+        return (text, clock.now - (folded ?? 0))
+    }
+
+    @Test("a fold held sideways returns once the cover has passed the opposite landscape and held the turn the device was in", arguments: [(90, 270), (270, 90)])
+    func foldWaitsForTurn(held: Int, opposite: Int) async throws {
+        let settles = 0.3
+        let folded = try await fold(held: held, turns: [(0, opposite), (settles, held)])
+        #expect(folded.text.hasPrefix("Posture: closed"))
+        #expect(folded.took >= settles + PostureCommand.heldTurnTime && folded.took < settles + PostureCommand.heldTurnTime + 0.2, "\(folded.took)")
+    }
+
+    @Test("a turn that reads right and then turns again starts the hold afresh")
+    func foldTurnsAgain() async throws {
+        let folded = try await fold(held: 90, turns: [(0, 90), (0.2, 270), (0.9, 90)])
+        #expect(folded.took >= 0.9 + PostureCommand.heldTurnTime, "\(folded.took)")
+    }
+
+    @Test("an app the cover shows upright returns too, only after longer than the opposite landscape shows")
+    func foldToAnUprightApp() async throws {
+        let folded = try await fold(held: 90, turns: [(0, 270), (0.8, 0)])
+        #expect(folded.took >= 0.8 + PostureCommand.otherTurnTime, "\(folded.took)")
+    }
+
+    @Test("a device held upright, and one whose turn no read gives, fold with no wait", arguments: [0, nil] as [Int?])
+    func uprightFoldWaitsForNothing(held: Int?) async throws {
+        #expect(try await fold(held: held, turns: [(0, held)]).took == 0)
+    }
+
+    @Test("a cover still turning at the deadline is no clean fold: it fails and says what to do", arguments: [false, true])
+    func foldNeverSettles(unread: Bool) async {
+        let turns = (0..<20).map { (after: Double($0) * 0.4, degrees: unread ? nil : $0.isMultiple(of: 2) ? 270 : 90) }
+        await #expect {
+            _ = try await fold(held: 90, turns: turns)
+        } throws: {
+            ($0 as? CLIError)?.reason == .stateNotReached
+                && "\($0)" == "The simulator folded, but its screen was still turning after 3 s, so a tap now could land in the wrong place. Run `offsider orientation --device SIM` until it reads the same twice, then carry on."
+        }
+    }
+
     @Test("a posture that never lands times out after one resend")
     func setTimesOut() async {
         let backend = Self.folded()
