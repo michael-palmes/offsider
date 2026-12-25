@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- On a foldable iPhone, a SwiftUI screen with a toolbar and a tab bar no longer reads as `beneath "Toolbar"`. iOS stands Back and the tab bar upright along one side there and lists a screen-sized `Toolbar` group for each, which 0.20.0's rule for an ordinary iPhone took for pages: a selector `tap` was refused and `wait` timed out. Each group now covers only the side it draws on. A sheet or a page with anything between its bars still covers what is beneath it.
+- On a foldable iPhone simulator, an alert the app has up now refuses a selector `tap` on anything behind it, beside its card as well as under it, with the new `evidence` `alert`. Unfolded, the simulator's hit-test cannot see the card, so nothing else kept such a tap off the alert's own button.
+- `keyboard hide` closes the keyboard on a foldable iPhone simulator, folded or unfolded, on a screen whose bars stand along one side. It tapped that side when folded on its side, and unfolded it sent nothing and exited 1.
+
 ## [0.20.0] - 2026-12-25
 
 ### Added

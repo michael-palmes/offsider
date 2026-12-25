@@ -61,12 +61,22 @@ struct E2ESuiteListTests {
 
     @Test("a suite is in the list of the mode that turns its flag on, since any other mode skips it", arguments: [
         ("isE2EEnabled", "SIMULATOR_SUITES"), ("isAndroidE2EEnabled", "ANDROID_SUITES"), ("RNPlatform.anyEnabled", "RN_SUITES"),
+        ("isFoldableE2EEnabled", "FOLDABLE_SUITES"),
     ])
     func suitesAreInTheirModesList(flag: String, list: String) throws {
         let gated = Set(try Self.suites().filter { $0.value.contains(flag) && !$0.value.contains("isRNDebugE2EEnabled") }.keys)
         #expect(!gated.isEmpty, "no suite is gated on \(flag)")
         let missing = gated.subtracting(try Self.list(list)).subtracting(Self.runAnotherWay)
         #expect(missing.isEmpty, "add these to \(list) in test-runner.sh: \(missing.sorted())")
+    }
+
+    @Test("every suite in the foldable list runs with the foldable flag on, since one gated on another flag skips and still passes")
+    func foldableSuitesRun() throws {
+        let suites = try Self.suites()
+        let listed = try Self.list("FOLDABLE_SUITES")
+        #expect(listed.isSuperset(of: ["FoldableTests", "ToolbarCoverE2ETests", "KeyboardBarE2ETests"]))
+        let skipped = listed.filter { suites[$0]?.contains("isFoldableE2EEnabled") != true }
+        #expect(skipped.isEmpty, "gate these on isFoldableE2EEnabled too: \(skipped.sorted())")
     }
 
     @Test("every React Native suite that types on Android turns stylus handwriting off, since Gboard's tutorial can take the text")

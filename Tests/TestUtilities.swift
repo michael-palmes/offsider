@@ -156,7 +156,7 @@ struct TestHelpers {
     }
 
     static func requireE2EEnabled() throws {
-        if !isE2EEnabled {
+        if !isE2EEnabled && !isFoldableE2EEnabled {
             throw TestError.commandError("E2E simulator tests are disabled. Run via ./test-runner.sh or set OFFSIDER_E2E=1.")
         }
     }

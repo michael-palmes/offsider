@@ -12,7 +12,7 @@ help:
 	@echo "  make e2e-rn-ios     Run the React Native playground suites on an iOS simulator (needs pnpm)"
 	@echo "  make e2e-rn-debug-ios      Run the React Native Debug smoke suite on iOS with Metro on 8742"
 	@echo "  make e2e-rn-debug-android  Run the React Native Debug smoke suite on Android with Metro on 8742"
-	@echo "  make e2e-foldable   Run the foldable suite on the Offsider Duo simulator, folding it with offsider posture"
+	@echo "  make e2e-foldable   Run the foldable suites on the Offsider Duo simulator, folding it with offsider posture"
 	@echo "  make e2e-android-fold  Run the foldable suite on the Offsider_E2E_Fold AVD"
 	@echo "  make e2e-android-phone Run the phone suites on the USB phone OFFSIDER_ANDROID_PHONE names"
 	@echo "  make e2e-ios-device  Run the device suites on the wired iPhone or iPad OFFSIDER_IOS_DEVICE names (needs OFFSIDER_IOS_TEAM_ID)"

@@ -28,7 +28,9 @@ public enum KeyboardDismiss {
             let bar = nodes.filter { $0.id?.hasPrefix(KeyboardBar.idPrefix) == true }.compactMap(\.frame)
             let avoid = keys + bar + fields.map { $0.outset(by: fieldMargin) }
             let aboveForm = fields.map(\.y).min().map { scan(tree, from: $0 - fieldMargin - 8, viewport: viewport, avoiding: avoid) } ?? []
-            let nearKeys = scan(tree, from: top - 24, viewport: viewport, avoiding: avoid)
+            // A foldable's keys can be narrower than the screen, and the room beside them and their bar is the keyboard's too.
+            let area = standsBarsUpright(tree, viewport: viewport) ? (bar.map(\.y) + [top]).min() ?? top : top
+            let nearKeys = scan(tree, from: area - 24, viewport: viewport, avoiding: avoid)
             for index in 0..<max(aboveForm.count, nearKeys.count) {
                 if index < aboveForm.count { offered.append(aboveForm[index]) }
                 if index < nearKeys.count { offered.append(nearKeys[index]) }
@@ -43,11 +45,15 @@ public enum KeyboardDismiss {
 
     /// One point per row outside `avoid`, from `start` up to the top of the screen: empty space first, then inert text.
     private static func scan(_ tree: UITree, from start: Double, viewport: UIFrame, avoiding avoid: [UIFrame]) -> [UIPoint] {
-        let xs = [viewport.x + viewport.width * 0.5, viewport.x + 40, viewport.x + viewport.width - 40]
-            .filter { $0 >= viewport.x && $0 < viewport.x + viewport.width }
+        let nodes = tree.roots.flatMap { $0.flattened() }
+        let upright = standsBarsUpright(tree, viewport: viewport)
+        // Beside a foldable's upright bars: their side belongs to the bars, and a tap there closes no keyboard.
+        let open = BarGroup.betweenRails(of: nodes, viewport: viewport)
+        let xs = [open.x + open.width * 0.5, open.x + 40, open.x + open.width - 40]
+            .filter { $0 >= open.x && $0 < open.x + open.width }
         // Any branch of what is in front, as a wrapper can hide a control from the chain; a screen beneath a page takes no touch.
         let stack = ScreenStack.build(roots: tree.roots, viewport: viewport)
-        let controls = tree.roots.flatMap { $0.flattened() }.enumerated()
+        let controls = nodes.enumerated()
             .filter { $0.element.isActionable && !stack.isBeneath(index: $0.offset) }
             .compactMap(\.element.frame)
         var found: [UIPoint] = []
@@ -59,6 +65,8 @@ public enum KeyboardDismiss {
                     let chain = chain(in: tree.roots, at: point, viewport: viewport)
                     guard let hit = chain.last, hit.role != .keyboard, !SignInHit.isHiddenByChrome(chain) else { return false }
                     if chain.contains(where: \.isActionable) { return false }
+                    // An unnamed layer over the screen hides from the chain what the app draws there, so on a foldable every branch is asked.
+                    if backgroundOnly, upright, !KeyboardHide.listsNothing(at: point, in: tree) { return false }
                     return backgroundOnly ? isBackground(hit) : isSafe(hit)
                 }
                 if let row { found.append(row) }
@@ -66,6 +74,10 @@ public enum KeyboardDismiss {
             }
         }
         return found
+    }
+
+    private static func standsBarsUpright(_ tree: UITree, viewport: UIFrame) -> Bool {
+        tree.platform == .ios && BarGroup.standsBarsUpright(viewport)
     }
 
     private static func distance(_ lhs: UIPoint, _ rhs: UIPoint) -> Double {

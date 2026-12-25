@@ -105,7 +105,7 @@ struct Keyboard: AsyncParsableCommand {
     static func landing(on route: DeviceRouter.Route) -> ((UIPoint, UITree) async -> Bool)? {
         guard route.device.platform == .ios, !route.device.isPhysicalIOSDevice, let hitter = route.backend as? any PointHitTesting else { return nil }
         let device = route.device
-        return { point, tree in KeyboardHide.landsOnNothing((try? await hitter.hitTest(at: point, on: device)) ?? nil, at: point, in: tree) }
+        return { point, tree in await KeyboardHide.landsOnNothing(at: point, in: tree) { (try? await hitter.hitTest(at: $0, on: device)) ?? nil } }
     }
 
     /// The keyboard's own way out, then taps on empty space and with `tapOutside` a drag, reading after each until the keyboard is gone.

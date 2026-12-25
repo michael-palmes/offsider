@@ -11,6 +11,8 @@ public struct CoverGround: Sendable {
     public let devMenuButtons: [UINode]
     /// LogBox toasts, in tree order.
     public let logBoxToasts: [UINode]
+    /// The index of an alert the app has up on a foldable's screen.
+    let alert: Int?
 
     public var roots: [UINode] { tree.roots }
 
@@ -21,6 +23,13 @@ public struct CoverGround: Sendable {
         indicators = ScrollIndicator.all(in: tree.roots)
         devMenuButtons = KnownOverlays.devMenuButtons(in: tree.roots, viewport: viewport)
         logBoxToasts = tree.nodes.filter { KnownOverlays.logBoxToast($0, viewport: viewport) != nil }
+        alert = AlertCard.index(in: tree, viewport: viewport)
+    }
+
+    /// The app's own alert that keeps a touch from reaching `node`, on its card or beside it; nil when none is up.
+    public func alert(blocking node: UINode) -> UINode? {
+        guard let alert, AlertCard.blocks(node, alert: alert, in: tree) else { return nil }
+        return tree.nodes[alert]
     }
 
     public init(roots: [UINode], viewport: UIFrame, stack: ScreenStack) {
