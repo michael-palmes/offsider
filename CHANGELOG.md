@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- An evidence run's files no longer hold your home folder's path, which carries your Mac user name: `run.json`, `manifest.ndjson` and the saved logs write `~`, and a saved log's `runFile` is the file's name alone. What a command prints keeps whole paths. Runs from 0.20.0 and earlier still load their masks. A `~/...` mask file read from another account, Mac or home folder refuses the capture with `run_unavailable` rather than loading another file.
+
 ## [0.20.0] - 2026-12-25
 
 ### Added
