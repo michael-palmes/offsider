@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `app launch` and `app open` on Android say what is in the way when Android never answers the start. Behind a lock screen or a dark screen they waited 30 s and exited 1 with adb's `no answer within 30 s` alone; they now exit 7 `device_locked` with the step that clears it. On any other screen the error adds that the app may still be starting, how to check, and that `--restart` stopped it first. The start is still sent once.
+- `wake` on Android no longer says "on and unlocked" just before the lock screen comes back, as after a screen saver or right after `sleep`: once it has sent something to a phone with a PIN, pattern or password it watches the screen for 1.5 s more. An app over a lock screen that is still up, such as an alarm or a call, now exits 7 `device_locked` and is named, where `wake` exited 0; `app launch`, `app open` and `rn open` with `--unlock` stop there too, before the start. `wake --unlock` also waits out an alarm that arrives just after the code, so a right code is confirmed.
+
 ## [0.20.0] - 2026-12-25
 
 ### Added

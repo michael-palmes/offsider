@@ -14,7 +14,8 @@ struct Wake: AsyncParsableCommand {
         UiAutomation helper, never as a shell command; without the helper it exits 9 (helper_unavailable), and while \
         record-video or stream-video records the device it exits 8 (device_busy), typing nothing. If the lock screen \
         is still up 15 s after the last key, the code is wrong: Offsider says so and will not type it again until it \
-        is saved again. Patterns are not supported.
+        is saved again. Patterns are not supported. An app over a lock screen that is still up, such as an alarm, \
+        exits 7 too and is named: close it first.
 
         On an Android emulator or a test device it also closes an open notification shade or quick settings panel \
         once the screen is unlocked, and says so. A phone in personal use is sent nothing for that: wake exits 1 \
@@ -82,7 +83,7 @@ struct Wake: AsyncParsableCommand {
             }
             return try await Self.result(
                 unlock: unlock, json: json, booted: booted,
-                backend: backend, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger(), confirm: Self.unlockConsent(whole: route.isWhole)
+                backend: backend, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger(), whole: route.isWhole, confirm: Self.unlockConsent(whole: route.isWhole)
             )
         }
         DevicePersonView.emit(result.text, json: json, person: result.person, console: console)
@@ -192,6 +193,7 @@ struct Wake: AsyncParsableCommand {
         store: any UnlockCodeStoring,
         ledger: UnlockAttemptLedger,
         command: String = "wake",
+        whole: Bool = false,
         confirm: (String) async throws -> Void = { _ in },
         recordingLive: (DeviceLockKey) -> Bool = { RecordingMarker.isLive($0) }
     ) async throws -> (text: String, person: [Block], sent: [String]) {
@@ -235,7 +237,16 @@ struct Wake: AsyncParsableCommand {
             throw CLIError(errorDescription: "The lock screen of \(name) stayed up after `wm dismiss-keyguard`. Swipe it away on the device.", reason: .deviceLocked)
         }
         // A lock screen beneath an alarm or a call proves nothing about the code, so its marker stays.
-        if let unlockKey, current.coveredLock == .hidden { ledger.clearUnfinished(unlockKey) }
+        if current.coveredLock != .hidden {
+            let beneath = current.uncovered
+            let front = await ScreenStateHint.frontPackage(on: device, backend: backend)
+            let step = ScreenStateHint.fix(serial: serial, reading: beneath, codeKey: unlockKey, store: store, ledger: ledger)
+            throw ScreenStateHint.closeFirst(
+                front, cause: "The screen of \(name) is on, but \(front ?? "an app") is in front, over its \(beneath.lockScreenName), so it is still locked.",
+                serial: serial, fix: step, needsPerson: !whole || step.needsPerson(beneath)
+            )
+        }
+        if let unlockKey { ledger.clearUnfinished(unlockKey) }
         let result = WakeOutcome(previous: outcome.previous, current: current, sent: sent)
         return (json ? DeviceStateReport.wake(result, on: device) : line(result, name: name), DevicePersonView.wake(result), sent)
     }

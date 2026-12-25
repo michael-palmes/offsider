@@ -22,6 +22,13 @@ struct AwakeStateTests {
         #expect(!reading.staysAwake)
     }
 
+    @Test("a lock screen beneath an app is never summed up as unlocked", arguments: [
+        (LockScreen.secure, "on, an app over the PIN lock screen"), (.swipe, "on, an app over the lock screen"), (.hidden, "on and unlocked"),
+    ])
+    func coveredSummary(_ lock: LockScreen, says: String) {
+        #expect(AwakeReading(screen: .on, lockScreen: .hidden, credential: "pin", coveredLock: lock).screenSummary == says)
+    }
+
     @Test("screen timeouts read in the largest whole unit, and Int32.max reads as never")
     func timeouts() {
         let summaries = [1_800_000, 15_000, 3_600_000, 90_000, Int(Int32.max)].map {

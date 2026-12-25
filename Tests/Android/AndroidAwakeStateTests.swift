@@ -274,6 +274,47 @@ struct AndroidAwakeStateTests {
         #expect(Self.shellCommands(server).filter { $0 == AndroidAwakeState.readScript }.count == 1 + AndroidBackend.securePolls)
     }
 
+    nonisolated static let covered = state(showing: true).replacingOccurrences(of: "occluded=false", with: "occluded=true")
+
+    static func reads(_ server: FakeAdbServer) -> Int {
+        shellCommands(server).filter { $0 == AndroidAwakeState.readScript }.count
+    }
+
+    @Test("a PIN lock screen that comes up a moment after the screen turns on, as after a screen saver or a quick sleep, is found and never called unlocked", arguments: ["Dreaming", "Asleep"], [1, 5])
+    func wakeLockComesBack(from wakefulness: String, unlockedReads: Int) async throws {
+        let states = [Self.state(wakefulness)] + Array(repeating: Self.motoAwake, count: unlockedReads) + [Self.state(showing: true)]
+        let server = Self.server(states: ScriptedOutputs(states))
+        let outcome = try await Self.backend(server).wake(on: Self.device)
+
+        #expect(outcome.current.lockScreen == .secure)
+        #expect(outcome.sent == ["KEYCODE_WAKEUP", "dismiss-keyguard"])
+    }
+
+    @Test("a phone with a PIN that woke unlocked is watched for 1.5 s and reported unlocked; one with no code is not watched")
+    func wakeWatchesOnlyACode() async throws {
+        let withCode = Self.server(states: ScriptedOutputs([Self.state("Asleep"), Self.motoAwake]))
+        #expect(try await Self.backend(withCode).wake(on: Self.device).current.isUsable)
+        #expect(Self.reads(withCode) == 2 + LockScreenWatch.polls)
+
+        let none = Self.server(states: ScriptedOutputs([Self.state("Asleep", secure: false), Self.state(secure: false)].map { $0.replacingOccurrences(of: "CredentialType: PIN", with: "CredentialType: NONE") }))
+        #expect(try await Self.backend(none).wake(on: Self.device).current.isUsable)
+        #expect(Self.reads(none) == 2)
+    }
+
+    @Test("a lock screen Android calls covered just after an alarm closed is found once it is back, and one that has gone reads unlocked with nothing sent")
+    func wakeAfterAlarm() async throws {
+        let back = Self.server(states: ScriptedOutputs([Self.covered, Self.covered, Self.state(showing: true)]))
+        let locked = try await Self.backend(back).wake(on: Self.device)
+        #expect(locked.current.lockScreen == .secure)
+        #expect(locked.sent == ["dismiss-keyguard"])
+
+        let gone = Self.server(states: ScriptedOutputs([Self.covered, Self.motoAwake]))
+        let unlocked = try await Self.backend(gone).wake(on: Self.device)
+        #expect(unlocked.current.isUsable && unlocked.current.coveredLock == .hidden)
+        #expect(unlocked.sent.isEmpty)
+        #expect(Self.reads(gone) == 2)
+    }
+
     /// The lock screen as the helper reports it: System UI's focused PIN field, or `package`'s own password field.
     nonisolated static func keyguardDump(package: String = "com.android.systemui", focused: Bool = true, enabled: Bool = true) -> String {
         let field = #"{"i":1,"class":"android.widget.EditText","package":"\#(package)","resourceId":"\#(package):id/pinEntry","bounds":[184,679,895,815],"clickable":true,"enabled":\#(enabled),"focusable":true,"focused":\#(focused),"editable":true,"password":true}"#
@@ -358,6 +399,15 @@ struct AndroidAwakeStateTests {
         #expect(rig.sleeps.total >= AndroidBackend.codeCheckWindow)
         #expect(rig.sleeps.total <= AndroidBackend.codeCheckWindow + .seconds(1))
         #expect(rig.device.injected == ["text 2580", "key press 66 meta 0"])
+    }
+
+    @Test("an alarm over the lock screen just after the code went in is waited out, so a right code is confirmed")
+    func alarmAfterCode() async throws {
+        let rig = try Self.helperRig(states: ScriptedOutputs([Self.state(showing: true), Self.covered, Self.covered, Self.motoAwake]))
+        let attempt = try await rig.backend.enterUnlockCode(try #require(UnlockCode("2580")), on: Self.device) {}
+
+        #expect(attempt.typed)
+        #expect(attempt.reading.isUsable && attempt.reading.coveredLock == .hidden)
     }
 
     @Test("a code field disabled during a lockout countdown gets nothing typed, so a right code never reads as wrong")

@@ -39,7 +39,7 @@ struct LaunchUnlockOption: ParsableArguments {
         guard let backend = route.backend as? any AwakeControlling else { throw CLIError.notSupported("--unlock is not available for \(booted.id.rawValue).") }
         let woken = try await Wake.result(
             unlock: true, json: false, booted: booted, backend: backend, store: records.store, ledger: records.ledger, command: command,
-            confirm: Wake.unlockConsent(whole: route.isWhole), recordingLive: recordingLive
+            whole: route.isWhole, confirm: Wake.unlockConsent(whole: route.isWhole), recordingLive: recordingLive
         )
         guard !woken.sent.isEmpty else { return }
         Console.current.notice(.note(woken.text))
