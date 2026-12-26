@@ -165,15 +165,17 @@ final class IOSBackend: DeviceBackend {
             return UITree(platform: .ios, device: id.rawValue, roots: answer)
         }
         var tree = UITree(platform: .ios, device: id.rawValue, roots: firstRead)
+        tree.isSpringBoard = Self.isSpringBoard(firstRead)
         if foldable {
             var panel = cover
             if panel == nil, let active = await displayCatalog.activeDisplay(of: simulator, applicationFrame: tree.applicationFrame) {
                 panel = await panelGeometry(on: active, of: simulator)
+                tree.isBeyondHitTest = active.descriptor.role == .inner
             }
             if let geometry = panel {
                 if let turn = cover?.pointReadTurn, let layoutPoint {
                     tree.roots = Self.answer(tree.roots, turn: turn, at: layoutPoint)
-                } else if Self.isSpringBoard(tree.roots), let turn = geometry.turn {
+                } else if tree.isSpringBoard, let turn = geometry.turn {
                     tree.roots = try await springBoardRoots(tree.roots, turn: turn, at: layoutPoint) { try await self.roots(of: simulator, at: $0, appPIDs: appPIDs) }
                 }
                 tree.roots = UITree.correctingSidewaysApplicationFrame(in: tree.roots, screenWidth: geometry.width, screenHeight: geometry.height)
@@ -192,7 +194,7 @@ final class IOSBackend: DeviceBackend {
         }
         if let zoom = displayZooms[id.rawValue] {
             tree.roots = zoom.screenRoots(tree.roots)
-        } else if Self.isSpringBoard(tree.roots), let turn = await mainScreenTurn(of: simulator) {
+        } else if tree.isSpringBoard, let turn = await mainScreenTurn(of: simulator) {
             tree.roots = try await springBoardRoots(tree.roots, turn: turn, at: layoutPoint) { try await self.roots(of: simulator, at: $0, appPIDs: appPIDs) }
         }
         return tree

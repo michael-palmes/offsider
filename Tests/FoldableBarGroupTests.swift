@@ -35,7 +35,10 @@ struct FoldableBarGroupTests {
 
     static func recorded(_ name: String) throws -> UITree {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
-        return try UITree(jsonData: Data(contentsOf: url))
+        var tree = try UITree(jsonData: Data(contentsOf: url))
+        // As the simulator's backend marks its live reads.
+        tree.isBeyondHitTest = tree.screen?.display?.id == "inner"
+        return tree
     }
 
     static func nodes(_ tree: UITree) -> [UINode] {
@@ -75,15 +78,20 @@ struct FoldableBarGroupTests {
         ])
     }
 
-    /// `tree` with a system alert up as the simulator lists one: a small card typed `Sheet` in an unnamed layer of the app's own window.
-    static func alerting(_ tree: UITree, card: UIFrame) throws -> UITree {
+    /// `tree` with a system alert up as the simulator lists one: a small card typed `Sheet` in an unnamed layer of the app's own window, or in a window of its own over it, as React Native shows one.
+    static func alerting(_ tree: UITree, card: UIFrame, ownWindow: Bool = false) throws -> UITree {
         var tree = tree
         let viewport = try #require(tree.viewport)
         var alert = FakeUI.node(.other, label: "Discard note?", frame: card, children: [
             FakeUI.node(.button, label: "Keep", frame: FakeUI.frame(card.x + 16, card.y + 62, card.width - 32, 48)),
         ])
         alert.native = .ios(IOSNativeAttributes(type: "Sheet"))
-        tree.roots[0].children[0].children.append(FakeUI.node(.group, frame: viewport, children: [alert]))
+        let layer = FakeUI.node(.group, frame: viewport, children: [alert])
+        if ownWindow {
+            tree.roots[0].children.append(FakeUI.node(.group, frame: viewport, children: [layer]))
+        } else {
+            tree.roots[0].children[0].children.append(layer)
+        }
         return tree
     }
 
@@ -189,8 +197,8 @@ struct FoldableBarGroupTests {
         #expect(try await !CoverOwnContentTests.wait(["--id", row], tree: tree, device: BarGroupCoverTests.ios, backend: backend).met)
     }
 
-    @Test("with an alert up a tap on the screen behind it is refused, beside the card as on it, though a hit-test finds no card, and its own button still takes one", arguments: Screen.allCases)
-    func alertTakesEveryTouch(screen: Screen) async throws {
+    @Test("with an alert up a tap on the screen behind it is refused, beside the card as on it, though a hit-test finds no card, and its own button still takes one", arguments: Screen.allCases, [false, true])
+    func alertTakesEveryTouch(screen: Screen, ownWindow: Bool) async throws {
         let bare = try Self.recorded(screen.rawValue)
         let row = try #require(Self.node("toolbar-cover-row-1", in: bare).frame)
         let viewport = try #require(bare.viewport)
@@ -200,7 +208,7 @@ struct FoldableBarGroupTests {
         #expect(over.contains(row.center) && !beside.contains(row.center))
 
         for card in [beside, over] {
-            let tree = try Self.alerting(bare, card: card)
+            let tree = try Self.alerting(bare, card: card, ownWindow: ownWindow)
             let backend = BarGroupCoverTests.hit(tree) { _ in layer }
             let error = await #expect(throws: CLIError.self) {
                 try await OnScreenRuleTests.tap(["--id", "toolbar-cover-row-1"], on: backend)
@@ -217,22 +225,105 @@ struct FoldableBarGroupTests {
         }
     }
 
-    @Test("an alert blocks only its own window, and on an ordinary iPhone the hit-test alone still says what its card covers")
+    @Test("an alert blocks its own window and the ones listed before it, never the system keyboard or a window over it, and on an ordinary iPhone the hit-test alone still says what its card covers")
     func alertsReach() throws {
         let viewport = Self.nearlySquare
+        let card = FakeUI.frame(73, 276, 320, 126)
         let row = FakeUI.node(.button, id: "row", label: "Row", frame: FakeUI.frame(0, 100, 390, 52))
         let key = FakeUI.node(.button, id: "key", label: "Q", frame: FakeUI.frame(0, 600, 40, 40))
-        let window = FakeUI.node(.group, frame: viewport, children: [row])
-        let tree = try Self.alerting(FakeUI.tree(width: 466, height: 678, [window, FakeUI.node(.group, frame: viewport, children: [key])]), card: FakeUI.frame(73, 276, 320, 126))
-        let ground = CoverGround(roots: tree.roots, viewport: viewport, stack: ScreenStack.build(roots: tree.roots, viewport: viewport))
-        #expect(ground.alert(blocking: try Self.node("row", in: tree))?.label == "Discard note?")
-        #expect(ground.alert(blocking: try Self.node("key", in: tree)) == nil, "a keyboard has a window of its own")
-        #expect(ground.alert(blocking: tree.roots[0].children[0]) == nil, "the window holds the alert")
+        let toast = FakeUI.node(.button, id: "toast", label: "Saved", frame: FakeUI.frame(10, 620, 446, 48))
+        func window(_ child: UINode) -> UINode { FakeUI.node(.group, frame: viewport, children: [child]) }
+        let app = window(row), keys = window(FakeUI.node(.keyboard, frame: FakeUI.frame(0, 418, 466, 245), children: [key])), over = window(toast)
+
+        for ownWindow in [false, true] {
+            var tree = try Self.alerting(FakeUI.tree(width: 466, height: 678, [app, keys]), card: card, ownWindow: ownWindow)
+            tree.roots[0].children.append(over)
+            let ground = CoverGround(roots: tree.roots, viewport: viewport, stack: ScreenStack.build(roots: tree.roots, viewport: viewport))
+            #expect(ground.alert(blocking: try Self.node("row", in: tree))?.label == "Discard note?")
+            #expect(ground.alert(blocking: try Self.node("key", in: tree)) == nil, "the keyboard lies over every alert")
+            #expect(ground.alert(blocking: try Self.node("toast", in: tree)) == nil, "listed after the alert, it lies over it")
+            #expect((ground.alert(blocking: tree.roots[0].children[0]) == nil) == !ownWindow, "a window that holds the alert is not behind it")
+        }
+
+        let left = FakeUI.node(.group, frame: FakeUI.frame(0, 0, 233, 678), children: [FakeUI.node(.button, id: "row", label: "Row", frame: FakeUI.frame(0, 100, 233, 52))])
+        var beside = try Self.alerting(FakeUI.tree(width: 466, height: 678, [left]), card: FakeUI.frame(243, 276, 213, 126), ownWindow: true)
+        beside.roots[0].children[1].frame = FakeUI.frame(233, 0, 233, 678)
+        let split = CoverGround(roots: beside.roots, viewport: viewport, stack: ScreenStack.build(roots: beside.roots, viewport: viewport))
+        #expect(split.alert(blocking: try Self.node("row", in: beside)) == nil, "a window beside the alert's still takes touches")
 
         let tall = FakeUI.frame(0, 0, 402, 874)
         let ordinary = try Self.alerting(FakeUI.tree([FakeUI.node(.group, frame: tall, children: [row])]), card: FakeUI.frame(41, 374, 320, 126))
         let plain = CoverGround(roots: ordinary.roots, viewport: tall, stack: ScreenStack.build(roots: ordinary.roots, viewport: tall))
         #expect(plain.alert(blocking: try Self.node("row", in: ordinary)) == nil)
+    }
+
+    @Test("React Native's own alert, in a window over the app's, refuses a tap on the button behind it, and its buttons still take one")
+    func reactNativeAlert() async throws {
+        let tree = try Self.recorded("duo-rn-alert-open")
+        let layer = try Self.layer(of: tree)
+        let backend = BarGroupCoverTests.hit(tree) { _ in layer }
+        let error = await #expect(throws: CLIError.self) {
+            try await OnScreenRuleTests.tap(["--id", "alert-test-show-alert"], on: backend)
+        }
+        #expect(error?.reason == .targetCovered)
+        #expect(error?.coveredBy?.label == "Delete Draft?" && error?.coveredBy?.evidence == .alert)
+        #expect(backend.session.calls.isEmpty)
+        try await OnScreenRuleTests.tap(["--label", "Cancel"], on: backend)
+        #expect(backend.session.calls.count == 1)
+    }
+
+    // MARK: Another process's prompt, unfolded
+
+    @Test("unfolded, a tap under another process's prompt is refused with no hit-test, as only the prompt's empty window says it is up, and --allow-covered still taps")
+    func promptUnfolded() async throws {
+        let tree = try Self.recorded("duo-rn-prompt-open")
+        let layer = try Self.layer(of: tree)
+        let backend = BarGroupCoverTests.hit(tree) { _ in layer }
+        let error = await #expect(throws: CLIError.self) {
+            try await OnScreenRuleTests.tap(["--id", "user-switch-test-sign-out"], on: backend)
+        }
+        #expect(error?.reason == .targetCovered && error?.coveredBy?.evidence == .otherProcess)
+        #expect(error?.userFacingDescription.contains("is under what looks like a system prompt from another process") == true)
+        #expect(backend.session.calls.isEmpty && backend.hitTests == 0)
+
+        try await OnScreenRuleTests.tap(["--id", "user-switch-test-sign-out", "--allow-covered"], on: backend)
+        #expect(backend.session.calls.count == 1)
+    }
+
+    @Test("unfolded, neither the window a keyboard leaves behind nor SpringBoard's own empty windows are a prompt")
+    func noPromptUnfolded() async throws {
+        var leftover = try Self.recorded("duo-rn-alert-open")
+        leftover.roots[0].children.removeLast()
+        #expect(leftover.roots[0].children.count == 2)
+        let after = BarGroupCoverTests.hit(leftover) { _ in nil }
+        try await OnScreenRuleTests.tap(["--id", "alert-test-show-alert"], on: after)
+        #expect(after.session.calls.count == 1)
+
+        // As one laid out before the phone was unfolded or turned can be: taller than the screen it is on now.
+        leftover.roots[0].children[1].children.append(FakeUI.node(.group, frame: FakeUI.frame(0, 0, 466, 678)))
+        try await OnScreenRuleTests.tap(["--id", "alert-test-show-alert"], on: BarGroupCoverTests.hit(leftover) { _ in nil })
+
+        var home = try Self.recorded("duo-rn-prompt-open")
+        home.isSpringBoard = true
+        let springBoard = BarGroupCoverTests.hit(home) { _ in nil }
+        try await OnScreenRuleTests.tap(["--id", "user-switch-test-sign-out"], on: springBoard)
+        #expect(springBoard.session.calls.count == 1)
+    }
+
+    @Test("folded with a prompt up, its host stays no larger than the screen, and the hit-test still names the prompt a tap would reach")
+    func promptCarriedAcrossTheFold() async throws {
+        var tree = try Self.recorded("duo-rn-prompt-open")
+        #expect(SystemPrompt.hosts(in: tree).isEmpty, "unfolded, no hit-test may be asked about it")
+        tree.isBeyondHitTest = false
+        #expect(SystemPrompt.hosts(in: tree).map(\.index) == [1])
+        let title = FakeUI.node(.text, label: "Save Password?", frame: FakeUI.frame(300, 300, 351, 40), pid: SystemPromptCoverTests.promptPID)
+        let backend = BarGroupCoverTests.hit(tree) { _ in title }
+        backend.processNames = [SystemPromptCoverTests.promptPID: "SafariViewService"]
+        let error = await #expect(throws: CLIError.self) {
+            try await OnScreenRuleTests.tap(["--id", "user-switch-test-sign-out"], on: backend)
+        }
+        #expect(error?.reason == .targetCovered && error?.coveredBy?.process == "SafariViewService" && error?.coveredBy?.screen == "Save Password?")
+        #expect(backend.session.calls.isEmpty)
     }
 
     @Test("a hit on a Toolbar group where the tab bar stands is a cover, though Back's own group lists first and draws nothing there")
@@ -299,12 +390,33 @@ struct FoldableBarGroupTests {
         #expect(asked == 0)
 
         var prompted = open
-        prompted.roots[0].children.append(FakeUI.node(.group, frame: FakeUI.frame(0, 0, 951, 669), children: [FakeUI.node(.group, frame: FakeUI.frame(0, 0, 1902, 1338))]))
+        prompted.roots[0].children.append(try #require(Self.recorded("duo-rn-prompt-open").roots[0].children.last))
         #expect(await !lands(tap, prompted), "another process's prompt may have a button there")
+        #expect(asked == 0)
 
         let folded = try Self.recorded("duo-keyboard-bar-closed")
         #expect(await lands(UIPoint(x: 40, y: 230), folded))
         #expect(asked == 1, "folded, the hit-test answers")
+    }
+
+    @Test("keyboard hide never tries the corner a foldable draws its time and battery in, where a tap opens Control Center", arguments: [(466.0, 678.0), (951.0, 669.0), (669.0, 951.0)])
+    func statusCorner(width: Double, height: Double) throws {
+        let viewport = FakeUI.frame(0, 0, width, height)
+        let tree = FakeUI.tree(width: width, height: height, [
+            FakeUI.node(.group, frame: viewport, children: [
+                FakeUI.node(.button, id: "BackButton", label: "Back", frame: FakeUI.frame(8, 0, 44, 44)),
+                FakeUI.node(.header, label: "Sign in", frame: FakeUI.frame(60, 12, width - 120, 20)),
+                FakeUI.node(.text, label: "Signed out", frame: FakeUI.frame(16, 60, width - 200, 20)),
+                FakeUI.node(.textField, id: "email", label: "Email", frame: FakeUI.frame(16, height * 0.4, width - 32, 44)),
+            ]),
+            FakeUI.node(.group, frame: viewport, children: [FakeUI.node(.keyboard, frame: FakeUI.frame(0, height * 0.6, width, height * 0.4))]),
+        ])
+        var tried: [UIPoint] = []
+        while let next = KeyboardHide.outsidePoint(in: tree, tried: tried) { tried.append(next) }
+        #expect(tried.count >= 2)
+        // Where a tap opened Control Center on the simulator: 76 pt in and 155 pt down folded, 99 pt in and 60 pt down unfolded and turned.
+        let opens = [FakeUI.frame(width - 76, 0, 76, 156), FakeUI.frame(width - 100, 0, 100, 61)]
+        #expect(!tried.contains { point in opens.contains { $0.contains(point) } }, "\(tried)")
     }
 
     @Test("beside upright bars a screen's root is a little narrower than the screen, and a card with a margin on both sides is still a card")

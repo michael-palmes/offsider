@@ -55,7 +55,7 @@ public enum KeyboardDismiss {
         let stack = ScreenStack.build(roots: tree.roots, viewport: viewport)
         let controls = nodes.enumerated()
             .filter { $0.element.isActionable && !stack.isBeneath(index: $0.offset) }
-            .compactMap(\.element.frame)
+            .compactMap(\.element.frame) + (upright ? [statusCorner(of: viewport)] : [])
         var found: [UIPoint] = []
         for backgroundOnly in [true, false] {
             var y = start
@@ -74,6 +74,11 @@ public enum KeyboardDismiss {
             }
         }
         return found
+    }
+
+    /// Where a foldable iPhone draws its time and battery, over the app and in no tree: a tap there opens Control Center.
+    static func statusCorner(of viewport: UIFrame) -> UIFrame {
+        UIFrame(x: viewport.x + viewport.width - 120, y: viewport.y, width: 120, height: 170)
     }
 
     private static func standsBarsUpright(_ tree: UITree, viewport: UIFrame) -> Bool {

@@ -123,9 +123,9 @@ public enum KeyboardHide {
 
     /// Whether a tap at `point` lands on nothing the app acts on: what `hitTest` finds there says so, or, on a foldable's inner display, which a simulator's hit-test never reads, everything the tree lists there.
     public static func landsOnNothing(at point: UIPoint, in tree: UITree, hitTest: (UIPoint) async -> UINode?) async -> Bool {
-        guard tree.platform == .ios, tree.screen?.display?.id == DisplayRole.inner.rawValue else { return landsOnNothing(await hitTest(point), at: point, in: tree) }
+        guard tree.isBeyondHitTest else { return landsOnNothing(await hitTest(point), at: point, in: tree) }
         // Another process's prompt shows in the tree only as an empty host, with its buttons anywhere.
-        return SystemPrompt.hosts(in: tree).isEmpty && listsNothing(at: point, in: tree)
+        return SystemPrompt.unseenHost(in: tree) == nil && listsNothing(at: point, in: tree)
     }
 
     /// True when each element the tree lists at `point`, in any branch, is one a tap does nothing on: no control, field, text, row or list, and no bar.

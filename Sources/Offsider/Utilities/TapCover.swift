@@ -295,6 +295,10 @@ struct TapCover {
         if judging.keyboard != nil {
             throw Tap.keyboardCoverError(selector: selector, at: resolution.point, device: device, appArgument: CommandScope.current.appArgument(device: device.rawValue), gesture: gesture)
         }
+        if let host = SystemPrompt.unseenHost(in: tree, over: judging.target) {
+            try refuse(underHost: host, selector: selector, at: judging.point, device: device)
+            return resolution
+        }
         // Nothing listed overlaps the point, though a view the tree leaves unnamed may lie over it: asked to be sure, the simulator's hit-test settles that.
         guard judging.isContested || failIfCovered else {
             return resolution
@@ -533,6 +537,25 @@ struct TapCover {
             reason: .targetCovered,
             hint: "offsider screenshot --device \(device.rawValue)",
             coveredBy: CoverReport(CoverVerdict(cover: verdict.cover, evidence: .otherProcess, isConfident: true, screen: prompt.title), process: prompt.process)
+        )
+    }
+
+    /// On a foldable's inner display only the prompt's empty host shows it is up, so nothing says where its buttons are: the tap refuses unless `--allow-covered`.
+    private func refuse(underHost host: UINode, selector: String, at point: UIPoint, device: DeviceID) throws {
+        let lead = "\(selector) at \(VerifyOutput.pointDescription(x: point.x, y: point.y)) is under what looks like a system prompt from another process"
+        if allowCovered {
+            let tapping = dryRun ? "would \(gesture)" : gerund
+            notices.say(.warning(
+                "\(selector) is under what looks like a system prompt from another process; \(tapping) anyway (--allow-covered)",
+                agent: "\(lead); \(tapping) anyway because of --allow-covered."
+            ))
+            return
+        }
+        throw CLIError(
+            errorDescription: "\(lead), and unfolded nothing says where its buttons are, so the \(gesture) may press one. Nothing was sent. Take a screenshot: answer the prompt it shows, then retry; if it shows none, \(override).",
+            reason: .targetCovered,
+            hint: "offsider screenshot --device \(device.rawValue)",
+            coveredBy: CoverReport(CoverVerdict(cover: host, evidence: .otherProcess, isConfident: true))
         )
     }
 
