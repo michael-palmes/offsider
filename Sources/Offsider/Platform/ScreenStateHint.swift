@@ -48,9 +48,7 @@ enum ScreenStateHint {
         var sentence: String { ScreenStateHint.sentence(name: name, reading: reading, fix: fix) }
 
         /// A PIN, pattern or password with no saved code Offsider may type; a dark screen, a swipe and a screen saver are an agent's own `wake`.
-        var needsPerson: Bool {
-            reading.screen == .on && reading.lockScreen == .secure && (!fix.typesSavedCode || ManagedGate.refusal(.allowUnlockCodes) != nil)
-        }
+        var needsPerson: Bool { fix.needsPerson(reading) }
     }
 
     /// After a command has sent an app's start to an Android device: `device_locked` when a lock screen, a screen saver or a dark screen is in front of it.
@@ -70,7 +68,7 @@ enum ScreenStateHint {
                 await DeviceActivityLedger.current.recordInput(on: route.device)
                 throw await overLock(front, after: sent, on: route, reading: seen.reading, records: records)
             }
-            guard let back = try await lockComingBack(on: route, records: records, sleep: sleep) else { return }
+            guard let back = try await lockComingBack(from: seen, records: records, sleep: sleep) else { return }
             state = back
         }
         guard state != nil || ready == false else {
@@ -100,44 +98,48 @@ enum ScreenStateHint {
         if let unfinished = launch.unfinished { throw unfinished }
     }
 
-    static let coveredPolls = 6
-    static let coveredPoll: Duration = .milliseconds(250)
-
     /// Android goes on calling the lock screen covered for a moment after an alarm over it gives way to the started app, which then looks like an app shown over the lock. Watches that settle: the lock screen once it is back, nil when it has gone or stays covered.
     @MainActor
-    private static func lockComingBack(on route: DeviceRouter.Route, records: UnlockRecords, sleep: (Duration) async throws -> Void) async throws -> State? {
-        for _ in 1...coveredPolls {
-            try await sleep(coveredPoll)
-            guard let state = await screenState([route], store: records.store, ledger: records.ledger) else { continue }
-            guard state.reading.isUsable else { return state }
-            if state.reading.coveredLock == .hidden { return nil }
+    private static func lockComingBack(from covered: State, records: UnlockRecords, sleep: (Duration) async throws -> Void) async throws -> State? {
+        var latest = covered
+        let settled = try await LockScreenWatch.settle(covered.reading, sleep: sleep) {
+            guard let state = await screenState([covered.route], store: records.store, ledger: records.ledger) else { return nil }
+            latest = state
+            return state.reading
         }
-        return nil
+        return settled.isUsable ? nil : latest
     }
 
     /// The app in front over a lock screen that is still up; nil when the lock screen has gone, the started app is in front, or the app in front cannot be read. A permission dialog is the started app's own question, so it is never put down to the lock.
     @MainActor
     private static func appOverLock(_ state: State, started app: String) async -> String? {
-        guard state.reading.coveredLock != .hidden, let foreground = state.route.backend as? any ForegroundReading,
-              let top = (try? await foreground.foreground(on: state.route.device))?.top else { return nil }
-        let front = AppNotResponding.package(of: top)
+        guard state.reading.coveredLock != .hidden, let front = await frontPackage(on: state.route.device, backend: state.route.backend) else { return nil }
         return front == app || SystemAppDenyList.isPermissionDialog(front, platform: .android) ? nil : front
+    }
+
+    @MainActor
+    static func frontPackage(on device: DeviceID, backend: any DeviceBackend) async -> String? {
+        guard let foreground = backend as? any ForegroundReading, let top = (try? await foreground.foreground(on: device))?.top else { return nil }
+        return AppNotResponding.package(of: top)
     }
 
     /// `wake` sends nothing while an app covers the lock screen, so closing that app is the first step: an agent's on an emulator or a test device, else a person's.
     @MainActor
     private static func overLock(_ front: String, after sent: String, on route: DeviceRouter.Route, reading covered: AwakeReading, records: UnlockRecords) async -> CLIError {
-        let serial = route.device.rawValue
-        var reading = covered
-        reading.lockScreen = reading.coveredLock
+        let reading = covered.uncovered
         guard let backend = route.backend as? any AwakeControlling else { return CLIError(errorDescription: "\(sent), but \(front) is in front of it.", reason: .deviceLocked) }
         let state = await state(of: route, reading: reading, backend: backend, store: records.store, ledger: records.ledger)
         ErrorReporter.noteDeviceName(state.name)
-        let lock = reading.lockScreen == .secure ? "\(reading.credentialName) lock screen" : "lock screen"
-        let needsPerson = state.needsPerson || !route.isWhole
-        return CLIError(
-            errorDescription: "\(sent), but \(front) is in front of it, over the \(lock) of \(state.name), so input and screen reads do not reach the app. Close \(front) first. \(state.fix.text)",
-            reason: .deviceLocked, hint: needsPerson ? state.fix.hint : "offsider describe-ui --device \(serial)",
+        return closeFirst(
+            front, cause: "\(sent), but \(front) is in front of it, over the \(reading.lockScreenName) of \(state.name), so input and screen reads do not reach the app.",
+            serial: route.device.rawValue, fix: state.fix, needsPerson: state.needsPerson || !route.isWhole
+        )
+    }
+
+    static func closeFirst(_ front: String?, cause: String, serial: String, fix: Fix, needsPerson: Bool) -> CLIError {
+        CLIError(
+            errorDescription: "\(cause) Close \(front ?? "that app") first. \(fix.text)",
+            reason: .deviceLocked, hint: needsPerson ? fix.hint : "offsider describe-ui --device \(serial)",
             ask: "Can you close the app over the lock screen on \(PersonAsk.devicePlaceholder) and unlock it?", asksPerson: needsPerson
         )
     }
@@ -206,6 +208,10 @@ enum ScreenStateHint {
         let hint: String?
         /// The step is `wake --unlock` typing a saved code, which an agent runs itself.
         var typesSavedCode = false
+
+        func needsPerson(_ reading: AwakeReading) -> Bool {
+            reading.screen == .on && reading.lockScreen == .secure && (!typesSavedCode || ManagedGate.refusal(.allowUnlockCodes) != nil)
+        }
     }
 
     /// `wake` lights a dark screen and clears a swipe; a PIN or password needs its saved code typed, or a person, so `wake` alone would only loop.

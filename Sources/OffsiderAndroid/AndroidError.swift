@@ -175,7 +175,11 @@ public struct AndroidError: LocalizedError, CustomStringConvertible, Equatable, 
 
     /// A read an emulator never answered: it is more often frozen than slow, and only starting it again brings it back.
     func frozenEmulator(serial: String, avd: String) -> AndroidError {
-        var error = AndroidError(kind, message + " \(avd) may be frozen; start it again: `offsider shutdown \(serial)`, then `offsider boot \(avd)`.", hint: "offsider shutdown \(serial)")
+        adding("\(avd) may be frozen; start it again: `offsider shutdown \(serial)`, then `offsider boot \(avd)`.", hint: "offsider shutdown \(serial)")
+    }
+
+    func adding(_ tail: String, hint: String? = nil) -> AndroidError {
+        var error = AndroidError(kind, "\(message) \(tail)", hint: hint ?? explicitHint, ask: explicitAsk)
         error.refusedByAdb = refusedByAdb
         return error
     }

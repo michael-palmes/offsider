@@ -421,6 +421,53 @@ struct AndroidAppLifecycleTests {
         await #expect(throws: AppLifecycleError.self) { _ = try await usable.launchApp(Self.package, restart: false, on: Self.device) }
     }
 
+    /// A shell that prints `stdout` and then nothing more, not even an exit status.
+    nonisolated static func unanswered(_ stdout: String) -> FakeAdbServer.Reply {
+        .bytes(Data("OKAY".utf8) + (stdout.isEmpty ? Data() : FakeAdbServer.packet(1, Data(stdout.utf8))), thenClose: false)
+    }
+
+    @Test("a start Android never answers behind a dark or locked screen comes back unfinished, says the app was stopped first, and is sent once", arguments: [
+        screenLines(display: "OFF"), screenLines(showing: true),
+    ])
+    func unansweredBehindTheScreen(lines: String) async throws {
+        let (backend, server) = try Self.setUp { _ in Self.unanswered("\(lines)offsider: running\noffsider: pids-before 12\nStarting: Intent { act=android.intent.action.VIEW }\n") }
+        for launch in [
+            try await backend.launchApp(Self.package, restart: true, on: Self.device),
+            try await backend.openLink("offsiderplayground://settings", in: Self.package, restart: true, on: Self.device),
+        ] {
+            #expect(launch.screenReady == false)
+            let message = try #require(launch.unfinished?.message)
+            #expect(message.contains("no answer within 30 s") && message.contains("\(Self.package) may still be starting"))
+            #expect(message.contains("offsider describe-ui --device \(Self.device.rawValue)"))
+            #expect(message.components(separatedBy: "\(Self.package) was stopped first.").count == 2)
+        }
+        let kept = try await backend.launchApp(Self.package, restart: false, on: Self.device)
+        #expect(kept.unfinished?.message.contains("stopped first") == false)
+        #expect(Self.shellCommands(server).filter { $0.contains("am start -W") }.count == 3)
+    }
+
+    @Test("a start Android never answers on a usable or unread screen fails as adb's timeout, saying what may have happened", arguments: [screenLines(), ""])
+    func unansweredOnAUsableScreen(lines: String) async throws {
+        let (backend, _) = try Self.setUp { _ in Self.unanswered("\(lines)offsider: running\noffsider: pids-before 12\n") }
+        let error = await #expect(throws: AndroidError.self) { _ = try await backend.openLink("offsiderplayground://settings", in: Self.package, restart: true, on: Self.device) }
+        #expect(error?.kind == .adbCommandFailed)
+        #expect(error?.message.contains("\(Self.package) may still be starting") == true && error?.message.contains("\(Self.package) was stopped first.") == true)
+    }
+
+    @Test("a start script cut off before it sent the start never says the app may be starting", arguments: ["", "\(screenLines(display: "OFF"))offsider: running\n"])
+    func cutBeforeTheStart(output: String) async throws {
+        let (backend, _) = try Self.setUp { _ in Self.unanswered(output) }
+        let error = await #expect(throws: AndroidError.self) { _ = try await backend.launchApp(Self.package, restart: false, on: Self.device) }
+        #expect(error?.message.contains("no answer within 30 s") == true && error?.message.contains("may still be starting") == false)
+    }
+
+    @Test("a start Android called ok is a start, though the shell was cut off after it")
+    func cutAfterTheStart() async throws {
+        let (backend, _) = try Self.setUp { _ in Self.unanswered("\(Self.screenLines())offsider: stopped\noffsider: pids-before\nStatus: ok\nLaunchState: COLD\nTotalTime: 412\n") }
+        let launch = try await backend.launchApp(Self.package, restart: false, on: Self.device)
+        #expect(launch.unfinished == nil && launch.milliseconds == 412 && launch.start == .cold)
+    }
+
     @Test("the first-unlock read is one round trip that says whether the phone was unlocked since it started up")
     func firstUnlockRead() async throws {
         let (backend, server) = try Self.setUp { _ in FakeAdbServer.shell(stdout: "\(Self.screenLines(showing: true))  CredentialType: PIN\nuser_state=RUNNING_LOCKED\nce_available=false\n") }
