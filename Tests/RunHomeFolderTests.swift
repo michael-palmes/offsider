@@ -17,10 +17,25 @@ struct RunHomeFolderTests {
         return (HomeFolder(path: path), file)
     }
 
-    /// Whether `data` holds `path`, with JSON's escaped slashes and a URL's encoded ones read as slashes.
+    /// Whether `data` holds `path` in any letter case, with JSON's escaped slashes, a URL's encoded ones and doubled ones read as one slash, or with `-` for each.
     static func holds(_ path: String, _ data: Data) -> Bool {
-        String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\\", with: "")
-            .replacingOccurrences(of: "%25", with: "%").replacingOccurrences(of: "%2F", with: "/", options: .caseInsensitive).contains(path)
+        let text = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\\", with: "")
+            .replacingOccurrences(of: "%25", with: "%").replacingOccurrences(of: "%2F|u002F", with: "/", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "/+", with: "/", options: .regularExpression).lowercased()
+        return [path, agentName(path)].contains { text.contains($0.lowercased()) }
+    }
+
+    /// The name an agent gives a folder for `path`: `/Users/me/app` as `-Users-me-app`.
+    static func agentName(_ path: String) -> String {
+        path.replacingOccurrences(of: "[^A-Za-z0-9]", with: "-", options: .regularExpression)
+    }
+
+    /// A mask file in the folder an agent keeps for a project under `home`, which is not under `home` itself.
+    static func agentMaskFile(_ fixture: RunFixture, _ home: HomeFolder) throws -> String {
+        let folder = fixture.folder("agent/\(agentName(home.path))-project")
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try Data(#"{"ids": ["card"]}"#.utf8).write(to: URL(fileURLWithPath: folder + "/run.mask.json"))
+        return folder + "/run.mask.json"
     }
 
     static func maskFiles(in dir: String) throws -> [String]? {
@@ -47,14 +62,16 @@ struct RunHomeFolderTests {
     func finishedRun() async throws {
         let fixture = try RunFixture()
         let (home, maskFile) = try Self.home(fixture)
+        let agentMaskFile = try Self.agentMaskFile(fixture, home)
         let dir = home.path + "/runs/evidence"
         let output = home.path + "/app/after.png"
         var stdout: [String] = []
         try await HomeFolder.$current.withValue(home) {
-            _ = try fixture.start(dir, label: "app in \(home.path)/app", masks: RunMasks(secure: true, files: try RunStart.maskFilePaths([maskFile])))
+            _ = try fixture.start(dir, label: "app in \(home.path)/app", masks: RunMasks(secure: true, files: try RunStart.maskFilePaths([maskFile, agentMaskFile])))
             let log = FakeLogBackend(entries: [
                 LogEntry(message: "opened \(home.path)/app/index.js", raw: "raw \(home.path)"),
                 LogEntry(message: #"{"path":"\#(home.path.replacingOccurrences(of: "/", with: #"\/"#))\/app"}"#),
+                LogEntry(message: "on disk \(home.path.uppercased())//app and \(home.path.replacingOccurrences(of: "/", with: "//"))"),
                 LogEntry(message: "GET /?file=\(home.path.replacingOccurrences(of: "/", with: "%2F"))%2Fapp"),
             ])
             for arguments in [["--json"], [], ["--follow", "--json"]] {
@@ -124,6 +141,73 @@ struct RunHomeFolderTests {
         }
     }
 
+    @Test("a mask file in an agent's folder is kept without the home folder's name and still loads, in memory whole and again after each capture")
+    func agentFolderMaskFile() throws {
+        let fixture = try RunFixture()
+        let home = try Self.home(fixture).folder
+        let file = try Self.agentMaskFile(fixture, home)
+        let dir = fixture.folder()
+        try HomeFolder.$current.withValue(home) {
+            let started = try fixture.start(dir, masks: RunMasks(files: try RunStart.maskFilePaths([file])), variables: ["OFFSIDER_RUN": dir])
+            #expect(started.state.masks.fileList == [file])
+            for _ in 0..<2 {
+                #expect(!Self.holds(home.path, try Data(contentsOf: URL(fileURLWithPath: dir + "/run.json"))))
+                #expect(try Self.maskFiles(in: dir)?.first?.hasSuffix("/agent/~-project/run.mask.json") == true)
+                #expect(try Self.loadedIDs(fixture, dir) == ["card"])
+                _ = try RunFolder(path: dir).reserveNumber(now: fixture.now)
+            }
+        }
+    }
+
+    @Test("a shortened mask file in an agent's folder refuses the capture once it has gone, for another home folder and without its key, though a mask file stands at the path as written", arguments: ["gone", "other home", "no key"])
+    func agentFolderMaskFileRefuses(change: String) throws {
+        let fixture = try RunFixture()
+        let home = try Self.home(fixture).folder
+        let theirs = try Self.home(fixture, "you", ids: "other").folder
+        let file = try Self.agentMaskFile(fixture, home)
+        _ = try Self.agentMaskFile(fixture, theirs)
+        let literal = fixture.folder("agent/~-project")
+        try FileManager.default.createDirectory(atPath: literal, withIntermediateDirectories: true)
+        try Data(#"{"ids": ["other"]}"#.utf8).write(to: URL(fileURLWithPath: literal + "/run.mask.json"))
+        let dir = try Self.folder(fixture, files: [home.savedPath(file)], home: change == "no key" ? nil : home.key)
+        if change == "gone" { try FileManager.default.removeItem(atPath: file) }
+        let error = HomeFolder.$current.withValue(change == "other home" ? theirs : home) { #expect(throws: CLIError.self) { try Self.loadedIDs(fixture, dir) } }
+        #expect(error?.reason == .runUnavailable)
+    }
+
+    @Test("0.20.0, which knows no key and reads each path as it stands, refuses a mask file kept in an agent's folder rather than skip it")
+    func agentFolderMaskFileInOlderVersion() throws {
+        let fixture = try RunFixture()
+        let home = try Self.home(fixture).folder
+        let inside = home.path + "/.claude/projects/\(Self.agentName(home.path))-project/run.mask.json"
+        for file in [try Self.agentMaskFile(fixture, home), inside] {
+            let error = #expect(throws: CLIError.self) { try MaskConfigs.combined(found: nil, runFiles: [home.savedPath(file)]) }
+            #expect(error?.reason == .runUnavailable)
+        }
+    }
+
+    @Test("a mask file's path loses the home folder's name and comes back exactly, one with a ~ of its own too", arguments: [
+        ("/homes/me/app/m.json", "~/app/m.json"),
+        ("/homes/me/.claude/projects/-homes-me-app/m.json", "~/.claude/projects/~-app/m.json"),
+        ("/tmp/agent/-homes-me-app/m.json", "~//tmp/agent/~-app/m.json"),
+        ("/tmp/agent/-homes-me/m.json", "~//tmp/agent/~/m.json"),
+        ("/Volumes/copy/homes/me/m.json", "~//Volumes/copy~1/m.json"),
+        ("/tmp/~x/-homes-me-app/~1/m.json", "~//tmp/~0x/~-app/~01/m.json"),
+        ("/homes/me/~/m.json", "~/~0/m.json"),
+        ("/tmp/~-app/m.json", "/tmp/~-app/m.json"),
+        ("/tmp/-homes-me2-app/m.json", "/tmp/-homes-me2-app/m.json"),
+    ])
+    func savedPaths(path: String, saved: String) {
+        let home = HomeFolder(path: "/homes/me")
+        #expect(home.savedPath(path) == saved)
+        #expect(home.wholePath(saved) == (saved.hasPrefix("~") ? path : nil))
+    }
+
+    @Test("a mask file's path Offsider would not have written that way names no file", arguments: ["~//tmp/m.json", "~//homes/me/m.json", "~root/m.json", "~", "tmp/~-app/m.json", "/tmp/~-app/m.json"])
+    func unwrittenPaths(saved: String) {
+        #expect(HomeFolder(path: "/homes/me").wholePath(saved) == nil)
+    }
+
     @Test("a run.json from 0.20.0 or earlier, with whole paths and no key, still loads its masks, and its next capture shortens them")
     func olderRun() throws {
         let fixture = try RunFixture()
@@ -165,6 +249,7 @@ struct RunHomeFolderTests {
         HomeFolder.$current.withValue(theirs) {
             let error = #expect(throws: CLIError.self) { try Self.loadedIDs(fixture, dir) }
             #expect(error?.reason == .runUnavailable)
+            #expect(error?.userFacingDescription.contains("check that file first, then move run.json aside, then run `") == true)
             #expect(error?.userFacingDescription.contains("offsider run start \(dir) --mask-id 'card number' --mask-file '~/app/run.mask.json'") == true)
             #expect(throws: RunFolder.StateError.self) { try RunFolder(path: dir).reserveNumber(now: fixture.now) }
         }
@@ -172,7 +257,7 @@ struct RunHomeFolderTests {
     }
 
     @Test("a path in run.json that is not whole loads nothing unless Offsider wrote it for this home folder, though a mask file stands where it could lead", arguments: [
-        ("~/app/run.mask.json", false), ("~root/app/run.mask.json", true), ("offsider.mask.example.json", true),
+        ("~/app/run.mask.json", false), ("~root/app/run.mask.json", true), ("offsider.mask.example.json", true), ("~//homes/run.mask.json", true),
     ])
     func unprovenPathRefuses(path: String, keyed: Bool) throws {
         let fixture = try RunFixture()
@@ -221,6 +306,9 @@ struct RunHomeFolderTests {
         ("?file=%2Fhomes%2Fme%2Fapp&dir=%2fhomes%2fme", "?file=~%2Fapp&dir=~"),
         ("%252Fhomes%252Fme%252Fapp", "~%252Fapp"),
         (#"\\\\\\\\\\\\\\/homes\\\\\\\\\\\\\\/me\\\\\\\\\\\\\\/app"#, #"~\\\\\\\\\\\\\\/app"#),
+        (#"{"path":"\u002Fhomes\u002fme\u002Fapp"}"#, #"{"path":"~\u002Fapp"}"#),
+        ("/Homes/ME/app and /tmp/-homes-Me-app", "~/app and /tmp/~-app"),
+        ("/homes//me//app and file:///homes/me", "~//app and file://~"),
         ("/private/tmp/agent/-homes-me-project/after.png", "/private/tmp/agent/~-project/after.png"),
         ("/tmp/-homes-me2-project", "/tmp/-homes-me2-project"),
         ("/homes/me2/app and /homes/me_old", "/homes/me2/app and /homes/me_old"),
@@ -234,7 +322,7 @@ struct RunHomeFolderTests {
     func personStepInAgentFolder() throws {
         let fixture = try RunFixture()
         let folder = try RunFolder.prepare(fixture.folder()).folder
-        let ask = "Can you run `offsider app install '/tmp/agent/-homes-first-last-app/My App.apk' ~/b.apk` with file:///homes/first.last/c?"
+        let ask = "Can you run `offsider app install '/tmp/agent/-homes-first-last-app/My App.apk' ~/b.apk` with file:///homes/first.last/c and myapp://host/~me?"
         try HomeFolder.$current.withValue(HomeFolder(path: "/homes/first.last")) {
             try folder.append(RunManifestLine(command: "app install", time: fixture.now, ms: 1, exit: 1, ask: ask))
             let saved = try String(contentsOfFile: folder.file(RunFolder.manifestName), encoding: .utf8)
@@ -242,6 +330,11 @@ struct RunHomeFolderTests {
             #expect(folder.manifest().first?.ask == ask.replacingOccurrences(of: "/homes/first.last", with: "~"))
             #expect(folder.privateManifestRead().lines.first?.ask == folder.manifest().first?.ask)
         }
+    }
+
+    @Test("a person's step with a quoted path in another letter case or with doubled slashes still opens its quote after the ~", arguments: ["/HOMES/me/My App/a.apk", "/homes//me//My App/a.apk"])
+    func quotedSpellings(path: String) {
+        #expect(HomeFolder(path: "/homes/me").shortenedCommand("run `offsider app install '\(path)'`") == "run `offsider app install ~/'My App/a.apk'`")
     }
 
     @Test("a name with a dot is hidden in an agent's folder too, and a home one folder deep never eats a flag")

@@ -158,15 +158,15 @@ public struct RunFolder: Equatable, Sendable {
             throw StateError(path: target, detail: "is not a run.json Offsider wrote; \(restart())")
         }
         guard let masks = state.masks.resolved(in: .current) else {
-            throw StateError(path: target, detail: "names a mask file in another home folder, so which file it means here is not known; \(restart(keeping: state.masks))")
+            throw StateError(path: target, detail: "names a mask file from another home folder, and a different file may stand at that path here; check that file first, then \(restart(moving: Self.stateName, keeping: state.masks))")
         }
         state.masks = masks
         return state
     }
 
-    private func restart(keeping masks: RunMasks = RunMasks()) -> String {
+    private func restart(moving what: String = "it", keeping masks: RunMasks = RunMasks()) -> String {
         let flags = masks.ids.map { ("--mask-id", $0) } + masks.fileList.map { ("--mask-file", $0) }
-        return "move it aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))\(flags.map { " \($0.0) \(DeviceLeaseRules.shellWord($0.1))" }.joined())`"
+        return "move \(what) aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))\(flags.map { " \($0.0) \(DeviceLeaseRules.shellWord($0.1))" }.joined())`"
     }
 
     /// What makes an existing `run.json` unsafe to trust, with its fix; nil when `lstat` finds nothing wrong.
@@ -185,7 +185,7 @@ public struct RunFolder: Equatable, Sendable {
         return nil
     }
 
-    /// Writes `run.json` with each mask file under the home folder as `~/...`; `readState` makes them whole again.
+    /// Writes `run.json` with the home folder as `~` in each mask file's path; `readState` makes them whole again.
     public func writeState(_ state: RunState) throws {
         var saved = state
         saved.masks = state.masks.saved(home: .current)
