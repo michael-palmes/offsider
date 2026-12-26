@@ -14,6 +14,16 @@ enum OrderedJSON {
         value.map(wrap) ?? .null
     }
 
+    /// Every string value passed through `change`; keys stay as they are.
+    func mappingStrings(_ change: (String) -> String) -> OrderedJSON {
+        switch self {
+        case .object(let members): return .object(members.map { ($0.0, $0.1.mappingStrings(change)) })
+        case .array(let elements): return .array(elements.map { $0.mappingStrings(change) })
+        case .string(let value): return .string(change(value))
+        case .number, .integer, .bool, .null: return self
+        }
+    }
+
     /// Pretty-printed with two-space indents, or on one line with no spaces when `compact`.
     func rendered(compact: Bool = false) -> String {
         var output = ""

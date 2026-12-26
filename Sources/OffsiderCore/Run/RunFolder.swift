@@ -151,18 +151,22 @@ public struct RunFolder: Equatable, Sendable {
         do {
             data = try OffsiderPrivateDirectory.readOwnedFile(named: Self.stateName, in: path, maxBytes: RunState.maximumBytes, uid: uid)
         } catch {
-            throw StateError(path: target, detail: Self.unusableState(target, uid: uid) ?? "cannot be read (\(error.localizedDescription)); \(restart)")
+            throw StateError(path: target, detail: Self.unusableState(target, uid: uid) ?? "cannot be read (\(error.localizedDescription)); \(restart())")
         }
         guard let data else { return nil }
-        do {
-            return try RunCoding.decoder.decode(RunState.self, from: data)
-        } catch {
-            throw StateError(path: target, detail: "is not a run.json Offsider wrote; \(restart)")
+        guard var state = try? RunCoding.decoder.decode(RunState.self, from: data) else {
+            throw StateError(path: target, detail: "is not a run.json Offsider wrote; \(restart())")
         }
+        guard let masks = state.masks.resolved(in: .current) else {
+            throw StateError(path: target, detail: "names a mask file from another home folder, and a different file may stand at that path here; check that file first, then \(restart(moving: Self.stateName, keeping: state.masks))")
+        }
+        state.masks = masks
+        return state
     }
 
-    private var restart: String {
-        "move it aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))`"
+    private func restart(moving what: String = "it", keeping masks: RunMasks = RunMasks()) -> String {
+        let flags = masks.ids.map { ("--mask-id", $0) } + masks.fileList.map { ("--mask-file", HomeFolder.current.wholePath($0) ?? $0) }
+        return "move \(what) aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))\(flags.map { " \($0.0) \(DeviceLeaseRules.shellWord($0.1))" }.joined())`"
     }
 
     /// What makes an existing `run.json` unsafe to trust, with its fix; nil when `lstat` finds nothing wrong.
@@ -181,8 +185,11 @@ public struct RunFolder: Equatable, Sendable {
         return nil
     }
 
+    /// Writes `run.json` with the home folder as `~` in each mask file's path; `readState` makes them whole again.
     public func writeState(_ state: RunState) throws {
-        try OffsiderPrivateDirectory.writeAtomically(try RunCoding.encoder.encode(state), named: Self.stateName, in: path)
+        var saved = state
+        saved.masks = state.masks.saved(home: .current)
+        try OffsiderPrivateDirectory.writeAtomically(try RunCoding.encoder.encode(saved), named: Self.stateName, in: path)
     }
 
     /// Takes the next file number under the lock, so concurrent commands never share one.
@@ -269,7 +276,7 @@ public struct RunFolder: Equatable, Sendable {
             var last: UInt8 = 0
             let readLast = info.st_size > 0 ? unsafe pread(descriptor, &last, 1, info.st_size - 1) : 0
             let unterminated = readLast == 1 && last != UInt8(ascii: "\n")
-            let data = Data(((unterminated ? "\n" : "") + line.jsonLine() + "\n").utf8)
+            let data = Data(((unterminated ? "\n" : "") + line.savedLine(home: .current) + "\n").utf8)
             if let code = Self.writeAll(data, to: descriptor, write: write) {
                 _ = ftruncate(descriptor, info.st_size)
                 throw PrivateDirectoryError(.system(operation: "write", code: code), path: target)
@@ -296,7 +303,11 @@ public struct RunFolder: Equatable, Sendable {
     }
 
     static func lines(_ data: Data) -> [RunManifestLine] {
-        String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { try? RunManifestLine(jsonLine: String($0)) }
+        String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { text in
+            guard var line = try? RunManifestLine(jsonLine: String(text)) else { return nil }
+            line.ask = line.ask.map(HomeFolder.current.wholeCommand)
+            return line
+        }
     }
 
     /// Why `privateManifestRead` read nothing from a folder that is there.

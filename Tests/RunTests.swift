@@ -1034,20 +1034,20 @@ struct RunTests {
         #expect(files.filter { $0.hasSuffix("-diff.png") }.count == 1)
     }
 
-    @Test("a logs run file holds exactly what went to stdout, and the line counts entries and redactions")
-    func logsTee() async throws {
+    @Test("a logs run file holds what went to stdout, naming itself by its name alone, and the line counts entries and redactions", arguments: [["--json"], []])
+    func logsTee(arguments: [String]) async throws {
         let fixture = try RunFixture()
         _ = try fixture.start()
         let backend = FakeLogBackend(entries: [LogEntry(message: #"login {"password":"hunter22"}"#), LogEntry(message: "plain")])
         var stdout: [String] = []
-        try await fixture.command(fixture.recorder("logs", arguments: ["--json"])) {
-            try await Logs.parse(["--json", "--device", "emulator-5554"])
+        try await fixture.command(fixture.recorder("logs", arguments: arguments)) {
+            try await Logs.parse(arguments + ["--device", "emulator-5554"])
                 .read(from: DeviceRouter.Route(backend: backend, device: DeviceID(rawValue: "emulator-5554", platform: .android))) { stdout.append($0) }
         }
         let line = try #require(fixture.manifest().first)
-        #expect(line.file == "0001-logs-15.11.07.json")
+        #expect(line.file == "0001-logs-15.11.07.\(arguments.isEmpty ? "log" : "json")")
         let file = try String(contentsOfFile: fixture.folder() + "/" + (line.file ?? ""), encoding: .utf8)
-        #expect(file == stdout.map { $0 + "\n" }.joined())
+        #expect(file == stdout.map { $0 + "\n" }.joined().replacingOccurrences(of: fixture.folder() + "/", with: ""))
         #expect(line.entries == 2 && line.redacted == 1)
     }
 

@@ -220,7 +220,7 @@ struct Logs: AsyncParsableCommand {
             Self.warnRunWriteFailed(error)
         }
         defer { teeing.close() }
-        let tee: @MainActor (String) -> Void = { teeing.write($0) }
+        let tee: @MainActor (String, String?) -> Void = { teeing.write($0, saved: $1) }
 
         let follow = self.follow
         let json = self.json
@@ -232,7 +232,7 @@ struct Logs: AsyncParsableCommand {
             try await reader.readLogs(query, on: booted.id, onEntry: { entry in
                 sink.retention.add(entry)
                 guard let shown = sink.collector.add(entry), follow else { return }
-                tee(json ? LogReport.jsonLine(shown) : LogText.format(shown, timeZone: zone, keepsColour: raw))
+                tee(json ? LogReport.jsonLine(shown) : LogText.format(shown, timeZone: zone, keepsColour: raw), nil)
             }, onNote: { logNote in
                 switch logNote {
                 case .clockSkew(let seconds): note(LogClock.note(seconds, device: device))
@@ -389,19 +389,23 @@ struct Logs: AsyncParsableCommand {
         return "Excluded \(count) \(count == 1 ? "entry" : "entries") (--exclude)."
     }
 
+    /// `write` takes a line for stdout and, where it differs, the run's copy of it, whose `runFile` is the file's name alone.
     @MainActor
     static func emit(
         _ collector: LogCollector, platform: DevicePlatform, device: String, json: Bool, timeZone: TimeZone = .current, keepsColour: Bool = false,
-        runFile: String? = nil, write: (String) -> Void, note: (String) -> Void = Logs.printNote
+        runFile: String? = nil, write: (String, String?) -> Void, note: (String) -> Void = Logs.printNote
     ) {
         let entries = collector.entries
         if json {
-            write(LogReport(
+            let report = LogReport(
                 platform: platform, device: device, entries: entries, truncated: collector.truncated, redacted: collector.redacted,
                 excluded: collector.excluded, runFile: runFile
-            ).jsonLine())
+            )
+            var saved = report
+            saved.runFile = runFile.map { ($0 as NSString).lastPathComponent }
+            write(report.jsonLine(), runFile == nil ? nil : saved.jsonLine())
         } else if !entries.isEmpty {
-            write(entries.map { LogText.format($0, timeZone: timeZone, keepsColour: keepsColour) }.joined(separator: "\n"))
+            write(entries.map { LogText.format($0, timeZone: timeZone, keepsColour: keepsColour) }.joined(separator: "\n"), nil)
         }
         if collector.truncated > 0 {
             note("Showing the newest \(entries.count) of \(entries.count + collector.truncated) entries; raise --max-lines or narrow with --grep.")
@@ -479,7 +483,7 @@ private final class LogSink {
     }
 }
 
-/// Every line to stdout and to the run's copy; the first failed run write closes the copy and reports once, and stdout carries on.
+/// Every line to stdout and, with the home folder as `~`, to the run's copy; the first failed run write closes the copy and reports once, and stdout carries on.
 @MainActor
 final class RunLogTee {
     private let stdout: @MainActor (String) -> Void
@@ -492,11 +496,11 @@ final class RunLogTee {
         self.failed = failed
     }
 
-    func write(_ line: String) {
+    func write(_ line: String, saved: String? = nil) {
         stdout(line)
         guard let handle = runFile else { return }
         do {
-            try handle.write(contentsOf: Data((line + "\n").utf8))
+            try handle.write(contentsOf: Data((HomeFolder.current.shortened(saved ?? line) + "\n").utf8))
         } catch {
             runFile = nil
             try? handle.close()
