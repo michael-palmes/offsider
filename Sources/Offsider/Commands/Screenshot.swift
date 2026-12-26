@@ -29,7 +29,7 @@ struct Screenshot: AsyncParsableCommand {
         except during an evidence run that masks them. --mask-id, --mask-label, --mask-label-contains, --mask-text and --mask-emails paint the elements \
         they match the same way, even on a screen beneath a page (counted in maskedBeneath); --mask-region paints a rectangle \
         in points before any --region crop and reads no tree. A selector that matches nothing is named in maskUnmatched \
-        and on stderr, and the image is still written. \
+        and on stderr, and the image is still written; an id in offsider.mask.json is named only in maskFileUnmatched (--json). \
         --mask-skip-beneath leaves those matches, and an evidence run's email and id masks, unpainted when their element is on \
         a screen beneath a page (counted in skippedBeneath); password fields and --mask-region are always painted, and with no \
         page found nothing is skipped. Use it only when the page on top is opaque: a translucent or animating page shows what is \
@@ -321,8 +321,10 @@ struct Screenshot: AsyncParsableCommand {
                 try ScreenCapture.masking(capture, plan: masks, tree: tree, revealed: revealed, hidden: hidden, remembered: remembered)
             }
             if let config {
-                // The file's selectors are standing masks, so one that matches nothing on this screen is not worth a warning.
+                // The file's selectors are standing masks, so one that matches nothing on this screen is not worth a warning; `--json` still names its ids.
                 let quiet = config.selectorNames.subtracting(Self.selectorNames(own))
+                let idle = quiet.intersection(result.unmatched).subtracting(result.remembered)
+                result.fileUnmatched = config.plan.ids.filter { idle.contains("--mask-id \($0)") }
                 result.unmatched.removeAll(where: quiet.contains)
             }
             if mayBeFrozen, result.unproven == nil { result.unproven = FrozenDisplay.unprovenReason }

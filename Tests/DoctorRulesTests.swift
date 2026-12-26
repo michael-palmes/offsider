@@ -31,7 +31,7 @@ struct DoctorRulesTests {
         #expect(verdict.detail.contains("type, key and button"))
         let hint = try #require(verdict.hint)
         #expect(hint.contains("`offsider shutdown \(udid)`, then `offsider boot \(udid)`"))
-        #expect(hint.contains("--fix"))
+        #expect(!hint.contains("window"))
     }
 
     @Test("Flag set without dtuhidd and an unknown transport warns with the reboot hint")
@@ -197,14 +197,32 @@ struct DoctorRulesTests {
         #expect(DoctorRules.simulatorApp(.notRunning, selectedDeveloperDirectory: "/Applications/Xcode-27.app/Contents/Developer", xcodeMajor: 27).status == .pass)
     }
 
-    @Test("Missing Screen Recording permission skips the window check instead of warning")
+    @Test("A missing device window passes with no advice to open one, since an open one plugs in a hardware keyboard")
     func deviceWindow() {
-        #expect(DoctorRules.deviceWindow(.titlesUnavailable, udid: udid).status == .skip)
-        #expect(DoctorRules.deviceWindow(.deviceHubNotRunning, udid: udid).status == .skip)
-        #expect(DoctorRules.deviceWindow(.found, udid: udid).status == .pass)
-        let missing = DoctorRules.deviceWindow(.notFound, udid: udid)
-        #expect(missing.status == .warn)
-        #expect(missing.hint?.contains("devices://device/open?id=\(udid)") == true)
+        #expect(DoctorRules.deviceWindow(.titlesUnavailable).status == .skip)
+        #expect(DoctorRules.deviceWindow(.deviceHubNotRunning).status == .skip)
+        #expect(DoctorRules.deviceWindow(.found).status == .pass)
+        let missing = DoctorRules.deviceWindow(.notFound)
+        #expect(missing.status == .pass)
+        #expect(missing.hint == nil)
+    }
+
+    @Test("A plugged in hardware keyboard warns, naming the fix, that it needs no restart and what brings it back")
+    func hardwareKeyboardAttached() throws {
+        let verdict = DoctorRules.hardwareKeyboard(attached: 1, udid: udid)
+        #expect(verdict.status == .warn)
+        #expect(verdict.detail.contains("hides the on-screen one"))
+        let hint = try #require(verdict.hint)
+        #expect(hint.contains("offsider doctor --device \(udid) --fix"))
+        #expect(hint.contains("no restart"))
+        #expect(hint.contains("Close this simulator's Device Hub window"))
+        #expect(hint.contains("If you want the hardware keyboard, change nothing"))
+    }
+
+    @Test("No hardware keyboard passes, and an unreadable flag is never called healthy")
+    func hardwareKeyboardAbsent() {
+        #expect(DoctorRules.hardwareKeyboard(attached: 0, udid: udid).status == .pass)
+        #expect(DoctorRules.hardwareKeyboard(attached: nil, udid: udid).status == .skip)
     }
 
     @Test("An empty accessibility tree warns and a fetch error fails")
@@ -243,11 +261,11 @@ struct DoctorRulesTests {
         #expect(DoctorRules.bootedSimulators(count: 2).status == .pass)
     }
 
-    @Test("An unanswered dtuhidd liveness probe hints at the device window and a reboot for that simulator")
+    @Test("An unanswered dtuhidd liveness probe hints at a reboot for that simulator, never at opening its window")
     func hidTransportUnresponsiveHint() throws {
         let hint = try #require(DoctorRules.hidTransportHint(unresponsive: true, timedOut: false, udid: udid))
         #expect(hint.hasPrefix("dtuhidd did not answer."))
-        #expect(hint.contains("offsider doctor --device \(udid) --fix"))
+        #expect(!hint.contains("window"))
         #expect(hint.contains("`offsider shutdown \(udid)`, then `offsider boot \(udid)`"))
     }
 

@@ -49,8 +49,10 @@ struct HungReadTests {
     private final class Fired: @unchecked Sendable {
         private let lock = NSLock()
         private var messages: [String] = []
-        func record(_ message: String) { lock.withLock { messages.append(message) } }
+        private var began: ContinuousClock.Instant?
+        func record(_ message: String) { lock.withLock { messages.append(message); began = began ?? .now } }
         var all: [String] { lock.withLock { messages } }
+        var firstAt: ContinuousClock.Instant? { lock.withLock { began } }
     }
 
     private static let simulator = DeviceID(rawValue: "00000000-0000-0000-0000-000000000001", platform: .ios)
@@ -165,6 +167,46 @@ struct HungReadTests {
         await shortGrace.guardingRead(of: Self.simulator, extra: 600) { try? await Task.sleep(for: .milliseconds(200)) }
         #expect(!shortGrace.isArmed)
         #expect(fired.all.isEmpty, "a --wait-lock wait of up to 600 s is not taken for a hung device")
+    }
+
+    @Test("a wait for another command's read does not count against the limit, and a read that hangs after it is still stopped")
+    func turnWaitIsUncounted() async throws {
+        let fired = Fired(), waiting = Fired(), hanging = Fired()
+        let watchdog = DeviceWatchdog(grace: 1, readBound: 0) { fired.record($0) }
+        let read = Task { @MainActor in
+            try await SimulatorReads.$take.withValue({ _ in
+                // A busy test run can pass the limit before the wait starts, so only what fires during it counts.
+                waiting.record("\(fired.all.count)")
+                try await Task.sleep(for: .milliseconds(2500))
+                waiting.record("\(fired.all.count)")
+                throw CLIError(errorDescription: "no turn")
+            }) {
+                try await watchdog.guardingRead(of: Self.simulator) {
+                    try await SimulatorReads.turn(at: UUID().uuidString) { _ in
+                        hanging.record("hanging")
+                        try await Task.sleep(for: .seconds(3600))
+                    }
+                }
+            }
+        }
+        defer { read.cancel() }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while hanging.all.isEmpty || fired.all.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(waiting.all.count == 2 && waiting.all.first == waiting.all.last, "\(waiting.all)")
+        #expect(fired.all.count == 1)
+        let late = try #require(fired.firstAt) - #require(hanging.firstAt)
+        #expect(late < .seconds(10), "the wait's unused allowance is taken back when it ends")
+    }
+
+    @Test("a wait that outlasts its longest counts against the limit again")
+    func endlessWaitIsStopped() async throws {
+        let fired = Fired()
+        let watchdog = watchdog(fired)
+        try await firesWhile(fired) {
+            try await watchdog.guardingRead(of: Self.simulator) {
+                try await DeviceWatchdog.uncounted(upTo: 0.05) { try await Task.sleep(for: .seconds(3600)) }
+            }
+        }
     }
 
     @Test("a phone's read runs unarmed: it has limits of its own, and a first iPhone read can build the runner", arguments: [

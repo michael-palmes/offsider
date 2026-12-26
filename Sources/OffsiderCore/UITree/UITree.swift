@@ -86,6 +86,8 @@ public struct UITree: Equatable, Sendable {
     public var roots: [UINode]
     /// True when the source stopped before the whole tree, so a missing node may still be on screen; JSON does not carry it.
     public var sourceTruncated = false
+    /// True when another command read the screen at the same time, which can lose elements, so the tree counts as `sourceTruncated`; JSON does not carry it.
+    public private(set) var overlapped = false
     /// Set when the tree was cut to `UITreeLimits` as it was built; `describe-ui` prints its note. JSON does not carry it.
     public var truncated: UITreeTruncation?
     /// True when the tree came from a foldable simulator's inner display, as its hit-test always reads the cover; JSON does not carry it.
@@ -125,6 +127,19 @@ public struct UITree: Equatable, Sendable {
         (self.roots, self.truncated) = UITreeLimits.limit(roots)
         self.sourceTruncated = sourceTruncated
         self.windows = windows
+    }
+
+    /// Marks a tree that may lack elements as another read ran beside its own.
+    public mutating func markOverlapped() {
+        overlapped = true
+        sourceTruncated = true
+    }
+
+    /// This tree, marked with `markOverlapped`.
+    public func overlapping() -> UITree {
+        var tree = self
+        tree.markOverlapped()
+        return tree
     }
 
     public var applicationFrame: UIFrame? {

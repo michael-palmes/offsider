@@ -90,6 +90,13 @@ public struct RunManifestLine: Codable, Equatable, Sendable {
         json(timeZone: timeZone).rendered(compact: true)
     }
 
+    /// The line as the run's folder holds it: `home` written `~` in every string, so a field added later is covered too.
+    func savedLine(home: HomeFolder) -> String {
+        var line = self
+        line.ask = ask.map(home.shortenedCommand)
+        return line.json().mappingStrings(home.shortened).rendered(compact: true)
+    }
+
     func json(timeZone: TimeZone = .current) -> OrderedJSON {
         .object([
             ("n", .optional(n, OrderedJSON.integer)),

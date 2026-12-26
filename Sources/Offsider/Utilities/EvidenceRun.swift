@@ -301,6 +301,7 @@ enum RunRegistry {
         _ path: String, label: String?, masks: RunMasks, explicit: RunMasks?, lasting: TimeInterval, devices: [RunDevice], in environment: EvidenceRunEnvironment
     ) throws -> Started {
         let dir = absolute(path)
+        let label = label.map(HomeFolder.current.shortened)
         let explicit = explicit ?? masks
         var devices = unique(devices)
         var owner: ProcessIdentity?

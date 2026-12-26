@@ -5,6 +5,31 @@ import OffsiderIOSDevice
 import Testing
 @testable import Offsider
 
+/// A backend whose reads take turns, counting the hit-tests made inside one and outside.
+@MainActor
+private final class TurnTakingFakeBackend: FakeDeviceBackend, PointHitTesting, ReadTurnTaking {
+    private(set) var turns = 0
+    private(set) var hitsInTurn = 0
+    private(set) var hitsOutside = 0
+    private var reading = false
+
+    func takingTurn<T>(on id: DeviceID, _ reads: () async throws -> T) async throws -> T {
+        turns += 1
+        reading = true
+        defer { reading = false }
+        return try await reads()
+    }
+
+    func quickHitTest(at point: UIPoint, on id: DeviceID) async throws -> UINode? { try await hitTest(at: point, on: id, appPIDs: []) }
+
+    func hitTest(at point: UIPoint, on id: DeviceID, appPIDs: Set<Int>) async throws -> UINode? {
+        if reading { hitsInTurn += 1 } else { hitsOutside += 1 }
+        return nil
+    }
+
+    func processName(of pid: Int, on id: DeviceID) async -> String? { nil }
+}
+
 @Suite("Text focus before typing")
 @MainActor
 struct TextFocusTests {
@@ -221,6 +246,14 @@ struct TextFocusTests {
         let error = await #expect(throws: CLIError.self) { try await Self.send(["--require-focus-id", "email", "hi"], through: other) }
         #expect(error?.reason == .focusMismatch)
         #expect(other.session.calls.isEmpty)
+    }
+
+    @Test("the sweep takes one turn at reading the simulator for all its points, so a wait for another command's read is outside its limit")
+    func sweepTakesOneTurn() async {
+        let backend = TurnTakingFakeBackend(platform: .ios, trees: [])
+        #expect(await Type.sweptField(in: FakeUI.tree([]), hitTester: backend, device: Self.simulator) == nil)
+        #expect(backend.turns == 1)
+        #expect(backend.hitsInTurn > 0 && backend.hitsOutside == 0)
     }
 
     @Test("a field focused late is still seen after a sweep that took the whole wait")

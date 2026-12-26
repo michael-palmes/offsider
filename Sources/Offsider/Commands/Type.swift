@@ -345,11 +345,14 @@ struct Type: AsyncParsableCommand, VerifiableCommand {
         }
         guard let screen else { return nil }
         return await Timings.measure("focus-sweep") {
-            try? await DoctorProbes.withTimeout(sweepLimit, operation: "Reading the screen for a focused field") { @MainActor () -> UINode? in
-                for round in FocusSweep.rounds(in: screen) {
-                    if let field = await firstFocusedField(at: round, hitTester: hitTester, device: device) { return field }
+            // One turn for the whole sweep, so a wait for another command's read is no part of its limit.
+            try? await hitTester.inOneTurn(on: device) {
+                try await DoctorProbes.withTimeout(sweepLimit, operation: "Reading the screen for a focused field") { @MainActor () -> UINode? in
+                    for round in FocusSweep.rounds(in: screen) {
+                        if let field = await firstFocusedField(at: round, hitTester: hitTester, device: device) { return field }
+                    }
+                    return nil
                 }
-                return nil
             }
         }
     }

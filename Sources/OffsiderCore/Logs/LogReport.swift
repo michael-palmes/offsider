@@ -11,8 +11,8 @@ public struct LogReport: Equatable, Sendable {
     public let redacted: Int
     /// Entries `--exclude` dropped.
     public let excluded: Int
-    /// The evidence run's copy of this output, when a run is recording.
-    public let runFile: String?
+    /// The evidence run's copy of this output, when a run is recording: its path, or in the copy itself its name alone.
+    public var runFile: String?
 
     public init(platform: DevicePlatform, device: String, entries: [LogEntry], truncated: Int, redacted: Int = 0, excluded: Int = 0, runFile: String? = nil) {
         self.platform = platform

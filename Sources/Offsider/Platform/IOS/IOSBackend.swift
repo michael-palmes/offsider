@@ -131,7 +131,11 @@ final class IOSBackend: DeviceBackend {
     /// The tree with its frames in the screen points input and captures use.
     /// `frameOnly` reads the application root and its frames once, for placing a point: no labels, values or retries for an empty tree.
     private func screenPointTree(for id: DeviceID, point: UIPoint?, appPIDs: Set<Int>, frameOnly: Bool = false) async throws -> UITree {
-        var tree = try await readScreenPointTree(for: id, point: point, appPIDs: appPIDs, frameOnly: frameOnly)
+        var tree = try await SimulatorReads.turn(at: id.rawValue) { turn in
+            var tree = try await readScreenPointTree(for: id, point: point, appPIDs: appPIDs, frameOnly: frameOnly)
+            if !turn.isAlone { tree.markOverlapped() }
+            return tree
+        }
         if point != nil {
             tree.roots = tree.roots.map { hidingKeyboardBarText($0, on: id) }
         } else if !frameOnly {
@@ -345,7 +349,7 @@ final class IOSBackend: DeviceBackend {
     /// The process of the application in front, from one read; nil when it does not answer at once.
     func frontApplicationPID(on id: DeviceID) async -> Int? {
         guard let simulator = try? await simulator(for: id),
-              let data = try? await Timings.measure("accessibility-front", { try await AccessibilityFetcher.probeFrontmostProcessJSONData(from: simulator) }),
+              let data = try? await AccessibilityFetcher.probeFrontmostProcessJSONData(from: simulator),
               let roots = try? IOSAccessibilityMapping.roots(fromJSON: data) else { return nil }
         return SimulatorAppLiveness.applicationPID(in: UITree(platform: .ios, device: id.rawValue, roots: roots))
     }
@@ -518,27 +522,31 @@ extension IOSBackend: ElementWatching {
     func watchElement(at point: UIPoint, on id: DeviceID) async throws -> (any ElementWatch)? {
         let zoom = displayZooms[id.rawValue]
         let simulator = try await simulator(for: id)
-        let asked = Self.askedPoint(point, zoom: zoom, turn: await coverGeometry(of: simulator, on: id)?.pointReadTurn)
-        let element = try await AccessibilityFetcher.pointElement(from: simulator, at: AccessibilityPoint(x: asked.x, y: asked.y))
-        return SimulatorElementWatch(element: element, zoom: zoom, keyboardBars: keyboardBars[id.rawValue] ?? [])
+        let element = try await SimulatorReads.turn(at: id.rawValue) { _ in
+            let asked = Self.askedPoint(point, zoom: zoom, turn: await coverGeometry(of: simulator, on: id)?.pointReadTurn)
+            return try await AccessibilityFetcher.pointElement(from: simulator, at: AccessibilityPoint(x: asked.x, y: asked.y))
+        }
+        return SimulatorElementWatch(udid: id.rawValue, element: element, zoom: zoom, keyboardBars: keyboardBars[id.rawValue] ?? [])
     }
 }
 
 /// One simulator element kept open: a read asks for its attributes again, with no second hit-test.
 @MainActor
 final class SimulatorElementWatch: ElementWatch {
+    private let udid: String
     private var element: FBAccessibilityElement?
     private let zoom: DisplayZoom?
     private let keyboardBars: [UIFrame]
 
-    init(element: FBAccessibilityElement, zoom: DisplayZoom?, keyboardBars: [UIFrame]) {
+    init(udid: String, element: FBAccessibilityElement, zoom: DisplayZoom?, keyboardBars: [UIFrame]) {
+        self.udid = udid
         self.element = element
         self.zoom = zoom
         self.keyboardBars = keyboardBars
     }
 
-    func read() -> UINode? {
-        guard let element, let data = try? AccessibilityFetcher.serialized(element, keys: TraitsRequest.process.keys),
+    func read() async -> UINode? {
+        guard let data = try? await SimulatorReads.turn(at: udid, { _ in try element.map { try AccessibilityFetcher.serialized($0, keys: TraitsRequest.process.keys) } }),
               let roots = try? IOSAccessibilityMapping.roots(fromJSON: data) else { return nil }
         return (zoom?.screenRoots(roots) ?? roots).first.map { KeyboardBar.hiding($0, inside: keyboardBars) }
     }
@@ -551,6 +559,11 @@ final class SimulatorElementWatch: ElementWatch {
 
 extension IOSBackend: PresentationProbing {
     func probe(at point: UIPoint, on id: DeviceID) async throws -> UINode? {
+        // How the cover is held is read with the point it places, so no wait for another command's read comes between them.
+        try await SimulatorReads.turn(at: id.rawValue) { _ in try await probeInTurn(at: point, on: id) }
+    }
+
+    private func probeInTurn(at point: UIPoint, on id: DeviceID) async throws -> UINode? {
         let zoom = displayZooms[id.rawValue]
         let simulator = try await simulator(for: id)
         let turn = await coverGeometry(of: simulator, on: id)?.pointReadTurn
@@ -592,11 +605,20 @@ extension IOSBackend: TreeGapFilling {
         }, zoomKnown: knowsDisplayZoom(on: id))
     }
 
+    /// What a fill that failed or ran out of time would have added is missing with no other sign, so its tree counts as cut short.
     func fillingGaps(in tree: UITree, on id: DeviceID, samples: GapSamples?) async -> UITree {
-        let filled = try? await DoctorProbes.withTimeout(TreeGapFill.overallLimit, operation: "Reading what the app hides") {
-            await self.filling(tree, on: id, samples: samples)
+        let filled = try? await SimulatorReads.turn(at: id.rawValue) { turn in
+            var filled = try await DoctorProbes.withTimeout(TreeGapFill.overallLimit, operation: "Reading what the app hides") {
+                // A fill given up on goes on reading, so it keeps the turn until it ends.
+                try await SimulatorReads.turn(at: id.rawValue) { _ in await self.filling(tree, on: id, samples: samples) }
+            }
+            if !turn.isAlone { filled.markOverlapped() }
+            return filled
         }
-        return filled ?? tree
+        if let filled { return filled }
+        var plain = tree
+        plain.sourceTruncated = true
+        return plain
     }
 
     private func filling(_ tree: UITree, on id: DeviceID, samples: GapSamples?) async -> UITree {
@@ -634,7 +656,7 @@ extension IOSBackend: TreeGapFilling {
             for (index, point) in points.enumerated() {
                 group.addTask {
                     let asked = askedPoint(point, zoom: zoom, turn: turn)
-                    return (index, try? await AccessibilityFetcher.pointElement(from: simulator, at: AccessibilityPoint(x: asked.x, y: asked.y)))
+                    return (index, try? await AccessibilityFetcher.sampledElement(from: simulator, at: AccessibilityPoint(x: asked.x, y: asked.y)))
                 }
             }
             var elements = [FBAccessibilityElement?](repeating: nil, count: points.count)
@@ -655,6 +677,12 @@ extension IOSBackend: TreeGapFilling {
             guard wanted, let element, let identity = node(element, keys: AccessibilityFetcher.identityKeys) else { return nil }
             return isNew(identity) ? node(element, keys: TraitsRequest.process.keys) ?? identity : identity
         }
+    }
+}
+
+extension IOSBackend: ReadTurnTaking {
+    func takingTurn<T>(on id: DeviceID, _ reads: () async throws -> T) async throws -> T {
+        try await SimulatorReads.turn(at: id.rawValue) { _ in try await reads() }
     }
 }
 

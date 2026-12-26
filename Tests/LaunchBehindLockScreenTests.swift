@@ -126,7 +126,7 @@ struct LaunchBehindLockScreenTests {
                 #expect(result.waits == waits)
                 #expect((result.error == nil) == (waits > 0))
             }
-            #expect(ScreenStateHint.coveredPoll * ScreenStateHint.coveredPolls == .milliseconds(1500))
+            #expect(LockScreenWatch.poll * LockScreenWatch.polls == .milliseconds(1500))
         }
     }
 

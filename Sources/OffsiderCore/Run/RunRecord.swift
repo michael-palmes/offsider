@@ -8,6 +8,8 @@ public struct RunMasks: Codable, Equatable, Sendable {
     public var ids: [String]
     /// Absolute paths of mask files (`offsider.mask.json` format) every capture of the run applies, whatever its working folder; nil for none.
     public var files: [String]?
+    /// In `run.json` alone: the `HomeFolder.key` of the home folder its `~/...` files were shortened for; nil in memory, where every path is whole.
+    var home: String?
 
     public init(secure: Bool = false, emails: Bool = false, ids: [String] = [], files: [String] = []) {
         self.secure = secure
@@ -47,6 +49,26 @@ public struct RunMasks: Codable, Equatable, Sendable {
 
     public var plan: MaskPlan {
         MaskPlan(secure: secure, ids: ids, emails: emails)
+    }
+
+    /// These masks as `run.json` holds them: `home` as `~` in each file's path, with the key that says whose `~` it is.
+    func saved(home: HomeFolder) -> RunMasks {
+        var masks = self
+        masks.files = files?.map(home.savedPath)
+        masks.home = masks.fileList.contains { $0.hasPrefix("~") } ? home.key : nil
+        return masks
+    }
+
+    /// `run.json`'s masks with every path whole; nil when a path is not whole and `home` is not the folder it was written in, so no other file ever stands in for it.
+    func resolved(in home: HomeFolder) -> RunMasks? {
+        var masks = self
+        masks.home = nil
+        guard fileList.contains(where: { !$0.hasPrefix("/") }) else { return masks }
+        guard let written = self.home, written == home.key else { return nil }
+        let whole = fileList.compactMap { $0.hasPrefix("/") ? $0 : home.wholePath($0) }
+        guard whole.count == fileList.count else { return nil }
+        masks.files = whole
+        return masks
     }
 }
 

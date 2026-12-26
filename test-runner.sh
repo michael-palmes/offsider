@@ -337,7 +337,6 @@ SIMULATOR_SUITES=(
     "DescribeUITests"
     "DeviceControlTests"
     "DeviceStateE2ETests"
-    "DoctorTests"
     "GestureTests"
     "InitTests"
     "KeyComboTests"
@@ -366,6 +365,7 @@ SIMULATOR_SUITES=(
     "AppExitE2ETests"
     "WaitSettleE2ETests"
     "SlideInE2ETests"
+    "DoctorTests"
 )
 # The foldable suite, and the simulator suites whose screens the Duo lays out its own way, each run folded and unfolded.
 FOLDABLE_SUITES=(

@@ -174,6 +174,55 @@ struct WakeCommandTests {
         }, now: { clock })
     }
 
+    /// Waits for a woken screen that shows `pictures` in turn, on a clock only its sleeps move; returns the answer and the seconds waited.
+    static func comesToRest(_ pictures: [Data], over tree: UITree? = nil, screen: UIScreenInfo? = nil) async throws -> (rests: Bool, seconds: TimeInterval, backend: FakeDeviceBackend) {
+        let backend = FakeDeviceBackend(trees: [tree ?? FrozenDisplayTests.tree("Home")], screenshots: pictures, screen: screen)
+        let started = Date(timeIntervalSince1970: 1_800_000_000)
+        var now = started
+        let environment = TreeCacheEnvironment(directory: { "/nowhere" }, cacheOn: false, now: { now }, sleep: { now += $0 / .seconds(1) })
+        let rests = await Wake.comesToRest(on: backend, device: simulator, environment: environment)
+        return (rests, now.timeIntervalSince(started), backend)
+    }
+
+    @Test("wake returns once the app has stopped sliding in, though its elements already report where they will end")
+    func waitsForAStillScreen() async throws {
+        let sliding = try [50, 40, 30, 20].map { try FrozenDisplayTests.picture(marked: [(10, $0)]) }
+        let moved = try await Self.comesToRest(sliding + [try FrozenDisplayTests.picture(marked: [(10, 10)])])
+        #expect(moved.rests)
+        #expect(moved.backend.screenshotReads > sliding.count + 2)
+        #expect(moved.backend.treeReads == 0, "the slide alone needs no read of the elements")
+        #expect(moved.seconds < 1)
+    }
+
+    @Test("a caret blinking in a woken app's focused field is a still screen, and the same blink anywhere else is not")
+    func caretIsStill() async throws {
+        let caret = (shown: try FrozenDisplayTests.screenPicture(marked: [(60, 320)]), hidden: try FrozenDisplayTests.screenPicture(marked: []))
+        let blinking = (0..<100).map { $0 / 4 % 2 == 0 ? caret.shown : caret.hidden }
+        for focused in [true, false] {
+            let field = FakeUI.node(.textField, id: "email", label: "Email", frame: FakeUI.frame(24, 300, 354, 44), state: UIState(focused: focused))
+            let woken = try await Self.comesToRest(blinking, over: FakeUI.tree([field]), screen: FrozenDisplayTests.screen)
+            #expect(woken.rests == focused)
+            #expect(woken.backend.treeReads == 1)
+        }
+    }
+
+    @Test("a screen that never stops is given up on inside the limit and said to be moving; one that cannot be captured is left to the next command")
+    func neverStillAfterWake() async throws {
+        let restless = try (0..<100).map { try FrozenDisplayTests.picture(marked: [(10, 10 + $0 % 2)]) }
+        let moving = try await Self.comesToRest(restless)
+        #expect(!moving.rests)
+        #expect(moving.seconds <= Wake.stillLimit + 0.1)
+        #expect(AgentRenderer.notice(Wake.movingNotice).contains("not seen to be still within 3 s of waking"))
+
+        #expect(try await Self.comesToRest([]).rests)
+    }
+
+    @Test("a woken simulator whose captures never come back does not hold wake up: it returns, saying the screen may still be moving", .timeLimit(.minutes(1)))
+    func capturesNeverReturn() async {
+        let backend = HangingShotBackend(session: RecordingInputSession())
+        #expect(await !Wake.comesToRest(on: backend, device: Self.simulator, answerLimit: 0.05))
+    }
+
     static func homePresses(_ backend: FakeDeviceBackend) -> Int {
         backend.session.calls.filter { $0 == .perform(.shortButtonPress(.home)) }.count
     }
@@ -561,13 +610,43 @@ struct WakeCommandTests {
                 let backend = Self.backend(typesFirst ? locked : alarm)
                 backend.afterCode = alarm
                 if !typesFirst { try ledger.record(UnlockAttemptRecord(outcome: .started, at: Date(), credential: "pin"), for: "ZY22FAKE01") }
-                _ = try await Self.wake(backend, unlock: true, store: store, ledger: ledger)
+                let error = await #expect(throws: CLIError.self) { try await Self.wake(backend, unlock: true, store: store, ledger: ledger) }
+                #expect(error?.hint == "offsider unlock-code set --device ZY22FAKE01")
                 #expect(ledger.lastAttempt("ZY22FAKE01")?.outcome == .started)
 
                 backend.awake = locked
                 await #expect(throws: CLIError.self) { try await Self.wake(backend, unlock: true, store: store, ledger: ledger) }
                 #expect(backend.enteredCodes.count == (typesFirst ? 1 : 0))
             }
+        }
+    }
+
+    @Test("an app over a lock screen that is still up is device_locked and named, never on and unlocked: an agent looks at it on an emulator or test device, a person closes it on their own phone", arguments: [
+        (LockScreen.secure, true, "PIN lock screen", "Run `offsider wake --unlock --device ZY22FAKE01` once"),
+        (.secure, false, "PIN lock screen", "Run `offsider wake --unlock --device ZY22FAKE01` once"),
+        (.swipe, true, "lock screen", "Run `offsider wake --device ZY22FAKE01`"),
+        (.swipe, false, "lock screen", "Run `offsider wake --device ZY22FAKE01`"),
+    ])
+    func appOverLock(_ lock: LockScreen, whole: Bool, named: String, step: String) async throws {
+        try await Self.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let store = try Self.store("2580")
+            for (activity, front, close) in [("com.example.clock/.Alarm", "com.example.clock", "com.example.clock"), (nil, "an app", "that app")] {
+                for unlock in [false, true] {
+                    let backend = Self.backend(AwakeReading(screen: .on, lockScreen: .hidden, credential: lock == .secure ? "pin" : "none", maker: "motorola", coveredLock: lock))
+                    backend.foregrounds = [ForegroundActivities(top: activity, home: nil)]
+                    let error = await #expect(throws: CLIError.self) {
+                        try await Wake.result(unlock: unlock, json: false, booted: Self.booted, backend: backend, store: store, ledger: ledger, whole: whole)
+                    }
+                    let message = try #require(error?.userFacingDescription)
+                    #expect(error?.reason == .deviceLocked && error?.exitCode.rawValue == 7)
+                    #expect(message.hasPrefix("The screen of Motorola moto g (ZY22FAKE01) is on, but \(front) is in front, over its \(named), so it is still locked. Close \(close) first. "))
+                    #expect(message.contains(step))
+                    #expect(error?.hint == (whole ? "offsider describe-ui --device ZY22FAKE01" : lock == .secure ? "offsider wake --unlock --device ZY22FAKE01" : "offsider wake --device ZY22FAKE01"))
+                    #expect((error?.ask == nil) == whole)
+                    #expect(backend.enteredCodes.isEmpty)
+                }
+            }
+            #expect(store.reads == 0)
         }
     }
 
