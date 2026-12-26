@@ -35,7 +35,7 @@ struct DoctorTests {
         #expect(exitCode == 0 || exitCode == 3)
     }
 
-    @Test("A second --fix skips the host fixes and leaves the report no worse")
+    @Test("A second --fix skips the host fixes, leaves the report no worse and no hardware keyboard plugged in")
     func fixIsRepeatable() async throws {
         let udid = try TestHelpers.requireSimulatorUDID()
         let (first, firstExit) = try await report("doctor --json --fix", simulatorUDID: udid)
@@ -45,11 +45,12 @@ struct DoctorTests {
         let outcomes = Dictionary(uniqueKeysWithValues: fixes.compactMap { fix in
             (fix["id"] as? String).map { ($0, fix["outcome"] as? String) }
         })
-        #expect(Set(outcomes.keys) == ["host.device-hub", "hid.broker-dir", "simulator.device-window"])
+        #expect(Set(outcomes.keys) == ["host.device-hub", "hid.broker-dir", "simulator.keyboard"])
         #expect(outcomes["host.device-hub"] == "skipped")
         #expect(outcomes["hid.broker-dir"] == "skipped")
-        // Without Screen Recording permission the window cannot be seen, so opening it again only focuses it.
-        #expect(outcomes["simulator.device-window"] != "failed")
+        #expect(outcomes["simulator.keyboard"] != "failed")
+        #expect(status("simulator.keyboard", in: first) == "pass")
+        #expect(status("simulator.keyboard", in: second) == "pass")
         #expect((first["fixes"] as? [[String: Any]])?.contains { $0["outcome"] as? String == "failed" } == false)
         #expect(secondExit <= firstExit)
         #expect(status("simulator.state", in: second) == "pass")

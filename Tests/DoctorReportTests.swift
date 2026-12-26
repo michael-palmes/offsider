@@ -93,6 +93,7 @@ struct DoctorReportTests {
             "simulator.dtuhidd",
             "simulator.dtuhidd-active-flag",
             "simulator.hid-transport",
+            "simulator.keyboard",
             "simulator.accessibility",
             "simulator.crash-loop",
             "simulator.slowdown",
@@ -162,7 +163,7 @@ struct DoctorReportTests {
             "unattended.prompts",
             "unattended.auto-mode",
         ])
-        #expect(DoctorCheckID.allCases.filter(\.isPerSimulator).count == 9)
+        #expect(DoctorCheckID.allCases.filter(\.isPerSimulator).count == 10)
         #expect(DoctorCheckID.allCases.filter(\.isAndroidHost).count == 7)
         #expect(DoctorCheckID.allCases.filter(\.isPerAndroidDevice).count == 15)
     }

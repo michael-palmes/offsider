@@ -183,7 +183,7 @@ struct DoctorRunner {
         deviceHubProcessIdentifier: pid_t?,
         context: inout DoctorContext
     ) async -> [DoctorCheckResult] {
-        let dependents: [DoctorCheckID] = [.deviceWindow, .resizeMode, .dtuhidd, .dtuhidActiveFlag, .hidTransport, .accessibility, .simulatorSlowdown]
+        let dependents: [DoctorCheckID] = [.deviceWindow, .resizeMode, .dtuhidd, .dtuhidActiveFlag, .hidTransport, .simulatorKeyboard, .accessibility, .simulatorSlowdown]
         guard let simulators else {
             return ([.simulatorState] + dependents).map { .skipped($0, unavailableReason) }
         }
@@ -220,15 +220,16 @@ struct DoctorRunner {
             ))
         }
 
+        let keyboardCheck: DoctorCheckResult
         if DoctorRules.isDeviceHubEra(xcodeMajor: xcodeMajor) {
+            async let hardwareKeyboard = DoctorProbes.hardwareKeyboardFlag(udid: udid)
             let window = DoctorProbes.deviceWindowState(deviceHubProcessIdentifier: deviceHubProcessIdentifier, simulatorName: simulator.name)
-            checks.append(DoctorCheckResult(
-                id: .deviceWindow,
-                verdict: DoctorRules.deviceWindow(window, udid: udid),
-                fixable: window == .notFound
-            ))
+            checks.append(DoctorCheckResult(id: .deviceWindow, verdict: DoctorRules.deviceWindow(window)))
             checks.append(DoctorCheckResult(id: .resizeMode, verdict: await DoctorProbes.resizeMode(udid: udid)))
+            let keyboard = DoctorRules.hardwareKeyboard(attached: await hardwareKeyboard, udid: udid)
+            keyboardCheck = DoctorCheckResult(id: .simulatorKeyboard, verdict: keyboard, fixable: keyboard.status == .warn)
         } else {
+            keyboardCheck = .skipped(.simulatorKeyboard, "Only checked with Xcode 27 or later")
             checks.append(.skipped(.deviceWindow, "Only checked with Xcode 27 or later"))
             checks.append(.skipped(.resizeMode, "Only checked with Xcode 27 or later"))
         }
@@ -262,6 +263,7 @@ struct DoctorRunner {
         }
 
         checks.append(transportCheck)
+        checks.append(keyboardCheck)
 
         let hints = SimulatorRebootHint()
         let boot = uptime.map { SimulatorRebootHint.stamp($0.identity) }
