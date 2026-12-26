@@ -165,7 +165,7 @@ public struct RunFolder: Equatable, Sendable {
     }
 
     private func restart(moving what: String = "it", keeping masks: RunMasks = RunMasks()) -> String {
-        let flags = masks.ids.map { ("--mask-id", $0) } + masks.fileList.map { ("--mask-file", $0) }
+        let flags = masks.ids.map { ("--mask-id", $0) } + masks.fileList.map { ("--mask-file", HomeFolder.current.wholePath($0) ?? $0) }
         return "move \(what) aside, then run `offsider run start \(DeviceLeaseRules.shellWord(path))\(flags.map { " \($0.0) \(DeviceLeaseRules.shellWord($0.1))" }.joined())`"
     }
 

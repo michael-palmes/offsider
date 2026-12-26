@@ -81,13 +81,14 @@ public struct HomeFolder: Sendable {
         return names.map { "-" + $0.replacingOccurrences(of: "[^A-Za-z0-9]", with: "-", options: .regularExpression) }.joined()
     }
 
-    /// The path in any of those spellings; case is ignored, as a Mac's disk does, and repeats are bounded, as a log can hold anything.
+    /// The path in any of those spellings, in another letter case only where a path can start, so a link's `/users/me` stays; repeats are bounded, as a log can hold anything.
     private static func pattern(for paths: Set<String>) -> NSRegularExpression? {
-        let slash = #"(?:\\{0,64}(?:/|u002F)|%(?:25){0,4}2F)"#
+        let slash = #"(?:\\{0,64}(?:/|u002[Ff])|%(?:25){0,4}2[Ff])"#
         let folders = paths.map { $0.split(separator: "/").map(String.init) }.filter { !$0.isEmpty }
         let spellings = folders.map { slash + $0.map(NSRegularExpression.escapedPattern).joined(separator: slash + "{1,8}") } + paths.compactMap(hyphenated)
         guard !spellings.isEmpty else { return nil }
-        return try? NSRegularExpression(pattern: "(?:\(spellings.sorted { $0.count > $1.count }.joined(separator: "|")))" + end, options: .caseInsensitive)
+        let any = "(?:\(spellings.sorted { $0.count > $1.count }.joined(separator: "|")))"
+        return try? NSRegularExpression(pattern: "(?:\(any)|(?<![A-Za-z0-9\\\\])(?i:\(any)))" + end)
     }
 
     /// An opening quote and the path after it, up to the slash that follows.

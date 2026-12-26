@@ -165,7 +165,7 @@ struct RunHomeFolderTests {
         let home = try Self.home(fixture).folder
         let theirs = try Self.home(fixture, "you", ids: "other").folder
         let file = try Self.agentMaskFile(fixture, home)
-        _ = try Self.agentMaskFile(fixture, theirs)
+        let theirFile = try Self.agentMaskFile(fixture, theirs)
         let literal = fixture.folder("agent/~-project")
         try FileManager.default.createDirectory(atPath: literal, withIntermediateDirectories: true)
         try Data(#"{"ids": ["other"]}"#.utf8).write(to: URL(fileURLWithPath: literal + "/run.mask.json"))
@@ -173,6 +173,7 @@ struct RunHomeFolderTests {
         if change == "gone" { try FileManager.default.removeItem(atPath: file) }
         let error = HomeFolder.$current.withValue(change == "other home" ? theirs : home) { #expect(throws: CLIError.self) { try Self.loadedIDs(fixture, dir) } }
         #expect(error?.reason == .runUnavailable)
+        if change == "other home" { #expect(error?.userFacingDescription.contains("--mask-file \(theirFile)`") == true, "the command names the file it says to check") }
     }
 
     @Test("0.20.0, which knows no key and reads each path as it stands, refuses a mask file kept in an agent's folder rather than skip it")
@@ -250,7 +251,7 @@ struct RunHomeFolderTests {
             let error = #expect(throws: CLIError.self) { try Self.loadedIDs(fixture, dir) }
             #expect(error?.reason == .runUnavailable)
             #expect(error?.userFacingDescription.contains("check that file first, then move run.json aside, then run `") == true)
-            #expect(error?.userFacingDescription.contains("offsider run start \(dir) --mask-id 'card number' --mask-file '~/app/run.mask.json'") == true)
+            #expect(error?.userFacingDescription.contains("offsider run start \(dir) --mask-id 'card number' --mask-file \(theirs.path)/app/run.mask.json`") == true)
             #expect(throws: RunFolder.StateError.self) { try RunFolder(path: dir).reserveNumber(now: fixture.now) }
         }
         try HomeFolder.$current.withValue(mine) { () throws -> Void in #expect(try Self.loadedIDs(fixture, dir) == ["balance"]) }
@@ -308,6 +309,8 @@ struct RunHomeFolderTests {
         (#"\\\\\\\\\\\\\\/homes\\\\\\\\\\\\\\/me\\\\\\\\\\\\\\/app"#, #"~\\\\\\\\\\\\\\/app"#),
         (#"{"path":"\u002Fhomes\u002fme\u002Fapp"}"#, #"{"path":"~\u002Fapp"}"#),
         ("/Homes/ME/app and /tmp/-homes-Me-app", "~/app and /tmp/~-app"),
+        ("GET https://host/homes/ME/orders and https://host/list-homes-Me", "GET https://host/homes/ME/orders and https://host/list-homes-Me"),
+        (#"{"url":"https:\/\/host\/homes\/ME\/orders","path":"\/homes\/ME\/app"}"#, #"{"url":"https:\/\/host\/homes\/ME\/orders","path":"~\/app"}"#),
         ("/homes//me//app and file:///homes/me", "~//app and file://~"),
         ("/private/tmp/agent/-homes-me-project/after.png", "/private/tmp/agent/~-project/after.png"),
         ("/tmp/-homes-me2-project", "/tmp/-homes-me2-project"),
