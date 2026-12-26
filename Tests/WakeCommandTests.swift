@@ -610,13 +610,43 @@ struct WakeCommandTests {
                 let backend = Self.backend(typesFirst ? locked : alarm)
                 backend.afterCode = alarm
                 if !typesFirst { try ledger.record(UnlockAttemptRecord(outcome: .started, at: Date(), credential: "pin"), for: "ZY22FAKE01") }
-                _ = try await Self.wake(backend, unlock: true, store: store, ledger: ledger)
+                let error = await #expect(throws: CLIError.self) { try await Self.wake(backend, unlock: true, store: store, ledger: ledger) }
+                #expect(error?.hint == "offsider unlock-code set --device ZY22FAKE01")
                 #expect(ledger.lastAttempt("ZY22FAKE01")?.outcome == .started)
 
                 backend.awake = locked
                 await #expect(throws: CLIError.self) { try await Self.wake(backend, unlock: true, store: store, ledger: ledger) }
                 #expect(backend.enteredCodes.count == (typesFirst ? 1 : 0))
             }
+        }
+    }
+
+    @Test("an app over a lock screen that is still up is device_locked and named, never on and unlocked: an agent looks at it on an emulator or test device, a person closes it on their own phone", arguments: [
+        (LockScreen.secure, true, "PIN lock screen", "Run `offsider wake --unlock --device ZY22FAKE01` once"),
+        (.secure, false, "PIN lock screen", "Run `offsider wake --unlock --device ZY22FAKE01` once"),
+        (.swipe, true, "lock screen", "Run `offsider wake --device ZY22FAKE01`"),
+        (.swipe, false, "lock screen", "Run `offsider wake --device ZY22FAKE01`"),
+    ])
+    func appOverLock(_ lock: LockScreen, whole: Bool, named: String, step: String) async throws {
+        try await Self.withLedger { (ledger: UnlockAttemptLedger) async throws in
+            let store = try Self.store("2580")
+            for (activity, front, close) in [("com.example.clock/.Alarm", "com.example.clock", "com.example.clock"), (nil, "an app", "that app")] {
+                for unlock in [false, true] {
+                    let backend = Self.backend(AwakeReading(screen: .on, lockScreen: .hidden, credential: lock == .secure ? "pin" : "none", maker: "motorola", coveredLock: lock))
+                    backend.foregrounds = [ForegroundActivities(top: activity, home: nil)]
+                    let error = await #expect(throws: CLIError.self) {
+                        try await Wake.result(unlock: unlock, json: false, booted: Self.booted, backend: backend, store: store, ledger: ledger, whole: whole)
+                    }
+                    let message = try #require(error?.userFacingDescription)
+                    #expect(error?.reason == .deviceLocked && error?.exitCode.rawValue == 7)
+                    #expect(message.hasPrefix("The screen of Motorola moto g (ZY22FAKE01) is on, but \(front) is in front, over its \(named), so it is still locked. Close \(close) first. "))
+                    #expect(message.contains(step))
+                    #expect(error?.hint == (whole ? "offsider describe-ui --device ZY22FAKE01" : lock == .secure ? "offsider wake --unlock --device ZY22FAKE01" : "offsider wake --device ZY22FAKE01"))
+                    #expect((error?.ask == nil) == whole)
+                    #expect(backend.enteredCodes.isEmpty)
+                }
+            }
+            #expect(store.reads == 0)
         }
     }
 

@@ -98,6 +98,6 @@ struct AppOpenCommand: AsyncParsableCommand, UnlocksBeforeStart {
 
     /// Says only what the platform showed: a delivered link is not an opened screen.
     static func verb(_ launch: AppLaunch) -> String {
-        launch.linkHandled == nil ? "Sent the link to" : "Opened the link in"
+        launch.linkHandled == nil || launch.unfinished != nil ? "Sent the link to" : "Opened the link in"
     }
 }

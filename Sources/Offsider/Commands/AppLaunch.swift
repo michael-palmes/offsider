@@ -107,7 +107,8 @@ struct AppLaunchCommand: AsyncParsableCommand, UnlocksBeforeStart {
         }
         await DeviceActivityLedger.current.recordInput(on: route.device)
         let verb = cold ? "Restarted" : "Launched"
-        try await ScreenStateHint.requireUsable(after: "\(verb) \(app)", launch: launch, on: route)
+        let sent = launch.unfinished == nil ? "\(verb) \(app)" : "Sent the \(cold ? "restart" : "start") of \(app)"
+        try await ScreenStateHint.requireUsable(after: sent, launch: launch, on: route)
         return (launch, verb)
     }
 }
