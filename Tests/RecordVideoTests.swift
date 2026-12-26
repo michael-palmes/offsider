@@ -809,6 +809,7 @@ struct StreamFramesTests {
         defer { stop.finished() }
         VideoRecordingFileTests.stopSoon(stop)
         try await StreamVideo.streamFrames(from: Self.source(backend), format: .mjpeg, fps: 10, quality: 50, scale: 1, stop: stop, to: handle)
+        stop.finished()
         #expect(String(decoding: try Data(contentsOf: url), as: Unicode.ASCII.self).hasSuffix("--mjpegstream--\r\n"))
 
         let again = VideoRecordingFileTests.HangingBackend(platform: .android, trees: [], screenshots: [try VideoMaskTests.whitePNG(width: 120, height: 260)])
