@@ -12,8 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Commands that read one iOS simulator's screen at the same time now take turns, so each waits for the reads ahead of it; before, they ran together and could each lose elements. A read alone costs what it did, none exits `device_busy` for another read, a read that hangs holds the others up for about 8 s at most, and a wait never counts towards the 30 s after which a device is taken for hung. A simulator's warm input session ends between reads, where it could end during one.
-- `offsider wake` on an iOS simulator returns once the app has stopped sliding in, about half a second after it stops. When the screen is still moving 3 s later, or the simulator does not answer within 5 s, it returns with a note. A simulator already unlocked still returns at once.
+- Commands that read one iOS simulator's screen at the same time now take turns, so each waits for the reads ahead of it; before, they ran together and could each lose elements. A read alone costs what it did, none exits `device_busy` for another read, a read that hangs holds the others up for about 8 s at most, and a wait never counts towards the 30 s after which a device is taken for hung. While another command keeps reading the same simulator, `alert accept` takes about 11 s, where it took 5.6 s and often failed. A simulator's warm input session ends between reads, where it could end during one.
+- `offsider wake` on an iOS simulator returns once the app has stopped sliding in, about half a second after it stops, so waking a locked one takes about 3.3 s, up from 1.8 s. When the screen is still moving 3 s later, or the simulator does not answer within 5 s, it returns with a note. A simulator already unlocked still returns at once.
 
 ### Fixed
 
