@@ -791,6 +791,7 @@ struct StreamFramesTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let backend = VideoRecordingFileTests.StoppingBackend(platform: .android, trees: [], screenshots: [try VideoMaskTests.whitePNG(width: 120, height: 260)])
         backend.stopAt = 3
+        defer { backend.stop.finished() }
         try await StreamVideo.streamFrames(from: Self.source(backend), format: .mjpeg, fps: 10, quality: 50, scale: 1, stop: backend.stop, to: handle)
         let text = String(decoding: try Data(contentsOf: url), as: Unicode.ASCII.self)
         #expect(backend.early.value == 0)
@@ -805,6 +806,7 @@ struct StreamFramesTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let backend = VideoRecordingFileTests.HangingBackend(platform: .android, trees: [], screenshots: [try VideoMaskTests.whitePNG(width: 120, height: 260)])
         let stop = RecordingStop(command: "stream-video", endNow: { Issue.record("stopped before the first frame") }, giveUp: { _, message in Issue.record("gave up: \(message)") })
+        defer { stop.finished() }
         VideoRecordingFileTests.stopSoon(stop)
         try await StreamVideo.streamFrames(from: Self.source(backend), format: .mjpeg, fps: 10, quality: 50, scale: 1, stop: stop, to: handle)
         #expect(String(decoding: try Data(contentsOf: url), as: Unicode.ASCII.self).hasSuffix("--mjpegstream--\r\n"))

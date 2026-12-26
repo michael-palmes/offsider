@@ -169,13 +169,14 @@ struct HungReadTests {
 
     @Test("a wait for another command's read does not count against the limit, and a read that hangs after it is still stopped")
     func turnWaitIsUncounted() async throws {
-        let fired = Fired(), early = Fired()
-        // Long enough for a busy test run to reach the wait, and shorter than the wait.
+        let fired = Fired(), waiting = Fired()
         let watchdog = DeviceWatchdog(grace: 1, readBound: 0) { fired.record($0) }
-        try await firesWhile(fired) {
+        let read = Task { @MainActor in
             try await SimulatorReads.$take.withValue({ _ in
+                // A busy test run can pass the limit before the wait starts, so only what fires during it counts.
+                waiting.record("\(fired.all.count)")
                 try await Task.sleep(for: .milliseconds(2500))
-                early.record("\(fired.all.count)")
+                waiting.record("\(fired.all.count)")
                 throw CLIError(errorDescription: "no turn")
             }) {
                 try await watchdog.guardingRead(of: Self.simulator) {
@@ -183,7 +184,11 @@ struct HungReadTests {
                 }
             }
         }
-        #expect(early.all == ["0"])
+        defer { read.cancel() }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while waiting.all.count < 2 || fired.all.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(waiting.all.count == 2 && waiting.all.first == waiting.all.last, "\(waiting.all)")
+        #expect(fired.all.count == 1)
     }
 
     @Test("a wait that outlasts its longest counts against the limit again")
