@@ -367,6 +367,13 @@ SIMULATOR_SUITES=(
     "SlideInE2ETests"
     "DoctorTests"
 )
+# The foldable suite, and the simulator suites whose screens the Duo lays out its own way, each run folded and unfolded.
+FOLDABLE_SUITES=(
+    "FoldableTests"
+    "ToolbarCoverE2ETests"
+    "KeyboardBarE2ETests"
+)
+
 ANDROID_SUITES=(
     "AndroidListDevicesTests"
     "AndroidDescribeUITests"
@@ -1250,7 +1257,7 @@ run_foldable_tests() {
     fi
     export OFFSIDER_BIN_PATH
     log "Environment: SIMULATOR_UDID=$SIMULATOR_UDID, OFFSIDER_FOLDABLE_E2E=1, OFFSIDER_BIN_PATH=$OFFSIDER_BIN_PATH"
-    run_suite_list "FoldableTests"
+    run_suite_list "${FOLDABLE_SUITES[@]}"
 }
 
 # Function to build and install playground app

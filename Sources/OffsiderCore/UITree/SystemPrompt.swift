@@ -29,10 +29,30 @@ public struct SystemPrompt: Equatable, Sendable {
         return parts.joined(separator: " ")
     }
 
-    /// Windows over the app's first that look like that host: nothing labelled, named or actionable, no keyboard, and a container larger than the screen.
+    /// Windows over the app's first that look like that host: nothing labelled, named or actionable, no keyboard, and a container larger than the screen or a run of empty screens. None on a display the hit-test cannot read, as each is there to be asked about.
     public static func hosts(in tree: UITree) -> [(index: Int, window: UINode)] {
-        guard tree.platform == .ios, let viewport = tree.viewport else { return [] }
+        guard tree.platform == .ios, !tree.isBeyondHitTest, let viewport = tree.viewport else { return [] }
         return windows(in: tree.roots).enumerated().dropFirst().filter { isHost($0.element, viewport: viewport) }.map { ($0.offset, $0.element) }
+    }
+
+    /// The host of a prompt over an app on a display the hit-test cannot read, in a window over the one holding `target`; nil on any other display, where a hit-test settles it, and in SpringBoard's own tree, which has empty windows of every size.
+    public static func unseenHost(in tree: UITree, over target: UINode? = nil) -> UINode? {
+        guard tree.isBeyondHitTest, !tree.isSpringBoard, let viewport = tree.viewport else { return nil }
+        let windows = windows(in: tree.roots)
+        let holding = target.flatMap { target in windows.firstIndex { $0.contains { $0.isSameElement(as: target) } } } ?? 0
+        return windows.dropFirst(holding + 1).last { saysNothing($0) && isStackOfScreens($0, viewport: viewport) }
+    }
+
+    /// On a foldable's inner display, and on its cover once folded, a host is no larger than the screen: it is a run of six empty groups, each the only child of the last and filling the screen. The window a keyboard leaves behind has a run of two.
+    static let hostScreenfuls = 5
+
+    private static func isStackOfScreens(_ window: UINode, viewport: UIFrame) -> Bool {
+        window.children.contains { screenfuls($0, viewport: viewport) >= hostScreenfuls }
+    }
+
+    private static func screenfuls(_ node: UINode, viewport: UIFrame) -> Int {
+        guard node.frame?.isWithinTolerance(of: viewport) == true else { return 0 }
+        return 1 + (node.children.count == 1 ? screenfuls(node.children[0], viewport: viewport) : 0)
     }
 
     /// True when a host sits in a window over the one holding `target`.
@@ -96,15 +116,17 @@ public struct SystemPrompt: Equatable, Sendable {
     }
 
     private static func isHost(_ window: UINode, viewport: UIFrame) -> Bool {
-        let nodes = window.flattened()
-        let bare = nodes.allSatisfy { node in
-            node.role != .keyboard && !node.isActionable && node.normalizedLabel == nil && node.normalizedID == nil && node.normalizedValue == nil
-        }
-        guard bare else { return false }
+        guard saysNothing(window) else { return false }
         // The remote view reports twice the screen's size on an iOS 27 simulator.
-        return nodes.contains { node in
+        return isStackOfScreens(window, viewport: viewport) || window.flattened().contains { node in
             guard let frame = node.frame else { return false }
             return frame.width > viewport.width + 1 || frame.height > viewport.height + 1
+        }
+    }
+
+    private static func saysNothing(_ window: UINode) -> Bool {
+        window.flattened().allSatisfy { node in
+            node.role != .keyboard && !node.isActionable && node.normalizedLabel == nil && node.normalizedID == nil && node.normalizedValue == nil
         }
     }
 }

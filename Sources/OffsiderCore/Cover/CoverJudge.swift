@@ -18,6 +18,8 @@ public enum CoverEvidence: String, Sendable, CaseIterable {
     case systemBar
     /// Android's drawing order inside an app window that is hidden whole, as under a keyboard panel, where every view reads not visible, drawn or not: only a guess.
     case hiddenWindow
+    /// The app's own alert on a foldable's screen, which takes every touch in its window while it is up.
+    case alert
 }
 
 /// What a selector tap would land on instead of its target.
@@ -103,6 +105,9 @@ public enum CoverJudge {
         let judged = judged(context, hit: hit)
         if judged?.isConfident == true {
             return judged
+        }
+        if let alert = ground.alert(blocking: matched), alert.frame?.contains(point) == true {
+            return context.verdict(alert, .alert, confident: true)
         }
         // A toast's touch area reaches past its frame, so only a confident verdict outweighs it.
         let toast = context.logBoxTouchCover()
@@ -366,8 +371,9 @@ public enum CoverJudge {
         /// The hit as an element of the tree, found again when it moved by up to a point between reads; Android's drawn top carries what it holds, which tells it from a wrapper that looks the same.
         private func placed(_ hit: UINode) -> UINode? {
             let copies = ground.tree.indexes(of: hit)
-            return (hit.isAndroidNode ? copies.first { flat[$0] == hit } : nil).map { flat[$0] } ?? copies.first.map { flat[$0] }
-                ?? flat.first { $0.isLoosely(hit) } ?? namedInTree(hit)
+            return (hit.isAndroidNode ? copies.first { flat[$0] == hit } : nil).map { flat[$0] }
+                ?? BarGroup.answering(among: copies.map { flat[$0] }, at: point, viewport: viewport)
+                ?? BarGroup.answering(among: flat.filter { $0.isLoosely(hit) }, at: point, viewport: viewport) ?? namedInTree(hit)
         }
 
         /// A simulator's point read can give an element another role than its tree read, so its id and frame find it.

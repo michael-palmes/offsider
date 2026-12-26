@@ -109,15 +109,18 @@ struct FoldableTests {
     static func expectTapsLand(on screen: Screen, at point: (x: Int, y: Int)? = nil) async throws {
         let udid = try udid()
         try await TestHelpers.launchPlaygroundApp(to: "tap-test", simulatorUDID: udid)
-        let x = point?.x ?? Int(screen.width / 2)
-        let y = point?.y ?? Int(screen.height * 0.6)
-        try await offsider("tap -x \(x) -y \(y)")
-        let location = try await TestHelpers.waitForLabel(containing: "Tap Location:", timeout: 10, simulatorUDID: udid) { _ in true }
-        let landed = try #require(CoordinateParser.parseCoordinates(from: location), "\(location)")
-        #expect(abs(landed.x - x) <= 1 && abs(landed.y - y) <= 1, "tapped (\(x), \(y)), the app saw \(location)")
+        try await expectTapLands(x: point?.x ?? Int(screen.width / 2), y: point?.y ?? Int(screen.height * 0.6))
 
         try await offsider("tap --id BackButton")
         _ = try await TestHelpers.waitForLabel(containing: "Touch & Gestures", timeout: 10, simulatorUDID: udid) { _ in true }
+    }
+
+    /// With the tap screen in front, a tap lands at that point.
+    static func expectTapLands(x: Int, y: Int) async throws {
+        try await offsider("tap -x \(x) -y \(y)")
+        let location = try await TestHelpers.waitForLabel(containing: "Tap Location:", timeout: 10, simulatorUDID: try udid()) { _ in true }
+        let landed = try #require(CoordinateParser.parseCoordinates(from: location), "\(location)")
+        #expect(abs(landed.x - x) <= 1 && abs(landed.y - y) <= 1, "tapped (\(x), \(y)), the app saw \(location)")
     }
 
     /// With the playground in front, turns to each orientation and back: the active display reads turned, captures upright and takes taps where asked.
@@ -284,13 +287,14 @@ struct FoldableTests {
         try await Self.expectTurns(display: "inner", portraitWidth: 951, portraitHeight: 669, upsideDown: true)
     }
 
-    @Test("a turn outlasts folding: landscape-left on the inner display stays landscape-left on the cover")
+    @Test("a turn outlasts folding: landscape-left on the inner display stays landscape-left on the cover, and a tap straight after the fold lands where asked")
     func turnOutlastsFold() async throws {
         try await Self.requirePosture("open")
         try await TestHelpers.launchPlaygroundApp(to: "tap-test", simulatorUDID: try Self.udid())
         try await Self.offsider("orientation landscape-left")
         do {
             try await Self.requirePosture("closed", upright: false)
+            try await Self.expectTapLands(x: 500, y: 300)
             let cover = try await Self.decode(Tree.self, "describe-ui").screen
             #expect(cover.display?.id == "cover" && cover.rotation == 90)
             #expect(cover.width == 678 && cover.height == 466, "\(cover.width) x \(cover.height)")

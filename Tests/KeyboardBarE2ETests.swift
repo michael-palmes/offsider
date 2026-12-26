@@ -4,7 +4,7 @@ import OffsiderCore
 import Testing
 
 /// The keyboard's suggestion bar on a simulator, on the playground's Keyboard Bar screens; the typed text is invented, and iOS echoes it in the bar's first cell.
-@Suite("iOS keyboard bar on a simulator", .serialized, .enabled(if: isE2EEnabled))
+@Suite("iOS keyboard bar on a simulator", .serialized, .enabled(if: isE2EEnabled || isFoldableE2EEnabled))
 struct KeyboardBarE2ETests {
     static let typed = "Zqx"
 
@@ -33,8 +33,8 @@ struct KeyboardBarE2ETests {
     }
 
     /// Opens `screen`, puts focus in `field` and waits for the keys.
-    static func focus(_ field: String, on screen: String) async throws {
-        try await TestHelpers.launchPlaygroundApp(to: screen)
+    static func focus(_ field: String, on screen: String, _ pose: SimulatorPose) async throws {
+        try await pose.open(screen)
         try await TestHelpers.runOffsiderCommand("tap --id \(field)", simulatorUDID: defaultSimulatorUDID)
         #expect(keyboardShown(try await treeOnceKeyboard(is: true)), "the keyboard never came up")
     }
@@ -54,9 +54,9 @@ struct KeyboardBarE2ETests {
         return (bar, CGRect(x: frame["x"] ?? 0, y: frame["y"] ?? 0, width: frame["width"] ?? 0, height: frame["height"] ?? 0))
     }
 
-    @Test("with suggestions showing, the tree names none of them and the screenshot paints the bar, not the keys")
-    func barIsMasked() async throws {
-        try await Self.focus("keyboard-suggest-field", on: "keyboard-bar")
+    @Test("with suggestions showing, the tree names none of them and the screenshot paints the bar, not the keys", arguments: SimulatorPose.ofThisRun)
+    func barIsMasked(pose: SimulatorPose) async throws {
+        try await Self.focus("keyboard-suggest-field", on: "keyboard-bar", pose)
         try await TestHelpers.runOffsiderCommand("type \(Self.typed)", simulatorUDID: defaultSimulatorUDID)
         try await Task.sleep(nanoseconds: 1_000_000_000)
 
@@ -86,9 +86,9 @@ struct KeyboardBarE2ETests {
         #expect(pixel(bar.frame.midX, bar.frame.maxY + 40) != [0, 0, 0], "the keys below the bar stay visible")
     }
 
-    @Test("video refuses to start while the bar shows")
-    func videoRefuses() async throws {
-        try await Self.focus("keyboard-suggest-field", on: "keyboard-bar")
+    @Test("video refuses to start while the bar shows", arguments: SimulatorPose.ofThisRun)
+    func videoRefuses(pose: SimulatorPose) async throws {
+        try await Self.focus("keyboard-suggest-field", on: "keyboard-bar", pose)
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("offsider-keyboard-bar-\(UUID().uuidString).mp4").path
         defer { try? FileManager.default.removeItem(atPath: path) }
 
@@ -99,9 +99,9 @@ struct KeyboardBarE2ETests {
         #expect(!FileManager.default.fileExists(atPath: path))
     }
 
-    @Test("a keyboard with no suggestion bar paints nothing and warns of nothing")
-    func noBarNoBand() async throws {
-        try await Self.focus("keyboard-plain-field", on: "keyboard-bar")
+    @Test("a keyboard with no suggestion bar paints nothing and warns of nothing", arguments: SimulatorPose.ofThisRun)
+    func noBarNoBand(pose: SimulatorPose) async throws {
+        try await Self.focus("keyboard-plain-field", on: "keyboard-bar", pose)
 
         let shot = try await Self.screenshot()
 
@@ -109,9 +109,9 @@ struct KeyboardBarE2ETests {
         #expect(shot.report["maskUnproven"] == nil)
     }
 
-    @Test("keyboard hide with no way out taps empty space a hit-test proves clear, says so once, and --tap-outside closes it too")
-    func hideByTappingOutside() async throws {
-        try await Self.focus("keyboard-suggest-field", on: "keyboard-bar")
+    @Test("keyboard hide with no way out taps empty space a hit-test proves clear, says so once, and --tap-outside closes it too", arguments: SimulatorPose.ofThisRun)
+    func hideByTappingOutside(pose: SimulatorPose) async throws {
+        try await Self.focus("keyboard-suggest-field", on: "keyboard-bar", pose)
 
         let fellBack = try await TestHelpers.runOffsiderCommandSeparated("keyboard hide --json", simulatorUDID: defaultSimulatorUDID)
         #expect(fellBack.exitCode == 0, "\(fellBack.stdout) \(fellBack.stderr)")
@@ -127,9 +127,9 @@ struct KeyboardBarE2ETests {
         #expect(!Self.keyboardShown(try await Self.treeOnceKeyboard(is: false)))
     }
 
-    @Test("keyboard hide presses an app's Done bar above the suggestions, then reports absent")
-    func hideByDoneBar() async throws {
-        try await Self.focus("keyboard-suggest-field", on: "keyboard-toolbar")
+    @Test("keyboard hide presses an app's Done bar above the suggestions, then reports absent", arguments: SimulatorPose.ofThisRun)
+    func hideByDoneBar(pose: SimulatorPose) async throws {
+        try await Self.focus("keyboard-suggest-field", on: "keyboard-toolbar", pose)
 
         let hidden = try await TestHelpers.runOffsiderCommandSeparated("keyboard hide --json", simulatorUDID: defaultSimulatorUDID)
         #expect(hidden.exitCode == 0, "\(hidden.stdout) \(hidden.stderr)")

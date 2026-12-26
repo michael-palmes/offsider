@@ -9,6 +9,8 @@ class FakeDeviceBackend: DeviceBackend {
     let trees: [UITree]
     let screenshots: [Data]
     let screen: UIScreenInfo?
+    /// What each `screenInfo` read serves in place of `screen`, as a turning screen does.
+    var screenNow: (() -> UIScreenInfo?)?
     let session: RecordingInputSession
     let advanceTreeOnInput: Bool
     var bands = ScreenBands(top: 0, bottom: 0)
@@ -191,7 +193,7 @@ class FakeDeviceBackend: DeviceBackend {
         return tree
     }
 
-    func screenInfo(for id: DeviceID) async throws -> UIScreenInfo? { screen }
+    func screenInfo(for id: DeviceID) async throws -> UIScreenInfo? { screenNow.map { $0() } ?? screen }
 
     /// Identity; on iOS without a tree it reads one, as the real backend does for the application frame.
     func deviceCoordinates(

@@ -90,6 +90,10 @@ public struct UITree: Equatable, Sendable {
     public private(set) var overlapped = false
     /// Set when the tree was cut to `UITreeLimits` as it was built; `describe-ui` prints its note. JSON does not carry it.
     public var truncated: UITreeTruncation?
+    /// True when the tree came from a foldable simulator's inner display, as its hit-test always reads the cover; JSON does not carry it.
+    public var isBeyondHitTest = false
+    /// True when the tree is SpringBoard's own (the home screen, Control Center, a permission alert), as the simulator's backend found; JSON does not carry it.
+    public var isSpringBoard = false
     /// Every window Android's accessibility service lists; nil on iOS and with the uiautomator fallback.
     public var windows: [UIWindowInfo]?
     /// What describe-ui's read at the screen's centre found; nil when it did not read or found nothing.

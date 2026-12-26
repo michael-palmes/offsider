@@ -121,11 +121,28 @@ public enum KeyboardHide {
         return hit.normalizedID == nil || isScreenRoot(hit, in: viewport)
     }
 
+    /// Whether a tap at `point` lands on nothing the app acts on: what `hitTest` finds there says so, or, on a foldable's inner display, which a simulator's hit-test never reads, everything the tree lists there.
+    public static func landsOnNothing(at point: UIPoint, in tree: UITree, hitTest: (UIPoint) async -> UINode?) async -> Bool {
+        guard tree.isBeyondHitTest else { return landsOnNothing(await hitTest(point), at: point, in: tree) }
+        // Another process's prompt shows in the tree only as an empty host, with its buttons anywhere.
+        return SystemPrompt.unseenHost(in: tree) == nil && listsNothing(at: point, in: tree)
+    }
+
+    /// True when each element the tree lists at `point`, in any branch, is one a tap does nothing on: no control, field, text, row or list, and no bar.
+    static func listsNothing(at point: UIPoint, in tree: UITree) -> Bool {
+        guard let viewport = tree.viewport else { return false }
+        let there = tree.roots.flatMap { $0.flattened() }.filter { $0.frame?.contains(point) == true }
+        return !there.isEmpty && there.allSatisfy { node in
+            BarGroup.strips(of: node, viewport: viewport).map { strips in !strips.contains { $0.contains(point) } }
+                ?? (BarGroup.isEmpty(node, viewport: viewport) || landsOnNothing(node, viewport: viewport))
+        }
+    }
+
     /// `landsOnNothing` for a hit at `point` read against `tree`: a toolbar group answering between its bars draws nothing there, so what the tree holds beneath it is judged instead; a group the tree does not hold still refuses.
     public static func landsOnNothing(_ hit: UINode?, at point: UIPoint, in tree: UITree) -> Bool {
         guard let hit, let viewport = tree.viewport else { return landsOnNothing(hit, viewport: tree.viewport) }
         let nodes = tree.roots.flatMap { $0.flattened() }
-        let placed = nodes.first { $0.isLoosely(hit) }
+        let placed = BarGroup.answering(among: nodes.filter { $0.isLoosely(hit) }, at: point, viewport: viewport)
             ?? hit.normalizedID.flatMap { id in
                 nodes.first { node in
                     guard node.normalizedID == id, let mine = node.frame, let theirs = hit.frame else { return false }
@@ -145,10 +162,10 @@ public enum KeyboardHide {
         return kept
     }
 
-    /// A screen's own root container, which apps give an id but no label: it spans the screen's width and a good part of its height, where a row or card with an id does not.
+    /// A screen's own root container, which apps give an id but no label: it spans the screen's width, or all of it but the side a foldable stands its bars on, and a good part of its height, where a row or card with an id does not.
     static func isScreenRoot(_ node: UINode, in viewport: UIFrame?) -> Bool {
-        guard let viewport, let frame = node.frame, viewport.width > 0, viewport.height > 0 else { return false }
-        return frame.width >= viewport.width * 0.9 && frame.height >= viewport.height * 0.25
+        guard let viewport, let frame = node.frame, viewport.width > 0, viewport.height > 0, frame.height >= viewport.height * 0.25 else { return false }
+        return frame.width >= viewport.width * 0.9 || BarGroup.leavesOneRail(frame, in: viewport)
     }
 
     /// The next spot `--tap-outside` tries: empty space clear of every text field, of the keys and of `tried`.

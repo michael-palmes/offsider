@@ -9,6 +9,9 @@ struct ToolbarCoverTestView: View {
     @State private var selectedTab: Tab = .rows
     @State private var lastAction = "None"
     @State private var note = ""
+    @State private var showsSheet = false
+    @State private var showsAlert = false
+    @State private var showsBlankPage = false
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -19,6 +22,17 @@ struct ToolbarCoverTestView: View {
                     TextField("Note", text: $note)
                         .accessibilityIdentifier("toolbar-cover-note")
                         .accessibilityValue(note.isEmpty ? "empty" : note)
+                    HStack {
+                        Button("Sheet") { showsSheet = true }
+                            .accessibilityIdentifier("toolbar-cover-show-sheet")
+                        Spacer()
+                        Button("Alert") { showsAlert = true }
+                            .accessibilityIdentifier("toolbar-cover-show-alert")
+                        Spacer()
+                        Button("Blank Page") { showsBlankPage = true }
+                            .accessibilityIdentifier("toolbar-cover-show-blank")
+                    }
+                    .buttonStyle(.borderless)
                 }
                 Section("Rows") {
                     ForEach(1...30, id: \.self) { number in
@@ -65,6 +79,30 @@ struct ToolbarCoverTestView: View {
             .padding()
             .navigationTitle("Detail \(number)")
             .navigationBarTitleDisplayMode(.inline)
+        }
+        .sheet(isPresented: $showsSheet) {
+            VStack(spacing: 16) {
+                Text("Sheet open")
+                    .accessibilityIdentifier("toolbar-cover-sheet-title")
+                Button("Close Sheet") { showsSheet = false }
+                    .accessibilityIdentifier("toolbar-cover-sheet-close")
+                Spacer()
+            }
+            .padding()
+        }
+        .alert("Discard note?", isPresented: $showsAlert) {
+            Button("Keep", role: .cancel) {}
+        }
+        .fullScreenCover(isPresented: $showsBlankPage) {
+            NavigationStack {
+                Color(.systemBackground)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Close Page") { showsBlankPage = false }
+                                .accessibilityIdentifier("toolbar-cover-blank-close")
+                        }
+                    }
+            }
         }
         .overlay {
             BarOverlay(lastAction: $lastAction)

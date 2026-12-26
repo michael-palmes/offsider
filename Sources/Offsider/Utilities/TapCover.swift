@@ -98,6 +98,8 @@ struct TapCover {
         let logBoxInset: Double
         /// The app's tree shows the empty host of another process's prompt over the target.
         let promptHost: Bool
+        /// The app's own alert, which takes the touch whether its card is over the point or beside it.
+        let alert: UINode?
         /// Something may draw over the point, so the judge has work to do; else the point is clear.
         let isContested: Bool
         /// On a simulator, the pages the tree cannot order against the target, which a hit-test inside one shows are drawn over it.
@@ -179,7 +181,8 @@ struct TapCover {
                     && (veil.barStrips.map { $0.contains { $0.contains(point) } } ?? true) && !(shared.index.firstIndex(of: veil.node).map(ownPage.contains) ?? false)
                     && !veil.node.contains { $0.isSameElement(as: target) || $0.isSameElement(as: matched) }
             }
-            isContestedByTree = android || systemBar != nil || !candidates.isEmpty || beneath || promptHost || takenByDevMenu
+            alert = ground.alert(blocking: matched)
+            isContestedByTree = android || systemBar != nil || !candidates.isEmpty || beneath || promptHost || takenByDevMenu || alert != nil
             unorderedPages = android ? [] : ground.stack.unorderedPages(over: matched, in: ground.tree)
             isContested = isContestedByTree || !unorderedPages.isEmpty || veiled
             self.target = target
@@ -292,12 +295,17 @@ struct TapCover {
         if judging.keyboard != nil {
             throw Tap.keyboardCoverError(selector: selector, at: resolution.point, device: device, appArgument: CommandScope.current.appArgument(device: device.rawValue), gesture: gesture)
         }
+        if let host = SystemPrompt.unseenHost(in: tree, over: judging.target) {
+            try refuse(underHost: host, selector: selector, at: judging.point, device: device)
+            return resolution
+        }
         // Nothing listed overlaps the point, though a view the tree leaves unnamed may lie over it: asked to be sure, the simulator's hit-test settles that.
         guard judging.isContested || failIfCovered else {
             return resolution
         }
         let hitTester = tree.platform == .android ? nil : backend as? any PointHitTesting
-        guard let verdict = try await Self.verdict(judging, in: tree, hitTester: hitTester, device: device, sure: failIfCovered) else {
+        let read = try await Self.verdict(judging, in: tree, hitTester: hitTester, device: device, sure: failIfCovered)
+        guard let verdict = read?.isConfident == true ? read : judging.alert.map({ CoverVerdict(cover: $0, evidence: .alert, isConfident: true) }) ?? read else {
             return resolution
         }
         if verdict.evidence == .otherProcess, let hitTester, let pid = verdict.cover.iosPID {
@@ -532,6 +540,25 @@ struct TapCover {
         )
     }
 
+    /// On a foldable's inner display only the prompt's empty host shows it is up, so nothing says where its buttons are: the tap refuses unless `--allow-covered`.
+    private func refuse(underHost host: UINode, selector: String, at point: UIPoint, device: DeviceID) throws {
+        let lead = "\(selector) at \(VerifyOutput.pointDescription(x: point.x, y: point.y)) is under what looks like a system prompt from another process"
+        if allowCovered {
+            let tapping = dryRun ? "would \(gesture)" : gerund
+            notices.say(.warning(
+                "\(selector) is under what looks like a system prompt from another process; \(tapping) anyway (--allow-covered)",
+                agent: "\(lead); \(tapping) anyway because of --allow-covered."
+            ))
+            return
+        }
+        throw CLIError(
+            errorDescription: "\(lead), and unfolded nothing says where its buttons are, so the \(gesture) may press one. Nothing was sent. Take a screenshot: answer the prompt it shows, then retry; if it shows none, \(override).",
+            reason: .targetCovered,
+            hint: "offsider screenshot --device \(device.rawValue)",
+            coveredBy: CoverReport(CoverVerdict(cover: host, evidence: .otherProcess, isConfident: true))
+        )
+    }
+
     /// Says what the tap would reach on the prompt: its backdrop, which a tap dismisses, or one of its controls.
     static func promptRefusal(selector: String, at point: UIPoint, prompt: SystemPrompt, hit: UINode, viewport: UIFrame, device: DeviceID, override: String) -> String {
         let pointText = VerifyOutput.pointDescription(x: point.x, y: point.y)
@@ -582,6 +609,7 @@ struct TapCover {
         case .devMenuTouchArea: return "its touch area reaches past its icon there"
         case .systemBar: return "Android's system bar takes touches there"
         case .hiddenWindow: return "Android draws it on top there, if it draws it at all"
+        case .alert: return "an alert takes every touch while it is up"
         }
     }
 

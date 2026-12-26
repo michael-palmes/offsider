@@ -146,6 +146,13 @@ public struct ScreenStack: Equatable, Sendable {
                           byDrawingOrder || share(of: visible, in: viewport) >= minimumShare,
                           !flat.isOrderedByPosition(lower, under: candidate),
                           flat.subtree(lower).contains(where: { flat.entries[$0].node.isTelling }) else { continue }
+                    // A foldable's simulator lists Back's bar before the screen it is drawn over, so only a hit-test on an item tells; the group's own middle is a gap.
+                    if flat.entries[lower].node.iosPID != nil, BarGroup.isListedApart(flat.entries[lower].node, viewport: viewport) {
+                        for index in flat.subtree(lower) where flat.entries[index].node.frame?.encloses(viewport, tolerance: tolerance) != true {
+                            unordered[index, default: []].append(page)
+                        }
+                        continue
+                    }
                     for index in flat.subtree(lower) {
                         if lowestSealer[index] == nil { lowestSealer[index] = candidate }
                         topSealer[index] = candidate

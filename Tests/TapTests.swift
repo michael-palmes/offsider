@@ -135,7 +135,10 @@ struct TapTests {
         try await TestHelpers.launchPlaygroundApp(to: "tap-test")
         
         // Act
-        try await TestHelpers.runOffsiderCommand("tap --label 'Offsider Playground'", simulatorUDID: defaultSimulatorUDID)
+        let backButton = UIStateParser.findElement(in: try await TestHelpers.getUIState(), withIdentifier: "BackButton")
+        let label = try #require(backButton?.label)
+        #expect(["Back", "Offsider Playground"].contains(label), "iOS names the back button Back, or after the screen it returns to")
+        try await TestHelpers.runOffsiderCommand("tap --label '\(label)'", simulatorUDID: defaultSimulatorUDID)
         try await Task.sleep(nanoseconds: 1_000_000_000)
         
         // Assert

@@ -11,7 +11,7 @@ struct PostureCommand: AsyncParsableCommand {
         a value, prints the current posture and the active display. A device with one display is not foldable. \
         On an iOS simulator Offsider moves the hinge as Device Hub's slider does (closed 0, half-opened 120, open \
         180 degrees); --angle sets another angle. Telling half-opened from open needs a hinge reading, which takes \
-        a moment. On an Android emulator without gRPC, and on an allowed USB foldable phone, a posture is a \
+        a moment. Folding one held on its side waits until its screen has finished turning. On an Android emulator without gRPC, and on an allowed USB foldable phone, a posture is a \
         `cmd device_state` override that stays until `posture reset` (or a reboot) drops it and the hinge decides \
         again; on a phone Offsider records it, and `session stop` and `devices remove` take it off.
 
@@ -85,7 +85,7 @@ struct PostureCommand: AsyncParsableCommand {
             try await watchdog.guarding(bound: DeviceWatchdog.setupBound, device: deviceOption.id) {
                 try await route.backend.prepare()
                 let device = try await route.backend.requireBootedDevice(route.device).id
-                watchdog.arm(bound: timeout + 10, device: deviceOption.id)
+                watchdog.arm(bound: timeout + 10 + Self.turnTimeout, device: deviceOption.id)
                 return try await Self.apply(
                     target, angle: angle, timeout: timeout, on: device, backend: route.backend, deviceName: deviceOption.id,
                     sleep: { try await Task.sleep(for: $0) }, now: { Date().timeIntervalSinceReferenceDate }
@@ -217,12 +217,50 @@ struct PostureCommand: AsyncParsableCommand {
                 folder.forgetScreen(of: device)
                 try await sleep(.milliseconds(250))
             }
+            if target == .closed, device.platform == .ios, try await !turnSettles(from: before, on: device, backend: backend, sleep: sleep, now: now) {
+                throw CLIError(errorDescription: stillTurningMessage(device: deviceName), reason: .stateNotReached)
+            }
         }
         let screen = try? await backend.screenInfo(for: device)
         let named = folder as? any PostureStateNaming
         let state = await named?.postureStateName(of: device)
         let reads = await (folder as? any PostureReading)?.postureReads(of: device, fresh: false)
         return Result(current: current, previous: target == nil && angle == nil ? nil : previous, screen: screen, platform: device.platform, state: state, overrideLeft: await named?.postureIsOverridden(on: device), reads: reads)
+    }
+
+    /// How long the cover must read the turn the device was held in before the fold; iOS animates its last turn for about this long.
+    static let heldTurnTime: TimeInterval = 0.5
+    /// How long any other turn must hold, as an app the cover shows upright gives: longer than the opposite landscape shows on the way.
+    static let otherTurnTime: TimeInterval = 1.2
+    static let turnTimeout: TimeInterval = 3
+
+    /// Waits for a fold to finish turning the cover: held sideways, it shows the opposite landscape first, and a tap mapped or sent then lands elsewhere. False when it is still turning after `turnTimeout`; a device held upright folds with no turn to wait for.
+    @MainActor
+    static func turnSettles(
+        from before: UIScreenInfo?,
+        on device: DeviceID,
+        backend: any DeviceBackend,
+        sleep: @MainActor (Duration) async throws -> Void,
+        now: @MainActor () -> TimeInterval
+    ) async throws -> Bool {
+        let held = before?.rotationDegrees
+        guard held != 0 else { return true }
+        let start = now()
+        var last: Int?
+        var since = start
+        while true {
+            let turn = try? await backend.screenInfo(for: device)?.rotationDegrees
+            if held == nil, turn == nil { return true }
+            let time = now()
+            if turn != last { (last, since) = (turn, time) }
+            if let turn, time - since >= (turn == held ? heldTurnTime : otherTurnTime) { return true }
+            guard time - start < turnTimeout else { return false }
+            try await sleep(.milliseconds(50))
+        }
+    }
+
+    static func stillTurningMessage(device: String) -> String {
+        "The simulator folded, but its screen was still turning after \(DeviceSettingsReport.number(turnTimeout)) s, so a tap now could land in the wrong place. Run `offsider orientation --device \(device)` until it reads the same twice, then carry on."
     }
 
     /// Waits for the hinge to read `angle`, then for the posture to settle: which panel shows depends on the way the hinge moved, not only where it stops. A hinge already there with its panel showing is not moved.
