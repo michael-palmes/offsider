@@ -59,7 +59,7 @@ struct RenderedScreenshot {
     }
 
     func report(path: String?, format: ImageFormat?, capture: CapturedScreen, comparison: ScreenCompare.Result? = nil, masks: ScreenCapture.MaskResult? = nil) -> ScreenshotReport {
-        ScreenshotReport(
+        var report = ScreenshotReport(
             path: path,
             width: image.width,
             height: image.height,
@@ -78,6 +78,8 @@ struct RenderedScreenshot {
             maskUnmatched: masks?.unmatched ?? [],
             maskUnproven: masks?.unproven
         )
+        report.maskFileUnmatched = masks?.fileUnmatched ?? []
+        return report
     }
 }
 
@@ -130,6 +132,8 @@ enum ScreenCapture {
         /// Nil unless `--mask-skip-beneath` was given; then every skippable kind asked for, zeros included.
         var skipped: [MaskKind: Int]?
         var unmatched: [String]
+        /// The mask file's ids that matched nothing and were painted from no memory either.
+        var fileUnmatched: [String] = []
         /// `remembered` (painted where the tree cache last saw it), `modal` (an Android modal window, an iOS backdrop over drawn text, or no cache under an iOS modal) or `keyboard` (an unlisted iOS keyboard bar).
         var unproven: String? = nil
         /// What was painted where the tree cache last saw it (`--mask-id profile-email`, `an email address`).
@@ -138,8 +142,12 @@ enum ScreenCapture {
         var unlistedEmails = 0
     }
 
-    /// Why this tree cannot prove its masks: `truncated` by the device; on Android, `no-windows` when uiautomator lists none, or `modal` when a window, but an empty or opaque LogBox one, hides those beneath.
+    /// The `maskUnproven` reason for a tree that may lack elements as something else read the screen at the same time.
+    nonisolated static let overlapReason = "overlap"
+
+    /// Why this tree cannot prove its masks: `overlap` with another read; `truncated` by the device; on Android, `no-windows` when uiautomator lists none, or `modal` when a window, but an empty or opaque LogBox one, hides those beneath.
     nonisolated static func unproven(_ tree: UITree) -> String? {
+        if tree.overlapped { return overlapReason }
         if tree.sourceTruncated { return "truncated" }
         guard tree.platform == .android else { return nil }
         guard let windows = tree.windows else { return "no-windows" }
@@ -153,6 +161,11 @@ enum ScreenCapture {
     /// The warning for `unproven`'s reason; `subject` is what to check, such as `the image`.
     nonisolated static func unprovenNotice(_ reason: String, subject: String) -> Notice {
         switch reason {
+        case overlapReason:
+            return .warning(
+                "Something else read the screen too; check \(subject)",
+                agent: "something else read this screen at the same time, which can leave elements out of the tree, so masks may miss them; check \(subject), or take it again (maskUnproven)."
+            )
         case "truncated":
             return .warning(
                 "The screen was not read whole; check \(subject)",

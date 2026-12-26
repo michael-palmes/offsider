@@ -20,6 +20,7 @@ struct DoctorTimeoutError: LocalizedError {
 enum DoctorProbes {
     static let simulatorAppBundleIdentifier = "com.apple.iphonesimulator"
     static let dtuhidActiveNotification = "com.apple.coredevice.dtuhidd.active"
+    static let hardwareKeyboardNotification = "GSEventHardwareKeyboardAttached"
 
     // MARK: Xcode
 
@@ -190,9 +191,17 @@ enum DoctorProbes {
     }
 
     static func dtuhidActiveFlag(udid: String) async -> Int? {
+        await notifyFlag(dtuhidActiveNotification, udid: udid)
+    }
+
+    static func hardwareKeyboardFlag(udid: String) async -> Int? {
+        await notifyFlag(hardwareKeyboardNotification, udid: udid)
+    }
+
+    private static func notifyFlag(_ name: String, udid: String) async -> Int? {
         guard let result = try? await ProcessCapture.run(
             executable: "/usr/bin/xcrun",
-            arguments: ["simctl", "spawn", udid, "notifyutil", "-g", dtuhidActiveNotification],
+            arguments: ["simctl", "spawn", udid, "notifyutil", "-g", name],
             timeout: 5
         ), result.status == 0 else { return nil }
         return DoctorRules.parseNotifyFlag(result.stdout)

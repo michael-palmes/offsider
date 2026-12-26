@@ -29,6 +29,7 @@ public enum UITreeEconomy {
     public static let maxIndent = 10
 
     public static let deviceTruncationMarker = "# the device stopped listing nodes at its limit; this tree is incomplete"
+    public static let overlapMarker = "# something else read the screen at the same time; elements can be missing from this tree"
 
     static let editableRoles: Set<UIRole> = [.textField, .secureTextField, .searchField, .textArea]
 
@@ -78,12 +79,12 @@ public enum UITreeEconomy {
 
     /// The header, the lines that fit `maxBytes` (nil for all) with a cut marker, then the closing notes, which the budget never cuts.
     static func budgeted(
-        _ lines: [UITextLine], header: String, folded: Int, sourceTruncated: Bool, maxBytes: Int?, beneath: [ScreenStack.Beneath] = [], offScreen: Int = 0,
+        _ lines: [UITextLine], header: String, folded: Int, sourceTruncated: Bool, overlapped: Bool = false, maxBytes: Int?, beneath: [ScreenStack.Beneath] = [], offScreen: Int = 0,
         covered: [String] = []
     ) -> String {
         let rendered = lines.map { String(repeating: "  ", count: min($0.depth, maxIndent)) + $0.text + "\n" }
         var closing = ""
-        if sourceTruncated { closing += deviceTruncationMarker + "\n" }
+        if sourceTruncated { closing += (overlapped ? overlapMarker : deviceTruncationMarker) + "\n" }
         if folded > 0 { closing += foldedLine(folded) + "\n" }
         if offScreen > 0 { closing += offScreenLine(offScreen) + "\n" }
         for screen in beneath { closing += beneathLine(screen) + "\n" }

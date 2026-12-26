@@ -267,18 +267,35 @@ public enum DoctorRules {
         return minutes == 0 ? "\(hours) h" : "\(hours) h \(minutes) min"
     }
 
-    public static func deviceWindow(_ state: DeviceWindowState, udid: String) -> Verdict {
+    public static func deviceWindow(_ state: DeviceWindowState) -> Verdict {
         switch state {
         case .found:
             return (.pass, "Device window is open", nil)
         case .notFound:
-            return (.warn, "No Device Hub window shows this simulator", "Open the device window: open \"devices://device/open?id=\(udid)\" (or --fix).")
+            return (.pass, "No Device Hub window shows this simulator, and Offsider needs none", nil)
         case .titlesUnavailable:
             return (.skip, "Window titles are unavailable without Screen Recording permission", nil)
         case .deviceHubNotRunning:
             return (.skip, "Device Hub is not running", nil)
         }
     }
+
+    /// iOS hides its on-screen keyboard while a hardware one is plugged in, and Device Hub plugs one into every simulator it shows.
+    public static func hardwareKeyboard(attached: Int?, udid: String) -> Verdict {
+        guard let attached else {
+            return (.skip, "Could not read whether a hardware keyboard is plugged in", nil)
+        }
+        guard attached != 0 else {
+            return (.pass, "No hardware keyboard is plugged in, so the on-screen one can show", nil)
+        }
+        return (
+            .warn,
+            "A hardware keyboard is plugged in, which hides the on-screen one",
+            "Unplug it, with no restart: offsider doctor --device \(udid) --fix. \(deviceWindowReplugs) If you want the hardware keyboard, change nothing."
+        )
+    }
+
+    public static let deviceWindowReplugs = "Close this simulator's Device Hub window too, or it comes back at the next boot."
 
     public static func resizeMode(exitStatus: Int32, output: String, udid: String) -> Verdict {
         if output.contains("24004") {
@@ -317,7 +334,7 @@ public enum DoctorRules {
         case (true, true):
             return (.pass, "DTUHID transport; the legacy keyboard and buttons are off for this boot, as expected", nil)
         case (true, false):
-            let hint = "Open the device window (offsider doctor --device \(udid) --fix) or reboot the simulator: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
+            let hint = "Reboot the simulator: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
             switch selectedTransport {
             case "dtuhid":
                 return (.pass, "dtuhidd is idle and starts on demand", nil)
@@ -346,7 +363,7 @@ public enum DoctorRules {
     /// `unresponsive` means dtuhidd never answered the liveness probe; `timedOut` means the connect overran doctor's own limit.
     public static func hidTransportHint(unresponsive: Bool, timedOut: Bool, udid: String) -> String? {
         if unresponsive {
-            return "dtuhidd did not answer. Wait for the simulator to finish booting, open the device window (offsider doctor --device \(udid) --fix), or reboot it: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
+            return "dtuhidd did not answer. Wait for the simulator to finish booting, or reboot it: `offsider shutdown \(udid)`, then `offsider boot \(udid)`."
         }
         if timedOut {
             return "Connecting to the simulator HID service timed out; reboot the simulator and run doctor again."

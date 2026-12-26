@@ -223,6 +223,13 @@ struct UITreeEconomyTests {
         #expect(!String(decoding: UITreeRenderer.render(tree, UITreeRenderOptions()), as: UTF8.self).contains("incomplete"))
     }
 
+    @Test("a tree another read overlapped says so in place of the device marker")
+    func overlapMarker() {
+        let output = Self.rendered(Self.tree([Self.row(1, y: 100)]).overlapping())
+        #expect(output.hasSuffix("\n# something else read the screen at the same time; elements can be missing from this tree\n"))
+        #expect(!output.contains("the device stopped listing"))
+    }
+
     @Test("nested indentation stops at 10 levels")
     func indentCap() {
         var node = Self.node(role: .button, label: "Deep", frame: Self.frame(0, 100))

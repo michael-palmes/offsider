@@ -166,7 +166,7 @@ enum HIDBroker {
         server.log("Serving \(simulatorUDID) on \(endpoint)")
         accessibility?.start()
         let reason = await server.run()
-        accessibility?.close()
+        if let accessibility { await accessibility.closeInTurn(DeviceLockKey(platform: .ios, id: simulatorUDID)) }
         server.log("Stopped: \(reason)")
         await HIDInteractor.closeSession(session)
     }

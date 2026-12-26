@@ -126,6 +126,14 @@ public struct AwakeReading: Equatable, Sendable {
         }
     }
 
+    public var uncovered: AwakeReading {
+        var reading = self
+        reading.lockScreen = coveredLock
+        return reading
+    }
+
+    public var lockScreenName: String { lockScreen == .secure ? "\(credentialName) lock screen" : "lock screen" }
+
     /// `30 min`, `15 s`, `never`; nil when unknown.
     public var screenTimeoutSummary: String? {
         guard let milliseconds = screenTimeoutMilliseconds else { return nil }
@@ -146,6 +154,7 @@ public struct AwakeReading: Equatable, Sendable {
         case .dreaming: screen = "showing a screen saver"
         }
         switch lockScreen {
+        case .hidden where coveredLock != .hidden: return "\(screen), an app over the \(uncovered.lockScreenName)"
         case .hidden: return "\(screen) and unlocked"
         case .swipe: return "\(screen), swipe lock screen showing"
         case .secure: return "\(screen), \(credentialName) lock screen showing"

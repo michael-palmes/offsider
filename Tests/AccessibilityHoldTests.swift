@@ -54,6 +54,27 @@ private func waitUntil(_ condition: () -> Bool) async {
 
 @Suite("Accessibility hold")
 struct AccessibilityHoldTests {
+    @Test("a stopping broker ends its session between other commands' reads; one that goes on too long is told it was overlapped", arguments: [true, false])
+    func closesInTurn(readEnds: Bool) async throws {
+        let root = try makePrivateLockRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let key = DeviceLockKey(platform: .ios, id: "00000000-0000-0000-0000-000000000001")
+        let opener = Opener()
+        let hold = BrokerAccessibilityHold(open: { opener.open() }, log: { _ in })
+        hold.start()
+        await waitUntil { hold.isHeld(reopening: false) }
+        let session = try #require(opener.opened.first)
+        let reading = try await ReadTurn.take(key, root: root)
+        let closing = Task { await hold.closeInTurn(key, root: root) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(session.isValid && reading.isAlone)
+        if readEnds { reading.finish() }
+        await closing.value
+        #expect(session.invalidations == 1)
+        #expect(readEnds || !reading.isAlone)
+        reading.finish()
+    }
+
     @Test("the broker opens one session in the background, and answers yes only while it is valid")
     func heldWhileValid() async {
         let opener = Opener()

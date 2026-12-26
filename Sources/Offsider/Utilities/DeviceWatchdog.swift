@@ -18,6 +18,8 @@ final class DeviceWatchdog: @unchecked Sendable {
     private let treeStartBound: TimeInterval
     private let fire: @Sendable (String) -> Void
     private var timer: DispatchSourceTimer?
+    /// When `timer` goes off.
+    private var deadline = DispatchTime.distantFuture
     private var beforeFire: (@Sendable () -> Void)?
 
     /// What a watchdog made without its own `fire` does when it goes off.
@@ -37,6 +39,9 @@ final class DeviceWatchdog: @unchecked Sendable {
 
     /// `OffsiderCommand.withCLIDefaults` runs every command under `exitProcess`.
     @TaskLocal static var defaultAction = Action.report
+
+    /// The watchdogs whose limit the current read runs under.
+    @TaskLocal private static var guards: [DeviceWatchdog] = []
 
     /// Makes the watchdog for a read whose caller passes none; a test binds one with a tiny bound and its own `fire`.
     @TaskLocal static var make: @Sendable () -> DeviceWatchdog = { DeviceWatchdog() }
@@ -71,7 +76,8 @@ final class DeviceWatchdog: @unchecked Sendable {
         queue.sync {
             timer?.cancel()
             let source = DispatchSource.makeTimerSource(queue: queue)
-            source.schedule(deadline: .now() + limit)
+            deadline = .now() + limit
+            source.schedule(deadline: deadline)
             source.setEventHandler { [weak self, weak source] in
                 guard let self, let source, self.timer === source, !source.isCancelled else { return }
                 self.timer = nil
@@ -102,7 +108,30 @@ final class DeviceWatchdog: @unchecked Sendable {
     func guarding<T>(bound: TimeInterval, device: String, _ body: () async throws -> T) async rethrows -> T {
         arm(bound: bound, device: device)
         defer { disarm() }
-        return try await body()
+        let guards = Self.guards.contains { $0 === self } ? Self.guards : Self.guards + [self]
+        return try await Self.$guards.withValue(guards) { try await body() }
+    }
+
+    /// Runs `wait`, for another command rather than the device, without its time counting against the limits it runs under; past `longest` it counts again.
+    static func uncounted<T>(upTo longest: TimeInterval, _ wait: () async throws -> T) async rethrows -> T {
+        let armed = guards.compactMap { guarding in guarding.queue.sync { guarding.timer.map { (guarding, $0) } } }
+        guard !armed.isEmpty else { return try await wait() }
+        let began = DispatchTime.now()
+        for (guarding, timer) in armed { guarding.postpone(timer, by: longest) }
+        defer {
+            let waited = Double(DispatchTime.now().uptimeNanoseconds - began.uptimeNanoseconds) / 1e9
+            for (guarding, timer) in armed { guarding.postpone(timer, by: min(waited, longest) - longest) }
+        }
+        return try await wait()
+    }
+
+    /// Moves the limit unless it has been armed again since.
+    private func postpone(_ armed: DispatchSourceTimer, by seconds: TimeInterval) {
+        queue.sync {
+            guard timer === armed else { return }
+            deadline = deadline + seconds
+            armed.schedule(deadline: deadline)
+        }
     }
 
     /// Runs routing, `prepare` or opening a session with the watchdog armed for the setup bound.

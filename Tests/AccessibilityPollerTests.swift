@@ -347,5 +347,6 @@ struct CutTreeMissTests {
         #expect(!whole.contains("cut"))
         #expect(try #require(await Self.miss(on: sourceCut)).hasSuffix(" The tree was cut where the read stopped, so it may be further down."))
         #expect(try #require(await Self.miss(on: limited)).hasSuffix(" The tree was cut at 64 levels, so it may be further down."))
+        #expect(try #require(await Self.miss(on: Self.screen.overlapping())).hasSuffix(" Something else read the screen at the same time, which can leave elements out, so it may still be there: try again."))
     }
 }

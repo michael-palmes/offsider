@@ -98,11 +98,19 @@ actor AdbClient {
     /// `label` names the command in errors when the script itself is too long to quote.
     func shell(_ command: String, on serial: String, timeout: Duration = .seconds(10), label: String? = nil) async throws -> AdbShellResult {
         try await timing.measure(.adbShell) {
-            try await runShell(command, on: serial, timeout: timeout, label: label)
+            try await runShell(command, on: serial, timeout: timeout, label: label).result
         }
     }
 
-    private func runShell(_ command: String, on serial: String, timeout: Duration, label: String?) async throws -> AdbShellResult {
+    func shellKeepingOutput(_ command: String, on serial: String, timeout: Duration, label: String) async throws -> (result: AdbShellResult, cut: AndroidError?) {
+        try await timing.measure(.adbShell) {
+            try await runShell(command, on: serial, timeout: timeout, label: label, keepsOutput: true)
+        }
+    }
+
+    private func runShell(
+        _ command: String, on serial: String, timeout: Duration, label: String?, keepsOutput: Bool = false
+    ) async throws -> (result: AdbShellResult, cut: AndroidError?) {
         let name = label ?? command
         let connection = try await openDevice(serial, service: "shell,v2,raw:" + command, label: name, timeout: timeout)
         var decoder = AdbWire.ShellV2Decoder(maxPacketBytes: maxOutputBytes)
@@ -121,7 +129,7 @@ actor AdbClient {
                     switch packet.kind {
                     case .stdout: stdout.append(packet.payload)
                     case .stderr: stderr.append(packet.payload)
-                    case .exit: return AdbShellResult(status: Int32(packet.payload.first ?? 0), stdout: stdout, stderr: stderr)
+                    case .exit: return (AdbShellResult(status: Int32(packet.payload.first ?? 0), stdout: stdout, stderr: stderr), nil)
                     default: continue
                     }
                     guard stdout.count + stderr.count <= maxOutputBytes else { throw Self.outputTooLarge(serial: serial, command: name) }
@@ -129,7 +137,11 @@ actor AdbClient {
                 guard stdout.count + stderr.count + max(0, decoder.bufferedCount - 5) <= maxOutputBytes else {
                     throw Self.outputTooLarge(serial: serial, command: name)
                 }
-                chunk = try await connection.stream.read(upTo: 64 * 1024, deadline: connection.deadline)
+                do {
+                    chunk = try await connection.stream.read(upTo: 64 * 1024, deadline: connection.deadline)
+                } catch AdbConnectError.timedOut where keepsOutput {
+                    return (AdbShellResult(status: -1, stdout: stdout, stderr: stderr), deviceError(.timedOut, serial: serial, command: name, timeout: timeout))
+                }
                 if chunk.isEmpty {
                     throw AndroidError.adbCommandFailed(serial: serial, command: name, detail: "the connection closed before the command finished")
                 }

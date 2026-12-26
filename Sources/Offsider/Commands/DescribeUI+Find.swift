@@ -40,6 +40,7 @@ extension DescribeUI {
         var tree = await Self.withScreen(try await route.backend.accessibilityTree(for: route.device, point: nil), on: route)
         if let truncated = tree.truncated { Console.current.notice(truncated.notice) }
         tree = await route.backend.withGapsFilled(tree, on: route.device, samples: samples)
+        if tree.overlapped { Console.current.notice(Self.overlapNotice) }
         DeviceActivityLedger.current.recordScreen(tree.screen, on: route.device)
         let queries = findQueries
         await FrontJudge.read(matching: queries, elementType: selector.elementType, in: &tree, backend: route.backend, device: route.device)

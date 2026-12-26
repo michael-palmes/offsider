@@ -6,8 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `screenshot --json` names the ids in `offsider.mask.json` that matched nothing in `maskFileUnmatched`, so an id that belongs on the screen and was not painted shows. Nothing is warned, as most ids are for other screens, and the file's labels and patterns are never named.
+- `doctor --device` on a simulator checks `simulator.keyboard`: it warns when a hardware keyboard is plugged in, which hides the on-screen one, and `--fix` unplugs it with no restart. `doctor` alone never changes it, since iOS does not record whether a person wanted it.
+
+### Changed
+
+- Commands that read one iOS simulator's screen at the same time now take turns, so each waits for the reads ahead of it; before, they ran together and could each lose elements. A read alone costs what it did, none exits `device_busy` for another read, a read that hangs holds the others up for about 8 s at most, and a wait never counts towards the 30 s after which a device is taken for hung. While another command keeps reading the same simulator, `alert accept` takes about 11 s, where it took 5.6 s and often failed. A simulator's warm input session ends between reads, where it could end during one.
+- `offsider wake` on an iOS simulator returns once the app has stopped sliding in, about half a second after it stops, so waking a locked one takes about 3.3 s, up from 1.8 s. When the screen is still moving 3 s later, or the simulator does not answer within 5 s, it returns with a note. A simulator already unlocked still returns at once.
+- `doctor` no longer warns when no Device Hub window shows a simulator, or suggests opening one when its input service does not answer: Offsider needs no window, and an open one plugs in a hardware keyboard. The hint is now a restart.
+
 ### Fixed
 
+- `screenshot` on an iOS simulator no longer loses a mask, with nothing to say so, when another command reads the screen at the same time. The tree it placed its masks from could come back with elements missing. A read that still overlaps another, or a tree that only lost elements and does not read the same again, now has `maskUnproven: "overlap"` with a warning; `describe-ui` warns too. Reads through the warm input session and without it had the same fault.
+- `screenshot` on an iOS simulator has `maskUnproven: "truncated"` when its read of what the app hides from accessibility fails or runs out of time, where it said nothing.
+- A `--screenshot-on-fail` or `--screenshot-at` capture taken after a frozen display's recovery was cut short (`--deadline`, Ctrl+C) has `maskUnproven: "frozen"`, as the app may still be sliding in. The warning for such a capture no longer says the screen moved for 5 s when it was the lock screen that showed.
+- `record-video` and `stream-video` read an iOS simulator's screen again when another read overlapped their one check for password fields, and refuse with `video_unmasked` when that one is overlapped too, where the field could be missed and recorded.
+- `alert` on an iOS simulator looks again before it refuses with "no app is beneath the alert", which a read cut short could cause with the app there all along.
+- A `screenshot` straight after `offsider wake` on an iOS simulator no longer has its masks a few points off the app, which was still sliding into place.
+- `doctor --fix` no longer stops a simulator's on-screen keyboard from showing. It opened the simulator's Device Hub window, and Device Hub plugs a hardware keyboard into every simulator it shows, again at each boot. A simulator whose window is still open is repaired with `offsider doctor --device <UDID> --fix`; close its window so the keyboard stays unplugged after a restart.
+- `app launch` and `app open` on Android say what is in the way when Android never answers the start. Behind a lock screen or a dark screen they waited 30 s and exited 1 with adb's `no answer within 30 s` alone; they now exit 7 `device_locked` with the step that clears it. On any other screen the error adds that the app may still be starting, how to check, and that `--restart` stopped it first. The start is still sent once.
+- `wake` on Android no longer says "on and unlocked" just before the lock screen comes back, as after a screen saver or right after `sleep`: once it has sent something to a phone with a PIN, pattern or password it watches the screen for 1.5 s more. An app over a lock screen that is still up, such as an alarm or a call, now exits 7 `device_locked` and is named, where `wake` exited 0; `app launch`, `app open` and `rn open` with `--unlock` stop there too, before the start. `wake --unlock` also waits out an alarm that arrives just after the code, so a right code is confirmed.
 - An evidence run's files no longer hold your home folder's path, which carries your Mac user name: `run.json`, `manifest.ndjson` and the saved logs write `~`, and a saved log's `runFile` is the file's name alone. What a command prints keeps whole paths, except `run stop --summary` and `run status --morning`, which print the manifest. Runs from 0.20.0 and earlier still load their masks. A `~/...` mask file read from another account, Mac or home folder refuses the capture with `run_unavailable` rather than loading another file.
 
 ## [0.20.0] - 2026-12-25

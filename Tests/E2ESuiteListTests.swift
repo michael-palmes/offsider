@@ -44,11 +44,16 @@ struct E2ESuiteListTests {
     }
 
     /// The names in one of the script's top-level `NAME=( ... )` lists.
-    private static func list(_ name: String) throws -> Set<String> {
+    private static func list(_ name: String) throws -> [String] {
         let source = try runner()
         let start = try #require(source.range(of: "\n\(name)=(\n"), "test-runner.sh has no \(name)")
         let end = try #require(source[start.upperBound...].range(of: "\n)"))
-        return Set(source[start.upperBound..<end.lowerBound].matches(of: #/"(\w+)"/#).map { String($0.1) })
+        return source[start.upperBound..<end.lowerBound].matches(of: #/"(\w+)"/#).map { String($0.1) }
+    }
+
+    @Test("DoctorTests runs last on a simulator, since its --fix can open Device Hub, which can plug in a hardware keyboard")
+    func doctorRunsLast() throws {
+        #expect(try Self.list("SIMULATOR_SUITES").last == "DoctorTests")
     }
 
     @Test("every suite gated on an E2E flag is in a run list of test-runner.sh")

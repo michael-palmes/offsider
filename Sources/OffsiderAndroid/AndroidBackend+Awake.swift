@@ -75,14 +75,27 @@ extension AndroidBackend: AwakeControlling {
 
     /// Sends nothing when the screen is on and unlocked; otherwise wakes it, dismisses the lock screen and waits for the result.
     private func wakeScreen(on id: DeviceID) async throws -> WakeOutcome {
-        let serial = id.rawValue
         let before = try await awakeState(on: id)
-        guard let (script, firstSent) = AndroidAwakeState.wakeScript(screenOn: before.screen == .on, lockScreen: before.lockScreen) else {
-            return WakeOutcome(previous: before, current: before, sent: [])
-        }
-        var sent = firstSent
-        _ = try await settingsShell(script, on: serial)
         var current = before
+        var sent: [String] = []
+        if let (script, firstSent) = AndroidAwakeState.wakeScript(screenOn: before.screen == .on, lockScreen: before.lockScreen) {
+            sent = firstSent
+            _ = try await settingsShell(script, on: id.rawValue)
+            current = try await waitUntilUsable(from: before, dismissed: sent.contains("dismiss-keyguard"), sent: &sent, on: id)
+        }
+        if current.isUsable, current.coveredLock != .hidden || !sent.isEmpty && current.hasCredential {
+            current = try await LockScreenWatch.settle(current, sleep: host.sleep) { try await self.awakeState(on: id) }
+            if !current.isUsable {
+                current = try await waitUntilUsable(from: current, dismissed: false, sent: &sent, on: id)
+            }
+        }
+        return WakeOutcome(previous: before, current: current, sent: sent)
+    }
+
+    private func waitUntilUsable(from reading: AwakeReading, dismissed: Bool, sent: inout [String], on id: DeviceID) async throws -> AwakeReading {
+        let serial = id.rawValue
+        var current = reading
+        var dismissed = dismissed
         var securePolls = 0
         for poll in 1...Self.wakePolls {
             try await host.sleep(Self.awakePollInterval)
@@ -96,16 +109,17 @@ extension AndroidBackend: AwakeControlling {
                 continue
             }
             // A lock screen can appear only once the screen is on.
-            if current.lockScreen != .hidden, !sent.contains("dismiss-keyguard") {
+            if current.lockScreen != .hidden, !dismissed {
                 _ = try await settingsShell("wm dismiss-keyguard", on: serial)
                 sent.append("dismiss-keyguard")
+                dismissed = true
             }
             if current.lockScreen == .secure {
                 securePolls += 1
                 if securePolls >= Self.securePolls { break }
             }
         }
-        return WakeOutcome(previous: before, current: current, sent: sent)
+        return current
     }
 
     /// Types nothing unless the helper runs and the lock screen is up with its PIN or password field focused, read again just before typing.
@@ -123,7 +137,7 @@ extension AndroidBackend: AwakeControlling {
         repeat {
             try await host.sleep(Self.awakePollInterval)
             current = try await awakeState(on: id)
-        } while current.lockScreen == .secure && host.uptime() < deadline
+        } while (current.lockScreen == .secure || current.coveredLock == .secure) && host.uptime() < deadline
         return UnlockAttempt(typed: true, reading: current)
     }
 

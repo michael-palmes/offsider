@@ -64,18 +64,21 @@ struct AccessibilityFetcher {
         logger: OffsiderLogger,
         recoveryDependencies: AccessibilityRecoveryDependencies = .live
     ) async throws -> Data {
-        try await Timings.measure("accessibility") {
-            try await retryingStartupFailure(simulatorUDID: target.udid, frontmost: point == nil, logger: logger) {
-                try await retryingAfterTestManagerRecovery(
-                    simulatorUDID: target.udid,
-                    logger: logger,
-                    dependencies: recoveryDependencies
-                ) {
-                    try await AccessibilityHold.reading(udid: target.udid) {
-                        if let point {
-                            return try await fetchAccessibilityInfoJSONData(from: target, at: point, appPIDs: appPIDs)
+        // The turn covers the setup and its end too, as opening or closing an automation session can disturb another command's read.
+        try await SimulatorReads.turn(at: target.udid) { _ in
+            try await Timings.measure("accessibility") {
+                try await retryingStartupFailure(simulatorUDID: target.udid, frontmost: point == nil, logger: logger) {
+                    try await retryingAfterTestManagerRecovery(
+                        simulatorUDID: target.udid,
+                        logger: logger,
+                        dependencies: recoveryDependencies
+                    ) {
+                        try await AccessibilityHold.reading(udid: target.udid) {
+                            if let point {
+                                return try await fetchAccessibilityInfoJSONData(from: target, at: point, appPIDs: appPIDs)
+                            }
+                            return try await fetchFrontmostAccessibilityInfoJSONData(from: target)
                         }
-                        return try await fetchFrontmostAccessibilityInfoJSONData(from: target)
                     }
                 }
             }
@@ -96,15 +99,17 @@ struct AccessibilityFetcher {
 
     /// The front app's element with only what places a point on it; one read, as an empty tree still carries the app's frame.
     static func fetchFrontmostFrameJSONData(from target: FBSimulator, logger: OffsiderLogger) async throws -> Data {
-        try await Timings.measure("accessibility-frame") {
-            try await retryingStartupFailure(simulatorUDID: target.udid, frontmost: true, logger: logger) {
-                try await retryingAfterTestManagerRecovery(simulatorUDID: target.udid, logger: logger, dependencies: .live) {
-                    try await AccessibilityHold.reading(udid: target.udid) {
-                        let accessibilityElement = try await target.accessibilityElementForFrontmostApplication()
-                        defer { accessibilityElement.close() }
-                        let data = try serializedAccessibilityData(from: accessibilityElement, keys: frameKeys)
-                        if try !containsAccessibilityDescendant(in: data) { AccessibilityHold.readCameBackEmpty(udid: target.udid) }
-                        return data
+        try await SimulatorReads.turn(at: target.udid) { _ in
+            try await Timings.measure("accessibility-frame") {
+                try await retryingStartupFailure(simulatorUDID: target.udid, frontmost: true, logger: logger) {
+                    try await retryingAfterTestManagerRecovery(simulatorUDID: target.udid, logger: logger, dependencies: .live) {
+                        try await AccessibilityHold.reading(udid: target.udid) {
+                            let accessibilityElement = try await target.accessibilityElementForFrontmostApplication()
+                            defer { accessibilityElement.close() }
+                            let data = try serializedAccessibilityData(from: accessibilityElement, keys: frameKeys)
+                            if try !containsAccessibilityDescendant(in: data) { AccessibilityHold.readCameBackEmpty(udid: target.udid) }
+                            return data
+                        }
                     }
                 }
             }
@@ -113,10 +118,14 @@ struct AccessibilityFetcher {
 
     /// The front application's type and process from one read with no retry or recovery, so `app info` stays quick.
     static func probeFrontmostProcessJSONData(from target: FBSimulator) async throws -> Data {
-        try await AccessibilityHold.reading(udid: target.udid) {
-            let accessibilityElement = try await target.accessibilityElementForFrontmostApplication()
-            defer { accessibilityElement.close() }
-            return try serializedAccessibilityData(from: accessibilityElement, keys: [.type, .pid])
+        try await SimulatorReads.turn(at: target.udid) { _ in
+            try await Timings.measure("accessibility-front") {
+                try await AccessibilityHold.reading(udid: target.udid) {
+                    let accessibilityElement = try await target.accessibilityElementForFrontmostApplication()
+                    defer { accessibilityElement.close() }
+                    return try serializedAccessibilityData(from: accessibilityElement, keys: [.type, .pid])
+                }
+            }
         }
     }
 
@@ -125,13 +134,20 @@ struct AccessibilityFetcher {
 
     /// One point read with no retry and no recovery, for describe-ui's probe, which must stay quick.
     static func probeAccessibilityJSONData(from target: FBSimulator, at point: AccessibilityPoint) async throws -> Data {
-        let accessibilityElement = try await target.accessibilityElement(at: point.cgPoint)
-        defer { accessibilityElement.close() }
-        return try serializedAccessibilityData(from: accessibilityElement, keys: TraitsRequest.process.keys)
+        try await SimulatorReads.turn(at: target.udid) { _ in
+            let accessibilityElement = try await target.accessibilityElement(at: point.cgPoint)
+            defer { accessibilityElement.close() }
+            return try serializedAccessibilityData(from: accessibilityElement, keys: TraitsRequest.process.keys)
+        }
     }
 
-    /// Just the hit-test of a point read, which many can make at once and alongside a tree read; the element stays open until it is serialised or closed.
-    nonisolated static func pointElement(from target: FBSimulator, at point: AccessibilityPoint) async throws -> FBAccessibilityElement {
+    /// Just the hit-test of a point read; the element stays open until it is serialised or closed.
+    static func pointElement(from target: FBSimulator, at point: AccessibilityPoint) async throws -> FBAccessibilityElement {
+        try await SimulatorReads.turn(at: target.udid) { _ in try await sampledElement(from: target, at: point) }
+    }
+
+    /// `pointElement` inside a turn its caller holds, so many can be made at once and alongside a tree read.
+    nonisolated static func sampledElement(from target: FBSimulator, at point: AccessibilityPoint) async throws -> FBAccessibilityElement {
         try await target.accessibilityElement(at: point.cgPoint)
     }
 
@@ -253,6 +269,7 @@ struct AccessibilityFetcher {
         var tries = 0
         while true {
             tries += 1
+            if tries > 1 { SimulatorReads.triesAgain(at: simulatorUDID) }
             do {
                 return try await operation()
             } catch where isStartupFailure(error, frontmost: frontmost) {
@@ -284,10 +301,12 @@ struct AccessibilityFetcher {
                 throw error
             }
             logger.info().log("Accessibility transport failed; restarting testmanagerd and retrying once")
+            SimulatorReads.triesAgain(at: simulatorUDID)
             try await recoverTestManagerDaemon(
                 simulatorUDID: simulatorUDID,
                 dependencies: dependencies
             )
+            SimulatorReads.triesAgain(at: simulatorUDID)
             return try await operation()
         }
     }

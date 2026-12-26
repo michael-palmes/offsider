@@ -14,7 +14,8 @@ struct Wake: AsyncParsableCommand {
         UiAutomation helper, never as a shell command; without the helper it exits 9 (helper_unavailable), and while \
         record-video or stream-video records the device it exits 8 (device_busy), typing nothing. If the lock screen \
         is still up 15 s after the last key, the code is wrong: Offsider says so and will not type it again until it \
-        is saved again. Patterns are not supported.
+        is saved again. Patterns are not supported. An app over a lock screen that is still up, such as an alarm, \
+        exits 7 too and is named: close it first.
 
         On an Android emulator or a test device it also closes an open notification shade or quick settings panel \
         once the screen is unlocked, and says so. A phone in personal use is sent nothing for that: wake exits 1 \
@@ -82,7 +83,7 @@ struct Wake: AsyncParsableCommand {
             }
             return try await Self.result(
                 unlock: unlock, json: json, booted: booted,
-                backend: backend, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger(), confirm: Self.unlockConsent(whole: route.isWhole)
+                backend: backend, store: KeychainUnlockCodeStore(), ledger: UnlockAttemptLedger(), whole: route.isWhole, confirm: Self.unlockConsent(whole: route.isWhole)
             )
         }
         DevicePersonView.emit(result.text, json: json, person: result.person, console: console)
@@ -105,11 +106,13 @@ struct Wake: AsyncParsableCommand {
             throw CLIError(errorDescription: "wake is not available for \(route.device.rawValue).", reason: .notSupported)
         }
         let console = Console.current
-        let change = try await console.progress("Clearing the lock screen") {
+        let (change, still) = try await console.progress("Clearing the lock screen") {
             try await route.backend.prepare()
             _ = try await route.backend.requireBootedDevice(route.device)
-            return try await Self.wakeSimulator(on: backend, device: route.device)
+            let change = try await Self.wakeSimulator(on: backend, device: route.device)
+            return (change, change.presses == 0 ? true : await Self.comesToRest(on: backend, device: route.device))
         }
+        if !still { console.notice(Self.movingNotice) }
         let view = Self.iosView(change, device: route.device)
         DevicePersonView.emit(json ? view.json : view.text, json: json, person: DevicePersonView.receipt(view.person), console: console)
     }
@@ -147,6 +150,40 @@ struct Wake: AsyncParsableCommand {
             )
         }
     }
+
+    /// How long a woken screen gets to stop: the app slides in well inside it, and an app that animates on its own never stops.
+    static let stillLimit: TimeInterval = 3
+    /// How long pictures alone get before the screen's elements are read for a blinking caret, which costs more than the slide itself.
+    static let picturesLimit: TimeInterval = 1.5
+    /// The longest a simulator that is slow to answer, or never does, holds up a `wake` that has already worked.
+    static let answerLimit: TimeInterval = 5
+
+    /// Waits for the app to finish sliding in, as its elements already report where they will end; false when the screen kept moving or did not answer in time. One that cannot be read is left to the next command, which says so itself.
+    @MainActor
+    static func comesToRest(on backend: any DeviceBackend, device: DeviceID, environment: TreeCacheEnvironment = .current, answerLimit: TimeInterval = answerLimit) async -> Bool {
+        @MainActor func settles(within limit: TimeInterval, over tree: UITree) async throws -> Bool {
+            try await FrozenDisplay.settled(within: limit, environment: environment) {
+                FrozenDisplay.Shot(capture: try await ScreenCapture.capture(backend, device: device), tree: tree)
+            } != nil
+        }
+        do {
+            return try await Timings.measure("wake-still") {
+                try await DoctorProbes.withTimeout(answerLimit, operation: "Waiting for a still screen") {
+                    if try await settles(within: picturesLimit, over: UITree(platform: .ios, device: device.rawValue, roots: [])) { return true }
+                    return try await settles(within: stillLimit - picturesLimit, over: try await backend.accessibilityTree(for: device))
+                }
+            }
+        } catch is DoctorTimeoutError {
+            return false
+        } catch {
+            return true
+        }
+    }
+
+    static let movingNotice = Notice.note(
+        "The screen may still be moving",
+        agent: "The screen was not seen to be still within \(Int(stillLimit)) s of waking, as with an animation or a simulator slow to answer, so a masked picture taken now can have its masks out of place."
+    )
 
     static func iosView(_ change: IOSDeviceScreenChange, device: DeviceID) -> (text: String, json: String, person: String) {
         let was = change.wasOn ? (change.wasLocked ? "on, locked" : "on, unlocked") : "off"
@@ -192,6 +229,7 @@ struct Wake: AsyncParsableCommand {
         store: any UnlockCodeStoring,
         ledger: UnlockAttemptLedger,
         command: String = "wake",
+        whole: Bool = false,
         confirm: (String) async throws -> Void = { _ in },
         recordingLive: (DeviceLockKey) -> Bool = { RecordingMarker.isLive($0) }
     ) async throws -> (text: String, person: [Block], sent: [String]) {
@@ -235,7 +273,16 @@ struct Wake: AsyncParsableCommand {
             throw CLIError(errorDescription: "The lock screen of \(name) stayed up after `wm dismiss-keyguard`. Swipe it away on the device.", reason: .deviceLocked)
         }
         // A lock screen beneath an alarm or a call proves nothing about the code, so its marker stays.
-        if let unlockKey, current.coveredLock == .hidden { ledger.clearUnfinished(unlockKey) }
+        if current.coveredLock != .hidden {
+            let beneath = current.uncovered
+            let front = await ScreenStateHint.frontPackage(on: device, backend: backend)
+            let step = ScreenStateHint.fix(serial: serial, reading: beneath, codeKey: unlockKey, store: store, ledger: ledger)
+            throw ScreenStateHint.closeFirst(
+                front, cause: "The screen of \(name) is on, but \(front ?? "an app") is in front, over its \(beneath.lockScreenName), so it is still locked.",
+                serial: serial, fix: step, needsPerson: !whole || step.needsPerson(beneath)
+            )
+        }
+        if let unlockKey { ledger.clearUnfinished(unlockKey) }
         let result = WakeOutcome(previous: outcome.previous, current: current, sent: sent)
         return (json ? DeviceStateReport.wake(result, on: device) : line(result, name: name), DevicePersonView.wake(result), sent)
     }
