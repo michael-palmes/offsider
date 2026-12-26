@@ -235,6 +235,7 @@ struct AlertCommandTests {
         (AppPromptRefusal.notShown(front: app), FailureReason.alertNotShown, "\(app) itself is in front"),
         (.notShown(front: "com.example.launcher"), .alertNotShown, "com.example.launcher is in front"),
         (.otherApp(requester: "com.example.other", why: "com.example.other raised it"), .systemPromptInFront, "com.example.other raised it"),
+        (.nothingBeneath(alert: #""Allow Playground to access your camera?""#), .systemPromptInFront, "no app is beneath the alert"),
         (.notPermission(what: "the system prompt \"Save Password?\" from SafariViewService"), .systemPromptInFront, "Save Password?"),
         (.unreadable(why: "none of its buttons carries a permission button id"), .notSupported, "does not know its layout"),
     ])
@@ -354,6 +355,47 @@ struct AlertCommandTests {
         let missing = await Self.run(nil, on: none)
         #expect(missing.failure?.reason == .alertNotShown)
         #expect(none.promptReads == 2)
+    }
+
+    static let nothingBeneath = PromptBackend.Answer.refusal(.nothingBeneath(alert: AppPrompt.shown(title: prompt.title)))
+
+    @Test("a read with no app beneath the prompt is looked at again, at first and while the prompt settles, and the tap then lands", arguments: [
+        [nothingBeneath, .prompt(prompt)],
+        [.prompt(prompt), nothingBeneath, .prompt(prompt)],
+        [nothingBeneath, .prompt(prompt), nothingBeneath, nothingBeneath, .prompt(prompt)],
+    ])
+    func looksAgainWithNoAppBeneath(answers: [PromptBackend.Answer]) async {
+        let result = await Self.run(.accept, on: Self.backend(answers))
+        #expect(result.failure == nil)
+        #expect(result.sent == [Self.centre("While using the app")])
+    }
+
+    @Test("a prompt that never has an app beneath it is still refused: after the second look, or once the settle time is up, with nothing sent")
+    func neverAnAppBeneath() async {
+        let missing = Self.backend([Self.nothingBeneath])
+        let result = await Self.run(.accept, on: missing)
+        #expect(result.failure?.reason == .systemPromptInFront)
+        #expect(missing.promptReads == 2 && result.sent.isEmpty)
+
+        let lost = await Self.run(.accept, on: Self.backend([.prompt(Self.prompt), Self.nothingBeneath]))
+        #expect(lost.failure?.reason == .systemPromptInFront)
+        #expect(lost.sent.isEmpty)
+    }
+
+    @Test("after the tap, a read with no app beneath the prompt is a prompt still up, never one that has gone")
+    func nothingBeneathIsStillUp() async {
+        let stuck = await Self.run(.deny, on: Self.backend([.prompt(Self.prompt)], afterTap: [Self.nothingBeneath]))
+        #expect(stuck.failure?.reason == .notVerified)
+
+        let answered = await Self.run(.deny, on: Self.backend([.prompt(Self.prompt)], afterTap: [Self.nothingBeneath, Self.gone]))
+        #expect(answered.failure == nil && answered.report?.next == nil)
+    }
+
+    @Test("after the tap, another alert with no app beneath it is not the prompt that was answered, which has gone")
+    func anotherAlertOverTheHomeScreen() async {
+        let other = PromptBackend.Answer.refusal(.nothingBeneath(alert: AppPrompt.shown(title: "Allow Clock to send you notifications?")))
+        let answered = await Self.run(.accept, on: Self.backend([.prompt(Self.prompt)], afterTap: [other]))
+        #expect(answered.failure == nil && answered.sent.count == 1)
     }
 
     @Test("a prompt that leaves while it is being read is named as gone, with nothing sent")

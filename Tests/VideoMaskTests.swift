@@ -116,6 +116,23 @@ struct VideoMaskTests {
         #expect(failed?.userFacingDescription.contains("could not read the accessibility tree") == true)
     }
 
+    @Test("a tree another read overlapped is read once more before a video, which refuses while it may still lack a password field")
+    func overlappedTree() async throws {
+        let bare = FakeUI.tree(width: 390, height: 844, [])
+        let field = FakeUI.tree(width: 390, height: 844, [SecureTextTests.passwordField()])
+        for (trees, refusal) in [([bare.overlapping(), bare], nil), ([bare.overlapping(), field], "password field is on screen"), ([bare.overlapping()], "at the same time")] as [([UITree], String?)] {
+            let backend = FakeDeviceBackend(trees: trees, screen: UIScreenInfo(width: 390, height: 844, scale: 3))
+            do {
+                try await VideoMaskOptions.requireNoSecureField(command: "record-video", backend: backend, device: Self.device)
+                #expect(refusal == nil)
+            } catch let error as CLIError {
+                #expect(error.reason == .videoUnmasked)
+                #expect(refusal.map(error.userFacingDescription.contains) == true, "\(error.userFacingDescription)")
+            }
+            #expect(backend.treeReads == 2)
+        }
+    }
+
     @Test("a frame is admitted only when the reads before and after it match the first frame's orientation and its size does too", arguments: [
         ([DeviceOrientation?.some(.portrait), .portrait, .portrait], [true, true, true]),
         ([.portrait, .landscapeLeft, .portrait, .portrait], [true, false, false, true]),

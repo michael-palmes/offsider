@@ -146,6 +146,7 @@ public enum UITreeRenderer {
             header: ([header(tree)] + tree.context.headerLines).joined(separator: "\n"),
             folded: result.folded,
             sourceTruncated: tree.sourceTruncated,
+            overlapped: tree.overlapped,
             maxBytes: options.maxBytes,
             beneath: result.beneath,
             offScreen: result.offScreen,

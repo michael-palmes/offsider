@@ -123,16 +123,33 @@ public struct AppPrompt: Equatable, Sendable {
     }
 }
 
+extension AppPrompt {
+    /// A prompt's title as every refusal names it.
+    public static func shown(title: String) -> String {
+        TerminalText.quoted(SelectorText.truncated(title, limit: 120))
+    }
+}
+
 /// Why `alert` found no prompt it may read or answer for the app it was given.
 public enum AppPromptRefusal: Error, Equatable, Sendable {
     /// Nothing the system drew is in front; `front` names the app that is, when known.
     case notShown(front: String?)
     /// A permission prompt is in front, but another app raised it, or Offsider cannot tie it to this one.
     case otherApp(requester: String?, why: String)
+    /// A permission prompt is in front with no app listed beneath it, which a read cut short looks like too, so it is worth another look.
+    case nothingBeneath(alert: String)
     /// A system window that is not a permission or consent prompt, such as a crash dialog or a save-password sheet.
     case notPermission(what: String)
     /// A permission prompt whose layout Offsider does not know, so it names no button.
     case unreadable(why: String)
+
+    /// True when a second look can find the prompt: it can take a moment to show, and the app beneath it a moment to be listed.
+    public var mayPass: Bool {
+        switch self {
+        case .notShown, .nothingBeneath: true
+        case .otherApp, .notPermission, .unreadable: false
+        }
+    }
 }
 
 /// What `alert` read and did.

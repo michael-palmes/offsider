@@ -210,8 +210,8 @@ struct IOSPermissionAlertTests {
         }
         let none = AlertFixtures.iosAlert(card: nil)
         #expect { try IOSPermissionAlert.read(none, app: AlertFixtures.ios) } throws: { error in
-            guard case .otherApp(nil, _) = error as? AppPromptRefusal else { return false }
-            return true
+            guard case .nothingBeneath(let alert) = error as? AppPromptRefusal else { return false }
+            return alert.contains("access your camera?")
         }
     }
 

@@ -106,6 +106,16 @@ final class BrokerAccessibilityHold: @unchecked Sendable {
         return name
     }
 
+    /// How long the end waits for other commands' reads; past it they are told that something overlapped them.
+    static let closeWait: TimeInterval = 2
+
+    /// `close` between other commands' reads, as a session that ends during one can lose it elements.
+    func closeInTurn(_ key: DeviceLockKey, root: String = OffsiderPrivateDirectory.root) async {
+        let turn = try? await ReadTurn.take(key, root: root, waitLimit: Self.closeWait)
+        close()
+        turn?.finish()
+    }
+
     /// Ends the session for good; one still opening is ended as it arrives, and the process exiting ends it too.
     func close() {
         lock.lock()
