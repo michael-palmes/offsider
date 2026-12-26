@@ -389,6 +389,19 @@ struct FoldableBarGroupTests {
         }
         #expect(asked == 0)
 
+        // Turned, the screen lists a `Toolbar` group with nothing in it over everything.
+        let turned = try Self.recorded("duo-keyboard-bar-open-left")
+        let turnedDown = FakeUI.tree(width: 669, height: 951)
+        let again = try await KeyboardBarTests.hide(lands: lands) { $0.isEmpty ? turned : turnedDown }
+        #expect((try? again.outcome.get()) == .hidden(.tap, after: []))
+        var titled = turned
+        let empty = try #require(Self.toolbars(turned).last)
+        titled.roots[0].children.append(FakeUI.node(.group, id: "Toolbar", label: "Toolbar", frame: empty.frame, children: [
+            FakeUI.node(.text, label: "Draft saved", frame: FakeUI.frame(16, 700, 300, 20)),
+        ]))
+        #expect(await !lands(try #require(again.taps.first), titled), "with anything in it, it may be a page")
+        #expect(asked == 0)
+
         var prompted = open
         prompted.roots[0].children.append(try #require(Self.recorded("duo-rn-prompt-open").roots[0].children.last))
         #expect(await !lands(tap, prompted), "another process's prompt may have a button there")

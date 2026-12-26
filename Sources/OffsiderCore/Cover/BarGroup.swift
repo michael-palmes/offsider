@@ -61,6 +61,13 @@ public enum BarGroup {
         strips(of: node, viewport: viewport) != nil
     }
 
+    /// True when `node` is a toolbar group over the whole screen with nothing in it, as a foldable turned on its side lists for a bar with no items: it draws nothing.
+    static func isEmpty(_ node: UINode, viewport: UIFrame) -> Bool {
+        !node.isAndroidNode && isToolbar(node) && [.group, .other].contains(node.role) && !node.isActionable
+            && node.frame?.encloses(viewport, tolerance: ScreenStack.tolerance) == true
+            && !node.children.contains { $0.contains { $0.isTelling || $0.normalizedID != nil } }
+    }
+
     /// True when `node` is a bar group on a screen near enough to square to list each bar's group apart, in an order that is not how they are drawn.
     static func isListedApart(_ node: UINode, viewport: UIFrame) -> Bool {
         standsBarsUpright(viewport) && isBarGroup(node, viewport: viewport)

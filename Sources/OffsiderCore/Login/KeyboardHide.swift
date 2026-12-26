@@ -133,7 +133,8 @@ public enum KeyboardHide {
         guard let viewport = tree.viewport else { return false }
         let there = tree.roots.flatMap { $0.flattened() }.filter { $0.frame?.contains(point) == true }
         return !there.isEmpty && there.allSatisfy { node in
-            BarGroup.strips(of: node, viewport: viewport).map { strips in !strips.contains { $0.contains(point) } } ?? landsOnNothing(node, viewport: viewport)
+            BarGroup.strips(of: node, viewport: viewport).map { strips in !strips.contains { $0.contains(point) } }
+                ?? (BarGroup.isEmpty(node, viewport: viewport) || landsOnNothing(node, viewport: viewport))
         }
     }
 
